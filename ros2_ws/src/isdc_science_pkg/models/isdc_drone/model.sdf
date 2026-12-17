@@ -70,7 +70,7 @@
       </sensor>
 
       <sensor name="front_camera" type="camera">
-        <pose>0.21 0 0.04 0 0 0</pose>
+        <pose>0.24 0 0.04 0 0 0</pose>
         <update_rate>15</update_rate>
         <topic>/camera/front/image_raw</topic>
         <camera>
@@ -88,7 +88,7 @@
       </sensor>
 
       <sensor name="downward_camera" type="camera">
-        <pose>0 0 -0.06 0 1.5707963 0</pose>
+        <pose>0 0 -0.155 0 1.5707963 0</pose>
         <update_rate>15</update_rate>
         <topic>/camera/downward/image_raw</topic>
         <camera>
