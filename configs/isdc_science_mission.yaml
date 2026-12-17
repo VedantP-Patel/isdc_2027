@@ -35,8 +35,8 @@
     servo_open_pwm: 1900.0
     servo_close_pwm: 1100.0
 
-    # Ground Station UDP bridge endpoints
-    gcs_host: "127.0.0.1"
+    # Ground Station UDP bridge endpoints ("auto" sends to both localhost and WSL2 Windows host)
+    gcs_host: "auto"
     gcs_mavlink_port: 14550
     gcs_cam1_port: 5600
     gcs_cam2_port: 5601

@@ -81,10 +81,29 @@ def quat_to_euler(x: float, y: float, z: float, w: float) -> Tuple[float, float,
     return roll, pitch, yaw
 
 
+def detect_wsl_windows_host() -> Optional[str]:
+    """Detect Windows host IP from /proc/net/route default gateway when running inside WSL2."""
+    try:
+        with open("/proc/version", "r", encoding="utf-8") as vf:
+            if "microsoft" not in vf.read().lower():
+                return None
+        with open("/proc/net/route", "r", encoding="utf-8") as rf:
+            for line in rf.readlines()[1:]:
+                cols = line.strip().split()
+                if len(cols) >= 3 and cols[1] == "00000000" and cols[2] != "00000000":
+                    gw_hex = cols[2]
+                    ip_bytes = bytes.fromhex(gw_hex)
+                    if len(ip_bytes) == 4:
+                        return socket.inet_ntoa(ip_bytes[::-1])
+    except OSError:
+        return None
+    return None
+
+
 class IsdcGcsBridge(Node):
     def __init__(self) -> None:
         super().__init__("isdc_gcs_bridge")
-        self.declare_parameter("gcs_host", "127.0.0.1")
+        self.declare_parameter("gcs_host", "auto")
         self.declare_parameter("gcs_mavlink_port", 14550)
         self.declare_parameter("gcs_cam1_port", 5600)
         self.declare_parameter("gcs_cam2_port", 5601)
@@ -93,7 +112,14 @@ class IsdcGcsBridge(Node):
         self.declare_parameter("evidence_dir", "/home/vedan/isdc_2027/evidence_out")
         self.declare_parameter("auto_execute", False)
 
-        self.gcs_host = str(self.get_parameter("gcs_host").value)
+        raw_host = str(self.get_parameter("gcs_host").value).strip()
+        if raw_host.lower() in ("auto", ""):
+            self.gcs_targets = ["127.0.0.1"]
+            wsl_host = detect_wsl_windows_host()
+            if wsl_host and wsl_host not in self.gcs_targets:
+                self.gcs_targets.append(wsl_host)
+        else:
+            self.gcs_targets = [raw_host]
         self.mav_port = int(self.get_parameter("gcs_mavlink_port").value)
         self.cam1_port = int(self.get_parameter("gcs_cam1_port").value)
         self.cam2_port = int(self.get_parameter("gcs_cam2_port").value)
@@ -155,7 +181,7 @@ class IsdcGcsBridge(Node):
 
         self.create_timer(0.10, self._mav_tx_and_rx_tick)
         self.get_logger().info(
-            f"ISDC GCS Bridge streaming MAVLink -> {self.gcs_host}:{self.mav_port}, "
+            f"ISDC GCS Bridge streaming MAVLink -> {self.gcs_targets}:{self.mav_port}, "
             f"Front :{self.cam1_port}, Nadir :{self.cam2_port}"
         )
 
@@ -165,10 +191,11 @@ class IsdcGcsBridge(Node):
     def _send_mav(self, msg_id: int, payload: bytes) -> None:
         pkt = pack_mavlink_v2(msg_id, payload, self.mav_seq)
         self.mav_seq = (self.mav_seq + 1) & 0xFF
-        try:
-            self.mav_sock.sendto(pkt, (self.gcs_host, self.mav_port))
-        except OSError:
-            pass
+        for host in self.gcs_targets:
+            try:
+                self.mav_sock.sendto(pkt, (host, self.mav_port))
+            except OSError:
+                pass
 
     def _odom_cb(self, msg: Odometry) -> None:
         p = msg.pose.pose.position
@@ -274,10 +301,11 @@ class IsdcGcsBridge(Node):
             "seq": self.total_frames,
             "boxes": boxes,
         }).encode("utf-8")
-        try:
-            self.cam_sock.sendto(payload, (self.gcs_host, self.cam2_port))
-        except OSError:
-            pass
+        for host in self.gcs_targets:
+            try:
+                self.cam_sock.sendto(payload, (host, self.cam2_port))
+            except OSError:
+                pass
         if len(self.flight_log) < 500:
             self.flight_log.append({
                 "frame_id": self.total_frames,
@@ -309,10 +337,11 @@ class IsdcGcsBridge(Node):
         for idx in range(total):
             part = raw[idx * chunk_sz:(idx + 1) * chunk_sz]
             pkt = struct.pack("<4sIHH", b"ISDC", seq, idx, total) + part
-            try:
-                self.cam_sock.sendto(pkt, (self.gcs_host, port))
-            except OSError:
-                break
+            for host in self.gcs_targets:
+                try:
+                    self.cam_sock.sendto(pkt, (host, port))
+                except OSError:
+                    break
 
     def _front_img_cb(self, msg: Image) -> None:
         self._stream_image(msg, 0, self.cam1_port)

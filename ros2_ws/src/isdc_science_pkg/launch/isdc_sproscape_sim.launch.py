@@ -23,7 +23,7 @@ def generate_launch_description():
 
     return LaunchDescription([
         DeclareLaunchArgument("auto_execute", default_value="false"),
-        DeclareLaunchArgument("gcs_host", default_value="127.0.0.1"),
+        DeclareLaunchArgument("gcs_host", default_value="auto"),
         DeclareLaunchArgument("gz_args", default_value=f"-r {world_path}"),
         SetEnvironmentVariable(
             name="GZ_SIM_RESOURCE_PATH",
