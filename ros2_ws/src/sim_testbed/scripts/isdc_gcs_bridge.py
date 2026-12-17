@@ -16,7 +16,7 @@ import rclpy
 from drone_interfaces.msg import AtmosphereSample, Detections, IsdcMissionStatus, TerrainStatus
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import BatteryState, Image, NavSatFix
 from std_msgs.msg import Bool, String, UInt32
 
@@ -134,7 +134,8 @@ class IsdcGcsBridge(Node):
 
         self.t0 = time.monotonic()
         self.mav_seq = 0
-        self.cam_seqs = {0: 0, 1: 0}
+        seq_seed = ((int(time.time() * 100.0) & 0xFFFF) * 100) & 0xFFFFFFFF
+        self.cam_seqs = {0: seq_seed, 1: seq_seed}
         self.total_frames = 0
         self.max_alt_ft = 0.0
         self.bookmarks: List[Dict[str, Any]] = []
@@ -176,8 +177,9 @@ class IsdcGcsBridge(Node):
         self.create_subscription(String, "/science/export_report", self._export_cb, 10)
         self.create_subscription(UInt32, "/science/saved_stills_count", self._stills_cnt_cb, 10)
 
-        self.create_subscription(Image, "/camera/front/image_raw", self._front_img_cb, qos_profile_sensor_data)
-        self.create_subscription(Image, "/camera/downward/image_raw", self._nadir_img_cb, qos_profile_sensor_data)
+        cam_qos = QoSProfile(reliability=ReliabilityPolicy.BEST_EFFORT, depth=1)
+        self.create_subscription(Image, "/camera/front/image_raw", self._front_img_cb, cam_qos)
+        self.create_subscription(Image, "/camera/downward/image_raw", self._nadir_img_cb, cam_qos)
 
         self.create_timer(0.10, self._mav_tx_and_rx_tick)
         self.get_logger().info(

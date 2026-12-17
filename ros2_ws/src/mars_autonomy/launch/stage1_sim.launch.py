@@ -6,6 +6,7 @@ from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, Opaq
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 def _launch_setup(context, *args, **kwargs):
@@ -61,8 +62,8 @@ def _launch_setup(context, *args, **kwargs):
             executable="stage1_takeoff_hover",
             parameters=[{
                 "use_sim_time": True,
-                "target_agl_ft": LaunchConfiguration("target_agl_ft"),
-                "hover_sec": LaunchConfiguration("hover_sec"),
+                "target_agl_ft": ParameterValue(LaunchConfiguration("target_agl_ft"), value_type=float),
+                "hover_sec": ParameterValue(LaunchConfiguration("hover_sec"), value_type=float),
             }],
             output="screen",
         ),

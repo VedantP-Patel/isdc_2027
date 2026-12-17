@@ -28,6 +28,7 @@ pub struct ChunkAssembler {
     total_chunks: usize,
     received_count: usize,
     chunks: Vec<Option<Vec<u8>>>,
+    last_rx: Instant,
 }
 
 impl Default for ChunkAssembler {
@@ -37,6 +38,7 @@ impl Default for ChunkAssembler {
             total_chunks: 0,
             received_count: 0,
             chunks: Vec::new(),
+            last_rx: Instant::now(),
         }
     }
 }
@@ -46,12 +48,19 @@ impl ChunkAssembler {
         let hdr = VideoChunkHeader::parse(pkt)?;
         let total = hdr.total_chunks as usize;
         let idx = hdr.chunk_idx as usize;
-        if total > 256 || idx >= total {
+        if total == 0 || total > 256 || idx >= total {
             return None;
         }
-        if hdr.frame_seq != self.current_seq || self.total_chunks != total {
-            if hdr.frame_seq < self.current_seq && self.current_seq.wrapping_sub(hdr.frame_seq) < 1000 {
-                return None;  // Drop stale chunk from previous frame
+        let now = Instant::now();
+        let stream_idle = now.duration_since(self.last_rx).as_millis() > 750;
+        let sender_restarted = hdr.frame_seq <= 3 && self.current_seq > 10;
+        if hdr.frame_seq != self.current_seq || self.total_chunks != total || stream_idle {
+            let minor_reorder = !stream_idle
+                && !sender_restarted
+                && hdr.frame_seq < self.current_seq
+                && self.current_seq.wrapping_sub(hdr.frame_seq) <= 8;
+            if minor_reorder {
+                return None;  // Drop late chunk from recently completed frame
             }
             self.current_seq = hdr.frame_seq;
             self.total_chunks = total;
@@ -59,6 +68,7 @@ impl ChunkAssembler {
             self.chunks.clear();
             self.chunks.resize(total, None);
         }
+        self.last_rx = now;
         if self.chunks[idx].is_none() {
             self.chunks[idx] = Some(pkt[VIDEO_CHUNK_HEADER_LEN..].to_vec());
             self.received_count += 1;
@@ -211,5 +221,20 @@ mod tests {
         assert!(asm.ingest(&p1).is_none());
         let done = asm.ingest(&p0).unwrap();
         assert_eq!(done, b"HELLOWORLD");
+    }
+
+    #[test]
+    fn recovers_when_sender_restarts_from_seq_1() {
+        let mut asm = ChunkAssembler::default();
+        let old = VideoChunkHeader { frame_seq: 420, chunk_idx: 0, total_chunks: 1 }.encode();
+        let mut p_old = old.to_vec();
+        p_old.extend_from_slice(b"OLD");
+        assert_eq!(asm.ingest(&p_old).unwrap(), b"OLD");
+
+        // Simulated Gazebo / Pi bridge restart sends frame_seq=1 immediately
+        let new1 = VideoChunkHeader { frame_seq: 1, chunk_idx: 0, total_chunks: 1 }.encode();
+        let mut p_new = new1.to_vec();
+        p_new.extend_from_slice(b"NEW");
+        assert_eq!(asm.ingest(&p_new).unwrap(), b"NEW");
     }
 }
