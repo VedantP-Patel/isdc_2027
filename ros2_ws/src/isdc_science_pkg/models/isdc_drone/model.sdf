@@ -18,12 +18,12 @@
         <geometry>
           <mesh>
             <uri>meshes/drone_frame.stl</uri>
-            <scale>0.001 0.001 0.001</scale>
+            <scale>1 1 1</scale>
           </mesh>
         </geometry>
         <material>
-          <ambient>0.18 0.20 0.24 1</ambient>
-          <diffuse>0.24 0.27 0.32 1</diffuse>
+          <ambient>0.18 0.22 0.28 1</ambient>
+          <diffuse>0.26 0.30 0.36 1</diffuse>
         </material>
       </visual>
 
@@ -99,7 +99,7 @@
             <format>R8G8B8</format>
           </image>
           <clip>
-            <near>0.05</near>
+            <near>0.02</near>
             <far>35.0</far>
           </clip>
         </camera>

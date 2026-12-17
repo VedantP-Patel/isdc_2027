@@ -46,18 +46,28 @@
       </link>
     </model>
 
-    <!-- Home Take-Off Pad (0, 0) -->
+    <!-- Home Take-Off Pad (0, 0) with High-Contrast Yellow H Target for Nadir Camera -->
     <model name="home_pad">
       <static>true</static>
       <pose>0 0 0.015 0 0 0</pose>
       <link name="pad_link">
         <visual name="pad_vis">
-          <geometry><box><size>1.2 1.2 0.03</size></box></geometry>
+          <geometry><box><size>1.4 1.4 0.03</size></box></geometry>
           <material><ambient>0.18 0.20 0.22 1</ambient><diffuse>0.22 0.25 0.28 1</diffuse></material>
         </visual>
-        <visual name="pad_h">
+        <visual name="pad_h_cross">
           <pose>0 0 0.018 0 0 0</pose>
-          <geometry><box><size>0.6 0.14 0.005</size></box></geometry>
+          <geometry><box><size>0.12 0.55 0.005</size></box></geometry>
+          <material><ambient>0.95 0.85 0.1 1</ambient><diffuse>0.95 0.85 0.1 1</diffuse></material>
+        </visual>
+        <visual name="pad_h_left">
+          <pose>0 0.24 0.018 0 0 0</pose>
+          <geometry><box><size>0.55 0.10 0.005</size></box></geometry>
+          <material><ambient>0.95 0.85 0.1 1</ambient><diffuse>0.95 0.85 0.1 1</diffuse></material>
+        </visual>
+        <visual name="pad_h_right">
+          <pose>0 -0.24 0.018 0 0 0</pose>
+          <geometry><box><size>0.55 0.10 0.005</size></box></geometry>
           <material><ambient>0.95 0.85 0.1 1</ambient><diffuse>0.95 0.85 0.1 1</diffuse></material>
         </visual>
       </link>
