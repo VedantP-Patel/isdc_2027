@@ -3527,7 +3527,13 @@ impl eframe::App for GcsApp {
                         }
 
                         // 4. BOTTOM-LEFT UNIFIED DUAL DOCK (Minimap Left + Cam 2 PiP Right)
-                        theme::paint_glass_card(p, dual_dock, 12.0);
+                        if snap.cam2_frame.is_some() && self.layout_mode == CameraLayoutMode::Pip && !self.pip_custom_pos {
+                            // Keep pip_dock_rect completely transparent so WGPU Cam 2 shows at 100% brightness
+                            theme::paint_glass_card(p, map_rect.expand(4.0), 10.0);
+                            p.rect_stroke(dual_dock, 12.0, egui::Stroke::new(1.0_f32, theme::GLASS_STROKE));
+                        } else {
+                            theme::paint_glass_card(p, dual_dock, 12.0);
+                        }
                         let n_pill = egui::Rect::from_min_size(map_rect.min + egui::vec2(5.0, 5.0), egui::vec2(50.0, 17.0));
                         if ui.interact(n_pill, ui.id().with("gta6_north_nose"), egui::Sense::click()).on_hover_text("Toggle Lock North (N) / Nose (HDG) [M]").clicked() {
                             self.map_nose_up = !self.map_nose_up;
