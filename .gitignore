@@ -1,0 +1,14 @@
+build/
+install/
+log/
+target/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.pio/
+isdc_recordings/
+evidence_out/
+*.jpg
+*.png
+!ros2_ws/src/isdc_science_pkg/worlds/**/*.png

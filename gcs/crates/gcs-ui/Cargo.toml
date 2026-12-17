@@ -1,0 +1,19 @@
+[package]
+name = "gcs-ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gcs-protocol = { path = "../gcs-protocol" }
+gcs-scheduler = { path = "../gcs-scheduler" }
+gcs-autopilot = { path = "../gcs-autopilot" }
+gcs-vision = { path = "../gcs-vision" }
+eframe.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+serde_json.workspace = true
+triple_buffer.workspace = true
+tracing.workspace = true
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

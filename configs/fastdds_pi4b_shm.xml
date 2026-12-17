@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!--
+  FastDDS Shared Memory (SHM) + UDPv4 loopback profile sized for Raspberry Pi 4B (8 GB).
+  Usage:
+    export FASTRTPS_DEFAULT_PROFILES_FILE=$(ros2 pkg prefix launch_pkg)/share/launch_pkg/config/fastdds_pi4b_shm.xml
+-->
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>pi4b_shm_transport</transport_id>
+      <type>SHM</type>
+      <!-- 512 KB shared memory segment handles 320x240 RGB (~230 KB) and 200x200 costmaps in L2-friendly chunks -->
+      <segment_size>524288</segment_size>
+      <max_reserved_size>1048576</max_reserved_size>
+    </transport_descriptor>
+  </transport_descriptors>
+
+  <profile>
+    <participant profile_name="pi4b_shm_participant" is_default_profile="true">
+      <rtps>
+        <userTransports>
+          <transport_id>pi4b_shm_transport</transport_id>
+        </userTransports>
+        <!-- Keep built-in transports enabled so telemetry reaches ground station Wi-Fi/UDP while local nodes prefer SHM -->
+        <useBuiltinTransports>true</useBuiltinTransports>
+      </rtps>
+    </participant>
+  </profile>
+</profiles>

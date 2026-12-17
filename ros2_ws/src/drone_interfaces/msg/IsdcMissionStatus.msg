@@ -1,0 +1,10 @@
+builtin_interfaces/Time stamp
+string autonomy_mode
+string phase
+uint8 active_zone_idx
+float32 agl_m
+bool within_25ft_ceiling
+bool drop_zone_locked
+bool payload_released
+uint32 saved_stills_count
+string status_text

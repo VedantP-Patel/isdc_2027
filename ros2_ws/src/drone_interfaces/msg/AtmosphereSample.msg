@@ -1,0 +1,9 @@
+builtin_interfaces/Time stamp
+float32 temperature_c
+float32 humidity_pct
+float32 pressure_hpa
+float32 air_density_kg_m3
+float32 dew_point_c
+float32 agl_m
+string source
+bool valid

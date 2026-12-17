@@ -1,0 +1,29 @@
+# Pixhawk 6C Mini (FMUv6C) ArduCopter 4.5+ Parameters for ISDC 2027 Science Mission
+# Target: Raspberry Pi 4B (TELEM2 UART5 @ 921600), < 2 kg Quadcopter, Baro+Flow+GPS, SERVO9 Gripper
+
+# Companion link on TELEM2 (SERIAL2 / UART5)
+SERIAL2_PROTOCOL,2
+SERIAL2_BAUD,921600
+SERIAL2_OPTIONS,0
+
+# Hard 25 ft (7.62 m) Competition DQ Altitude Fence (23.6 ft safety cap = 7.2 m)
+FENCE_ENABLE,1
+FENCE_TYPE,1
+FENCE_ACTION,1
+FENCE_ALT_MAX,7.2
+FENCE_MARGIN,0.5
+
+# Primary Outdoor EKF3 Sources (GPS + Barometer; downward Optical Flow Surface AGL in ROS 2 / MAVLink)
+EK3_SRC1_POSXY,3
+EK3_SRC1_VELXY,3
+EK3_SRC1_POSZ,1
+GPS1_TYPE,1
+
+# Pilot B Spotter Kill Switch (RC7 = Motor Emergency Stop) & RTL (RC8)
+RC7_OPTION,31
+RC8_OPTION,4
+
+# AA-Battery Gripper Servo on AUX1 / SERVO9 (RC pass-through + MAV_CMD_DO_SET_SERVO in GUIDED)
+SERVO9_FUNCTION,0
+SERVO9_MIN,1000
+SERVO9_MAX,2000

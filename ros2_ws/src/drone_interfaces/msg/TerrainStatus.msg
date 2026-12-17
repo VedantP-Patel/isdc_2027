@@ -1,0 +1,8 @@
+std_msgs/Header header
+float32 agl_m
+float32 terrain_z_m
+float32 slope_pitch_rad
+float32 slope_roll_rad
+float32 under_belly_clearance_m
+bool safe_to_land
+float32 confidence

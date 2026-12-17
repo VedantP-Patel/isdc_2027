@@ -1,0 +1,10 @@
+[package]
+name = "gcs-protocol"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+serde.workspace = true
+bincode.workspace = true
+thiserror.workspace = true

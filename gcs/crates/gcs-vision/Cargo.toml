@@ -1,0 +1,11 @@
+[package]
+name = "gcs-vision"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gcs-protocol = { path = "../gcs-protocol" }
+rtrb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

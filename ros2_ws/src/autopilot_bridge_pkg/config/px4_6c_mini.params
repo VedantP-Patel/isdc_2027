@@ -1,0 +1,22 @@
+# Pixhawk 6C Mini (FMUv6C) PX4 Parameters for Raspberry Pi 4B + uXRCE-DDS + Zero LiDAR
+# TELEM2 maps to UART5 on Pixhawk 6C Mini
+UXRCE_DDS_CFG 102
+MAV_1_CONFIG 0
+SER_TEL2_BAUD 921600
+
+# Enable external visual odometry / downward optical-flow velocity aid when GPS denied
+# Combine Barometer height (or optional downward rangefinder EKF2_RNG_A_HMAX) + Vision Velocity in EKF2
+# Note: uXRCE-DDS client automatically applies FCU-companion timesync offset to timestamps derived from node clock.
+EKF2_HGT_REF 1
+EKF2_OF_CTRL 0
+EKF2_EV_CTRL 7
+EKF2_EV_DELAY 30.0
+EKF2_RNG_A_HMAX 5.0
+
+# Companion ObstacleDistance Collision Prevention (m)
+CP_DIST 1.2
+MPC_POS_MODE 3
+
+# Offboard safety failsafe (return to hold/land if RPi stops heartbeats > 0.5s)
+COM_OF_LOSS_T 0.5
+COM_OBL_RC_ACT 0

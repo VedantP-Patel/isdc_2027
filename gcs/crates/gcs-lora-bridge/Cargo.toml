@@ -1,0 +1,10 @@
+[package]
+name = "gcs-lora-bridge"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+gcs-protocol = { path = "../gcs-protocol" }
+serialport.workspace = true
+serde.workspace = true
+serde_json.workspace = true
