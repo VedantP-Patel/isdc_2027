@@ -1,37 +1,51 @@
 import os
+import sys
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, SetEnvironmentVariable
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction, SetEnvironmentVariable
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 
-def generate_launch_description():
+def _launch_setup(context, *args, **kwargs):
     pkg_share = get_package_share_directory("isdc_science_pkg")
-    world_path = os.path.join(pkg_share, "worlds", "sproscape_mars.sdf")
     models_path = os.path.join(pkg_share, "models")
     ros_gz_launch = os.path.join(
         get_package_share_directory("ros_gz_sim"), "launch", "gz_sim.launch.py"
     )
-    mission_yaml = "/home/vedan/isdc_2027/configs/isdc_science_mission.yaml"
 
+    world_type = LaunchConfiguration("world").perform(context).strip().lower()
+    seed_val = int(LaunchConfiguration("seed").perform(context))
     auto_execute = LaunchConfiguration("auto_execute")
-    gz_args = LaunchConfiguration("gz_args")
     gcs_host = LaunchConfiguration("gcs_host")
+    gz_args_override = LaunchConfiguration("gz_args").perform(context).strip()
 
-    return LaunchDescription([
-        DeclareLaunchArgument("auto_execute", default_value="false"),
-        DeclareLaunchArgument("gcs_host", default_value="auto"),
-        DeclareLaunchArgument("gz_args", default_value=f"-r {world_path}"),
+    if world_type == "minecraft":
+        world_path = "/home/vedan/isdc_2027/ros2_ws/src/isdc_science_pkg/worlds/sproscape_minecraft.sdf"
+        mission_yaml = "/home/vedan/isdc_2027/configs/isdc_minecraft_mission.yaml"
+        if seed_val >= 0 or not os.path.exists(world_path) or not os.path.exists(mission_yaml):
+            use_seed = seed_val if seed_val >= 0 else 42
+            scripts_dir = "/home/vedan/isdc_2027/ros2_ws/src/isdc_science_pkg/scripts"
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
+            from generate_sproscape_world import generate_minecraft_world
+            generate_minecraft_world(seed=use_seed, out_sdf=world_path, out_yaml=mission_yaml)
+    else:
+        world_path = os.path.join(pkg_share, "worlds", "sproscape_mars.sdf")
+        mission_yaml = "/home/vedan/isdc_2027/configs/isdc_science_mission.yaml"
+
+    gz_args_final = gz_args_override if gz_args_override else f"-r {world_path}"
+
+    return [
         SetEnvironmentVariable(
             name="GZ_SIM_RESOURCE_PATH",
             value=models_path + ":" + os.environ.get("GZ_SIM_RESOURCE_PATH", ""),
         ),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(ros_gz_launch),
-            launch_arguments={"gz_args": gz_args}.items(),
+            launch_arguments={"gz_args": gz_args_final}.items(),
         ),
         Node(
             package="ros_gz_bridge",
@@ -89,4 +103,15 @@ def generate_launch_description():
             ],
             output="screen",
         ),
+    ]
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        DeclareLaunchArgument("auto_execute", default_value="false"),
+        DeclareLaunchArgument("gcs_host", default_value="auto"),
+        DeclareLaunchArgument("world", default_value="default", description="default or minecraft"),
+        DeclareLaunchArgument("seed", default_value="-1", description="Minecraft generator seed (>=0 regenerates)"),
+        DeclareLaunchArgument("gz_args", default_value="", description="Optional override for Gazebo gz sim args"),
+        OpaqueFunction(function=_launch_setup),
     ])

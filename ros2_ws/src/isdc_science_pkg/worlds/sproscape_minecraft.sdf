@@ -1,0 +1,3574 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <!-- Procedural Minecraft-Style Martian Sproscape (seed=42) -->
+  <world name="sproscape_mars">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.002</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+    <plugin filename="gz-sim-air-pressure-system" name="gz::sim::systems::AirPressure"/>
+
+    <scene>
+      <ambient>0.74 0.52 0.40 1</ambient>
+      <background>0.78 0.50 0.36 1</background>
+      <shadows>true</shadows>
+    </scene>
+
+    <light type="directional" name="mars_sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 28 0.32 -0.38 0</pose>
+      <diffuse>0.98 0.90 0.80 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.38 0.28 -0.88</direction>
+    </light>
+
+    <model name="sproscape_ground">
+      <static>true</static>
+      <link name="ground_link">
+        <collision name="ground_col">
+          <geometry><plane><normal>0 0 1</normal><size>90 90</size></plane></geometry>
+        </collision>
+        <visual name="base_plane">
+          <geometry><plane><normal>0 0 1</normal><size>90 90</size></plane></geometry>
+          <material><ambient>0.52 0.26 0.16 1</ambient><diffuse>0.58 0.29 0.18 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="minecraft_voxel_terrain">
+      <static>true</static>
+      <link name="voxels">
+        <visual name="tile_0">
+          <pose>-27.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.12 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_1_0">
+          <pose>-27.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_1">
+          <pose>-27.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.24 0.14 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="cliff_2_0">
+          <pose>-27.00 -24.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_2">
+          <pose>-27.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_3_0">
+          <pose>-27.00 -21.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_3">
+          <pose>-27.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.16 1</ambient><diffuse>0.62 0.31 0.19 1</diffuse></material>
+        </visual>
+        <visual name="cliff_4_0">
+          <pose>-27.00 -18.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_4_1">
+          <pose>-27.00 -18.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_4_2">
+          <pose>-27.00 -18.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_4">
+          <pose>-27.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="cliff_5_0">
+          <pose>-27.00 -15.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_5_1">
+          <pose>-27.00 -15.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_5_2">
+          <pose>-27.00 -15.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_5">
+          <pose>-27.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_6_0">
+          <pose>-27.00 -12.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_6_1">
+          <pose>-27.00 -12.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_6">
+          <pose>-27.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.69 0.37 0.21 1</diffuse></material>
+        </visual>
+        <visual name="cliff_7_0">
+          <pose>-27.00 -9.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_7">
+          <pose>-27.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.63 0.39 0.23 1</ambient><diffuse>0.74 0.46 0.27 1</diffuse></material>
+        </visual>
+        <visual name="cliff_8_0">
+          <pose>-27.00 -6.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_8">
+          <pose>-27.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.21 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="cliff_9_0">
+          <pose>-27.00 -3.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_9_1">
+          <pose>-27.00 -3.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_9">
+          <pose>-27.00 0.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.52 0.25 0.15 1</ambient><diffuse>0.61 0.30 0.18 1</diffuse></material>
+        </visual>
+        <visual name="cliff_10_0">
+          <pose>-27.00 0.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_10">
+          <pose>-27.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.45 0.23 0.15 1</ambient><diffuse>0.53 0.27 0.18 1</diffuse></material>
+        </visual>
+        <visual name="cliff_11_0">
+          <pose>-27.00 3.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_11_1">
+          <pose>-27.00 3.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_11">
+          <pose>-27.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.22 0.17 0.15 1</ambient><diffuse>0.26 0.20 0.18 1</diffuse></material>
+        </visual>
+        <visual name="cliff_12_0">
+          <pose>-27.00 6.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_12_1">
+          <pose>-27.00 6.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_12">
+          <pose>-27.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.40 0.18 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="cliff_13_0">
+          <pose>-27.00 9.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_13_1">
+          <pose>-27.00 9.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_13">
+          <pose>-27.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="cliff_14_0">
+          <pose>-27.00 12.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_14">
+          <pose>-27.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="cliff_15_0">
+          <pose>-27.00 15.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_15_1">
+          <pose>-27.00 15.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_15_2">
+          <pose>-27.00 15.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_15">
+          <pose>-27.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.24 0.14 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="cliff_16_0">
+          <pose>-27.00 18.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_16_1">
+          <pose>-27.00 18.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_16">
+          <pose>-27.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.40 0.18 0.11 1</ambient><diffuse>0.47 0.21 0.12 1</diffuse></material>
+        </visual>
+        <visual name="cliff_17_0">
+          <pose>-27.00 21.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_17_1">
+          <pose>-27.00 21.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_17">
+          <pose>-27.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.28 0.18 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="cliff_18_0">
+          <pose>-27.00 24.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_18_1">
+          <pose>-27.00 24.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_18_2">
+          <pose>-27.00 24.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_18">
+          <pose>-27.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.15 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="cliff_19_0">
+          <pose>-27.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_19_1">
+          <pose>-27.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_19">
+          <pose>-24.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.17 1</ambient><diffuse>0.62 0.31 0.19 1</diffuse></material>
+        </visual>
+        <visual name="cliff_20_0">
+          <pose>-24.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_20_1">
+          <pose>-24.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_20_2">
+          <pose>-24.00 -27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_20">
+          <pose>-24.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.40 0.18 0.11 1</ambient><diffuse>0.47 0.21 0.12 1</diffuse></material>
+        </visual>
+        <visual name="tile_21">
+          <pose>-24.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.28 0.18 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_22">
+          <pose>-24.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.60 0.32 0.19 1</ambient><diffuse>0.70 0.38 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_23">
+          <pose>-24.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.71 0.43 0.24 1</diffuse></material>
+        </visual>
+        <visual name="tile_24">
+          <pose>-24.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.60 0.32 0.19 1</ambient><diffuse>0.70 0.38 0.22 1</diffuse></material>
+        </visual>
+        <visual name="blk1_25">
+          <pose>-24.00 -12.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+          <material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="blk2_25">
+          <pose>-24.00 -12.00 1.60 0 0 0</pose>
+          <geometry><box><size>1.10 1.10 0.80</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_25">
+          <pose>-24.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.62 0.38 0.22 1</ambient><diffuse>0.73 0.45 0.26 1</diffuse></material>
+        </visual>
+        <visual name="tile_26">
+          <pose>-24.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.59 0.32 0.18 1</ambient><diffuse>0.69 0.37 0.21 1</diffuse></material>
+        </visual>
+        <visual name="step_27">
+          <pose>-24.00 -6.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_27">
+          <pose>-24.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_28">
+          <pose>-24.00 0.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_29">
+          <pose>-24.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.23 0.18 0.16 1</ambient><diffuse>0.27 0.21 0.19 1</diffuse></material>
+        </visual>
+        <visual name="tile_30">
+          <pose>-24.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_31">
+          <pose>-24.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.23 0.18 0.16 1</ambient><diffuse>0.27 0.21 0.19 1</diffuse></material>
+        </visual>
+        <visual name="tile_32">
+          <pose>-24.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.40 0.18 0.10 1</ambient><diffuse>0.47 0.21 0.12 1</diffuse></material>
+        </visual>
+        <visual name="tile_33">
+          <pose>-24.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.28 0.18 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_34">
+          <pose>-24.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.40 0.18 0.11 1</ambient><diffuse>0.47 0.21 0.12 1</diffuse></material>
+        </visual>
+        <visual name="tile_35">
+          <pose>-24.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.16 1</ambient><diffuse>0.62 0.31 0.19 1</diffuse></material>
+        </visual>
+        <visual name="tile_36">
+          <pose>-24.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_37">
+          <pose>-24.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.28 0.18 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="cliff_38_0">
+          <pose>-24.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_38_1">
+          <pose>-24.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_38_2">
+          <pose>-24.00 27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_38">
+          <pose>-21.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_39_0">
+          <pose>-21.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_39_1">
+          <pose>-21.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_39">
+          <pose>-21.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.25 0.14 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_40">
+          <pose>-21.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_41">
+          <pose>-21.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_42">
+          <pose>-21.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.57 0.30 0.16 1</ambient><diffuse>0.67 0.35 0.19 1</diffuse></material>
+        </visual>
+        <visual name="tile_43">
+          <pose>-21.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.59 0.36 0.19 1</ambient><diffuse>0.70 0.42 0.23 1</diffuse></material>
+        </visual>
+        <visual name="tile_44">
+          <pose>-21.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.59 0.32 0.18 1</ambient><diffuse>0.70 0.38 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_45">
+          <pose>-21.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.25 0.14 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="blk1_46">
+          <pose>-21.00 -6.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+          <material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_46">
+          <pose>-21.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.13 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_47">
+          <pose>-21.00 0.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.29 0.23 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_48">
+          <pose>-21.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="tile_49">
+          <pose>-21.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.26 0.21 0.19 1</ambient><diffuse>0.31 0.25 0.23 1</diffuse></material>
+        </visual>
+        <visual name="tile_50">
+          <pose>-21.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.18 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_51">
+          <pose>-21.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.28 0.17 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_52">
+          <pose>-21.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.14 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_53">
+          <pose>-21.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.52 0.25 0.15 1</ambient><diffuse>0.61 0.30 0.18 1</diffuse></material>
+        </visual>
+        <visual name="blk1_54">
+          <pose>-21.00 18.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+          <material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="blk2_54">
+          <pose>-21.00 18.00 1.60 0 0 0</pose>
+          <geometry><box><size>1.10 1.10 0.80</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_54">
+          <pose>-21.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_55">
+          <pose>-21.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.29 0.19 1</ambient><diffuse>0.65 0.34 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_56">
+          <pose>-21.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="cliff_57_0">
+          <pose>-21.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_57">
+          <pose>-18.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.28 0.18 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="cliff_58_0">
+          <pose>-18.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_58_1">
+          <pose>-18.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_58">
+          <pose>-18.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.14 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_59">
+          <pose>-18.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.60 0.36 0.20 1</ambient><diffuse>0.70 0.42 0.23 1</diffuse></material>
+        </visual>
+        <visual name="tile_60">
+          <pose>-18.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.56 0.29 0.15 1</ambient><diffuse>0.66 0.34 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_61">
+          <pose>-18.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.63 0.40 0.23 1</ambient><diffuse>0.75 0.47 0.28 1</diffuse></material>
+        </visual>
+        <visual name="tile_62">
+          <pose>-18.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.58 0.31 0.18 1</ambient><diffuse>0.69 0.37 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_63">
+          <pose>-18.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.24 0.14 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_64">
+          <pose>-18.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.45 0.23 0.15 1</ambient><diffuse>0.53 0.27 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_65">
+          <pose>-18.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.22 0.17 0.16 1</ambient><diffuse>0.26 0.20 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_66">
+          <pose>-18.00 0.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="step_67">
+          <pose>-18.00 0.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_67">
+          <pose>-18.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.25 0.20 0.18 1</ambient><diffuse>0.29 0.23 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_68">
+          <pose>-18.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.45 0.23 0.15 1</ambient><diffuse>0.53 0.27 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_69">
+          <pose>-18.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.24 0.14 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_70">
+          <pose>-18.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_71">
+          <pose>-18.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.26 0.21 0.19 1</ambient><diffuse>0.31 0.25 0.23 1</diffuse></material>
+        </visual>
+        <visual name="tile_72">
+          <pose>-18.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_73">
+          <pose>-18.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_74">
+          <pose>-18.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.45 0.23 0.15 1</ambient><diffuse>0.53 0.27 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_75">
+          <pose>-18.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.62 0.38 0.22 1</ambient><diffuse>0.73 0.45 0.26 1</diffuse></material>
+        </visual>
+        <visual name="cliff_76_0">
+          <pose>-18.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_76_1">
+          <pose>-18.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_76_2">
+          <pose>-18.00 27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_76">
+          <pose>-15.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.19 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="cliff_77_0">
+          <pose>-15.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_77_1">
+          <pose>-15.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_77_2">
+          <pose>-15.00 -27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_77">
+          <pose>-15.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_78">
+          <pose>-15.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="step_79">
+          <pose>-15.00 -21.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_79">
+          <pose>-15.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.60 0.36 0.20 1</ambient><diffuse>0.70 0.42 0.23 1</diffuse></material>
+        </visual>
+        <visual name="tile_80">
+          <pose>-15.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.69 0.37 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_81">
+          <pose>-15.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.60 0.36 0.20 1</ambient><diffuse>0.70 0.42 0.23 1</diffuse></material>
+        </visual>
+        <visual name="step_82">
+          <pose>-15.00 -12.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_82">
+          <pose>-15.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.13 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_83">
+          <pose>-15.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.28 0.18 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_84">
+          <pose>-15.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.40 0.18 0.11 1</ambient><diffuse>0.47 0.21 0.12 1</diffuse></material>
+        </visual>
+        <visual name="tile_85">
+          <pose>-15.00 0.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_86">
+          <pose>-15.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_87">
+          <pose>-15.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.17 1</ambient><diffuse>0.62 0.31 0.19 1</diffuse></material>
+        </visual>
+        <visual name="tile_88">
+          <pose>-15.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.14 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_89">
+          <pose>-15.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.25 0.20 0.19 1</ambient><diffuse>0.30 0.24 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_90">
+          <pose>-15.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_91">
+          <pose>-15.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.22 0.17 0.15 1</ambient><diffuse>0.26 0.20 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_92">
+          <pose>-15.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.12 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_93">
+          <pose>-15.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.62 0.39 0.22 1</ambient><diffuse>0.73 0.45 0.26 1</diffuse></material>
+        </visual>
+        <visual name="tile_94">
+          <pose>-15.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.60 0.33 0.19 1</ambient><diffuse>0.71 0.39 0.23 1</diffuse></material>
+        </visual>
+        <visual name="cliff_95_0">
+          <pose>-15.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_95">
+          <pose>-12.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.50 0.24 0.14 1</ambient><diffuse>0.59 0.28 0.16 1</diffuse></material>
+        </visual>
+        <visual name="cliff_96_0">
+          <pose>-12.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_96_1">
+          <pose>-12.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_96_2">
+          <pose>-12.00 -27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_96">
+          <pose>-12.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.57 0.30 0.16 1</ambient><diffuse>0.67 0.35 0.19 1</diffuse></material>
+        </visual>
+        <visual name="tile_97">
+          <pose>-12.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.60 0.36 0.20 1</ambient><diffuse>0.70 0.42 0.23 1</diffuse></material>
+        </visual>
+        <visual name="blk1_98">
+          <pose>-12.00 -21.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+          <material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="blk2_98">
+          <pose>-12.00 -21.00 1.60 0 0 0</pose>
+          <geometry><box><size>1.10 1.10 0.80</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_98">
+          <pose>-12.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.57 0.30 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_99">
+          <pose>-12.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.25 0.15 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_100">
+          <pose>-12.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.12 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_101">
+          <pose>-12.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.16 1</ambient><diffuse>0.62 0.31 0.19 1</diffuse></material>
+        </visual>
+        <visual name="step_102">
+          <pose>-12.00 -9.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_102">
+          <pose>-12.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.45 0.23 0.15 1</ambient><diffuse>0.53 0.27 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_103">
+          <pose>-12.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.29 0.19 1</ambient><diffuse>0.65 0.34 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_104">
+          <pose>-12.00 0.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.15 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="blk1_105">
+          <pose>-12.00 0.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+          <material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="blk2_105">
+          <pose>-12.00 0.00 1.60 0 0 0</pose>
+          <geometry><box><size>1.10 1.10 0.80</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_105">
+          <pose>-12.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.25 0.15 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_106">
+          <pose>-12.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.40 0.18 0.10 1</ambient><diffuse>0.47 0.21 0.12 1</diffuse></material>
+        </visual>
+        <visual name="tile_107">
+          <pose>-12.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.26 0.21 0.19 1</ambient><diffuse>0.31 0.25 0.23 1</diffuse></material>
+        </visual>
+        <visual name="tile_108">
+          <pose>-12.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.14 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_109">
+          <pose>-12.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.23 0.18 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_110">
+          <pose>-12.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.45 0.23 0.15 1</ambient><diffuse>0.53 0.27 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_111">
+          <pose>-12.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="blk1_112">
+          <pose>-12.00 21.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+          <material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="blk2_112">
+          <pose>-12.00 21.00 1.60 0 0 0</pose>
+          <geometry><box><size>1.10 1.10 0.80</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_112">
+          <pose>-12.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.60 0.33 0.19 1</ambient><diffuse>0.71 0.39 0.23 1</diffuse></material>
+        </visual>
+        <visual name="tile_113">
+          <pose>-12.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.61 0.38 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_114_0">
+          <pose>-12.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_114_1">
+          <pose>-12.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_114_2">
+          <pose>-12.00 27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_114">
+          <pose>-9.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.19 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="cliff_115_0">
+          <pose>-9.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_115">
+          <pose>-9.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_116">
+          <pose>-9.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.15 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="blk1_117">
+          <pose>-9.00 -21.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+          <material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_117">
+          <pose>-9.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.24 0.14 1</ambient><diffuse>0.59 0.28 0.16 1</diffuse></material>
+        </visual>
+        <visual name="blk1_118">
+          <pose>-9.00 -18.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+          <material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_118">
+          <pose>-9.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_119">
+          <pose>-9.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.24 0.14 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_120">
+          <pose>-9.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_121">
+          <pose>-9.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_122">
+          <pose>-9.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.13 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_123">
+          <pose>-9.00 0.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.29 0.18 1</ambient><diffuse>0.65 0.34 0.22 1</diffuse></material>
+        </visual>
+        <visual name="blk1_124">
+          <pose>-9.00 0.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+          <material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_124">
+          <pose>-9.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_125">
+          <pose>-9.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_126">
+          <pose>-9.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.19 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="tile_127">
+          <pose>-9.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.24 0.14 1</ambient><diffuse>0.59 0.28 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_128">
+          <pose>-9.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.45 0.23 0.15 1</ambient><diffuse>0.53 0.27 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_129">
+          <pose>-9.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.24 0.14 1</ambient><diffuse>0.59 0.28 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_130">
+          <pose>-9.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="tile_131">
+          <pose>-9.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.28 0.18 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_132">
+          <pose>-9.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="cliff_133_0">
+          <pose>-9.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_133">
+          <pose>-6.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.52 0.26 0.16 1</ambient><diffuse>0.62 0.31 0.19 1</diffuse></material>
+        </visual>
+        <visual name="cliff_134_0">
+          <pose>-6.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_134_1">
+          <pose>-6.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_134_2">
+          <pose>-6.00 -27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_134">
+          <pose>-6.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.21 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_135">
+          <pose>-6.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.29 0.19 1</ambient><diffuse>0.65 0.34 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_136">
+          <pose>-6.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.40 0.18 0.10 1</ambient><diffuse>0.47 0.21 0.12 1</diffuse></material>
+        </visual>
+        <visual name="tile_137">
+          <pose>-6.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.23 0.18 0.16 1</ambient><diffuse>0.27 0.21 0.19 1</diffuse></material>
+        </visual>
+        <visual name="tile_138">
+          <pose>-6.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.45 0.23 0.15 1</ambient><diffuse>0.53 0.27 0.18 1</diffuse></material>
+        </visual>
+        <visual name="step_139">
+          <pose>-6.00 -12.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_139">
+          <pose>-6.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.24 0.14 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="step_140">
+          <pose>-6.00 -9.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_140">
+          <pose>-6.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_141">
+          <pose>-6.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_142">
+          <pose>-6.00 0.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_143">
+          <pose>-6.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_144">
+          <pose>-6.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_145">
+          <pose>-6.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.28 0.18 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="step_146">
+          <pose>-6.00 9.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_146">
+          <pose>-6.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.12 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_147">
+          <pose>-6.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.50 0.24 0.14 1</ambient><diffuse>0.59 0.28 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_148">
+          <pose>-6.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.58 0.31 0.18 1</ambient><diffuse>0.69 0.37 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_149">
+          <pose>-6.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.28 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_150">
+          <pose>-6.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.12 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="step_151">
+          <pose>-6.00 24.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_151">
+          <pose>-6.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.22 0.17 0.15 1</ambient><diffuse>0.25 0.19 0.17 1</diffuse></material>
+        </visual>
+        <visual name="cliff_152_0">
+          <pose>-6.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_152_1">
+          <pose>-6.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_152_2">
+          <pose>-6.00 27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_152">
+          <pose>-3.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.45 0.22 0.15 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="cliff_153_0">
+          <pose>-3.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_153_1">
+          <pose>-3.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_153_2">
+          <pose>-3.00 -27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_153">
+          <pose>-3.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.50 0.24 0.14 1</ambient><diffuse>0.59 0.28 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_154">
+          <pose>-3.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_155">
+          <pose>-3.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.21 0.16 0.15 1</ambient><diffuse>0.25 0.19 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_156">
+          <pose>-3.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.45 0.23 0.15 1</ambient><diffuse>0.53 0.27 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_157">
+          <pose>-3.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.50 0.24 0.14 1</ambient><diffuse>0.59 0.28 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_158">
+          <pose>-3.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_159">
+          <pose>-3.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.52 0.26 0.15 1</ambient><diffuse>0.61 0.30 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_160">
+          <pose>-3.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.15 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_161">
+          <pose>-3.00 0.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.29 0.19 1</ambient><diffuse>0.65 0.34 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_162">
+          <pose>-3.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_163">
+          <pose>-3.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.29 0.18 1</ambient><diffuse>0.65 0.34 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_164">
+          <pose>-3.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_165">
+          <pose>-3.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.60 0.36 0.20 1</ambient><diffuse>0.70 0.42 0.23 1</diffuse></material>
+        </visual>
+        <visual name="tile_166">
+          <pose>-3.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.56 0.29 0.15 1</ambient><diffuse>0.66 0.34 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_167">
+          <pose>-3.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.63 0.39 0.23 1</ambient><diffuse>0.74 0.46 0.27 1</diffuse></material>
+        </visual>
+        <visual name="tile_168">
+          <pose>-3.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_169">
+          <pose>-3.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.23 0.17 0.16 1</ambient><diffuse>0.26 0.20 0.18 1</diffuse></material>
+        </visual>
+        <visual name="blk1_170">
+          <pose>-3.00 24.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+          <material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_170">
+          <pose>-3.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="cliff_171_0">
+          <pose>-3.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_171">
+          <pose>0.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.28 0.18 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="cliff_172_0">
+          <pose>0.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_172">
+          <pose>0.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_173">
+          <pose>0.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.23 0.18 0.16 1</ambient><diffuse>0.27 0.21 0.19 1</diffuse></material>
+        </visual>
+        <visual name="tile_174">
+          <pose>0.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.15 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_175">
+          <pose>0.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.25 0.20 0.18 1</ambient><diffuse>0.29 0.23 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_176">
+          <pose>0.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="step_177">
+          <pose>0.00 -12.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_177">
+          <pose>0.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.28 0.18 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_178">
+          <pose>0.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_179">
+          <pose>0.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_180">
+          <pose>0.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.28 0.18 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_181">
+          <pose>0.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.57 0.30 0.16 1</ambient><diffuse>0.67 0.35 0.19 1</diffuse></material>
+        </visual>
+        <visual name="tile_182">
+          <pose>0.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.59 0.35 0.19 1</ambient><diffuse>0.69 0.41 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_183">
+          <pose>0.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.57 0.29 0.16 1</ambient><diffuse>0.67 0.35 0.19 1</diffuse></material>
+        </visual>
+        <visual name="tile_184">
+          <pose>0.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.64 0.40 0.24 1</ambient><diffuse>0.75 0.47 0.28 1</diffuse></material>
+        </visual>
+        <visual name="step_185">
+          <pose>0.00 15.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_185">
+          <pose>0.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.13 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_186">
+          <pose>0.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.28 0.18 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_187">
+          <pose>0.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.45 0.23 0.15 1</ambient><diffuse>0.53 0.27 0.18 1</diffuse></material>
+        </visual>
+        <visual name="step_188">
+          <pose>0.00 24.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_188">
+          <pose>0.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.26 0.21 0.19 1</ambient><diffuse>0.30 0.24 0.22 1</diffuse></material>
+        </visual>
+        <visual name="cliff_189_0">
+          <pose>0.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_189">
+          <pose>3.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="cliff_190_0">
+          <pose>3.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_190_1">
+          <pose>3.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_190_2">
+          <pose>3.00 -27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_190">
+          <pose>3.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.23 0.18 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_191">
+          <pose>3.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.14 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_192">
+          <pose>3.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.26 0.21 0.19 1</ambient><diffuse>0.31 0.25 0.23 1</diffuse></material>
+        </visual>
+        <visual name="tile_193">
+          <pose>3.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_194">
+          <pose>3.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.29 0.18 1</ambient><diffuse>0.65 0.34 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_195">
+          <pose>3.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.13 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_196">
+          <pose>3.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.24 0.14 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_197">
+          <pose>3.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_198">
+          <pose>3.00 0.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_199">
+          <pose>3.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.57 0.30 0.16 1</ambient><diffuse>0.67 0.35 0.19 1</diffuse></material>
+        </visual>
+        <visual name="tile_200">
+          <pose>3.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.62 0.38 0.22 1</ambient><diffuse>0.73 0.45 0.26 1</diffuse></material>
+        </visual>
+        <visual name="tile_201">
+          <pose>3.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.56 0.29 0.15 1</ambient><diffuse>0.66 0.34 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_202">
+          <pose>3.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.71 0.43 0.24 1</diffuse></material>
+        </visual>
+        <visual name="tile_203">
+          <pose>3.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.56 0.29 0.15 1</ambient><diffuse>0.66 0.34 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_204">
+          <pose>3.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.52 0.26 0.16 1</ambient><diffuse>0.61 0.30 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_205">
+          <pose>3.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="tile_206">
+          <pose>3.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.25 0.20 0.18 1</ambient><diffuse>0.30 0.24 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_207">
+          <pose>3.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.19 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="cliff_208_0">
+          <pose>3.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_208_1">
+          <pose>3.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_208">
+          <pose>6.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.24 0.18 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="cliff_209_0">
+          <pose>6.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_209">
+          <pose>6.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_210">
+          <pose>6.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.26 0.21 0.19 1</ambient><diffuse>0.31 0.25 0.23 1</diffuse></material>
+        </visual>
+        <visual name="tile_211">
+          <pose>6.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_212">
+          <pose>6.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_213">
+          <pose>6.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.40 0.18 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_214">
+          <pose>6.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.22 0.17 0.16 1</ambient><diffuse>0.26 0.20 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_215">
+          <pose>6.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.14 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="blk1_216">
+          <pose>6.00 -6.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+          <material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="blk2_216">
+          <pose>6.00 -6.00 1.60 0 0 0</pose>
+          <geometry><box><size>1.10 1.10 0.80</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_216">
+          <pose>6.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.29 0.19 1</ambient><diffuse>0.65 0.34 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_217">
+          <pose>6.00 0.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.14 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_218">
+          <pose>6.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_219">
+          <pose>6.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_220">
+          <pose>6.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.71 0.43 0.24 1</diffuse></material>
+        </visual>
+        <visual name="tile_221">
+          <pose>6.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.56 0.29 0.15 1</ambient><diffuse>0.66 0.34 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_222">
+          <pose>6.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.28 0.18 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_223">
+          <pose>6.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.15 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_224">
+          <pose>6.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.25 0.15 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_225">
+          <pose>6.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_226">
+          <pose>6.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.16 1</ambient><diffuse>0.62 0.31 0.19 1</diffuse></material>
+        </visual>
+        <visual name="cliff_227_0">
+          <pose>6.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_227">
+          <pose>9.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_228_0">
+          <pose>9.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_228_1">
+          <pose>9.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_228">
+          <pose>9.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_229">
+          <pose>9.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.13 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_230">
+          <pose>9.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.28 0.18 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_231">
+          <pose>9.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_232">
+          <pose>9.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.25 0.20 0.19 1</ambient><diffuse>0.30 0.24 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_233">
+          <pose>9.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.45 0.22 0.15 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_234">
+          <pose>9.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_235">
+          <pose>9.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_236">
+          <pose>9.00 0.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.63 0.39 0.23 1</ambient><diffuse>0.74 0.46 0.27 1</diffuse></material>
+        </visual>
+        <visual name="tile_237">
+          <pose>9.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.58 0.31 0.18 1</ambient><diffuse>0.69 0.37 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_238">
+          <pose>9.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.59 0.35 0.19 1</ambient><diffuse>0.69 0.41 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_239">
+          <pose>9.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.57 0.29 0.16 1</ambient><diffuse>0.67 0.35 0.19 1</diffuse></material>
+        </visual>
+        <visual name="tile_240">
+          <pose>9.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.16 1</ambient><diffuse>0.62 0.31 0.19 1</diffuse></material>
+        </visual>
+        <visual name="step_241">
+          <pose>9.00 12.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_241">
+          <pose>9.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_242">
+          <pose>9.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="step_243">
+          <pose>9.00 18.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_243">
+          <pose>9.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="tile_244">
+          <pose>9.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.52 0.26 0.16 1</ambient><diffuse>0.61 0.30 0.18 1</diffuse></material>
+        </visual>
+        <visual name="blk1_245">
+          <pose>9.00 24.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+          <material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="blk2_245">
+          <pose>9.00 24.00 1.60 0 0 0</pose>
+          <geometry><box><size>1.10 1.10 0.80</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_245">
+          <pose>9.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.45 0.22 0.15 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="cliff_246_0">
+          <pose>9.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_246_1">
+          <pose>9.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_246_2">
+          <pose>9.00 27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_246">
+          <pose>12.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.29 0.18 1</ambient><diffuse>0.65 0.34 0.22 1</diffuse></material>
+        </visual>
+        <visual name="cliff_247_0">
+          <pose>12.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_247">
+          <pose>12.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.15 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_248">
+          <pose>12.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.52 0.26 0.16 1</ambient><diffuse>0.61 0.30 0.18 1</diffuse></material>
+        </visual>
+        <visual name="step_249">
+          <pose>12.00 -21.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_249">
+          <pose>12.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="tile_250">
+          <pose>12.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.25 0.20 0.18 1</ambient><diffuse>0.30 0.24 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_251">
+          <pose>12.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.15 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_252">
+          <pose>12.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.23 0.18 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_253">
+          <pose>12.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_254">
+          <pose>12.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.25 0.15 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_255">
+          <pose>12.00 0.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.57 0.30 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="step_256">
+          <pose>12.00 0.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_256">
+          <pose>12.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.60 0.37 0.20 1</ambient><diffuse>0.71 0.43 0.24 1</diffuse></material>
+        </visual>
+        <visual name="tile_257">
+          <pose>12.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.57 0.30 0.17 1</ambient><diffuse>0.67 0.35 0.19 1</diffuse></material>
+        </visual>
+        <visual name="tile_258">
+          <pose>12.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.25 0.14 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_259">
+          <pose>12.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="step_260">
+          <pose>12.00 12.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_260">
+          <pose>12.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="step_261">
+          <pose>12.00 15.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_261">
+          <pose>12.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="tile_262">
+          <pose>12.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.50 0.24 0.14 1</ambient><diffuse>0.59 0.28 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_263">
+          <pose>12.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_264">
+          <pose>12.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.50 0.24 0.14 1</ambient><diffuse>0.59 0.28 0.16 1</diffuse></material>
+        </visual>
+        <visual name="cliff_265_0">
+          <pose>12.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_265_1">
+          <pose>12.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_265">
+          <pose>15.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="cliff_266_0">
+          <pose>15.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_266_1">
+          <pose>15.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_266">
+          <pose>15.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.52 0.25 0.15 1</ambient><diffuse>0.61 0.30 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_267">
+          <pose>15.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="tile_268">
+          <pose>15.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.28 0.17 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_269">
+          <pose>15.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.14 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_270">
+          <pose>15.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.25 0.15 1</ambient><diffuse>0.61 0.30 0.18 1</diffuse></material>
+        </visual>
+        <visual name="step_271">
+          <pose>15.00 -12.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_271">
+          <pose>15.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.40 0.18 0.10 1</ambient><diffuse>0.47 0.21 0.12 1</diffuse></material>
+        </visual>
+        <visual name="tile_272">
+          <pose>15.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.29 0.19 1</ambient><diffuse>0.65 0.34 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_273">
+          <pose>15.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_274">
+          <pose>15.00 0.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_275">
+          <pose>15.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.14 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_276">
+          <pose>15.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.29 0.18 1</ambient><diffuse>0.65 0.34 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_277">
+          <pose>15.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_278">
+          <pose>15.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.50 0.24 0.14 1</ambient><diffuse>0.59 0.28 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_279">
+          <pose>15.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="step_280">
+          <pose>15.00 15.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_280">
+          <pose>15.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_281">
+          <pose>15.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_282">
+          <pose>15.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.28 0.18 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="blk1_283">
+          <pose>15.00 24.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+          <material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_283">
+          <pose>15.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="cliff_284_0">
+          <pose>15.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_284">
+          <pose>18.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.28 0.18 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="cliff_285_0">
+          <pose>18.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_285">
+          <pose>18.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.45 0.23 0.15 1</ambient><diffuse>0.53 0.27 0.18 1</diffuse></material>
+        </visual>
+        <visual name="step_286">
+          <pose>18.00 -24.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_286">
+          <pose>18.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.50 0.24 0.14 1</ambient><diffuse>0.59 0.28 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_287">
+          <pose>18.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.19 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="tile_288">
+          <pose>18.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_289">
+          <pose>18.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.45 0.23 0.15 1</ambient><diffuse>0.53 0.27 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_290">
+          <pose>18.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="step_291">
+          <pose>18.00 -9.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_291">
+          <pose>18.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.59 0.32 0.18 1</ambient><diffuse>0.69 0.37 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_292">
+          <pose>18.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.24 0.14 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_293">
+          <pose>18.00 0.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.15 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_294">
+          <pose>18.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_295">
+          <pose>18.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.18 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_296">
+          <pose>18.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.26 0.21 0.19 1</ambient><diffuse>0.31 0.25 0.23 1</diffuse></material>
+        </visual>
+        <visual name="tile_297">
+          <pose>18.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.14 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_298">
+          <pose>18.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.52 0.26 0.16 1</ambient><diffuse>0.62 0.31 0.19 1</diffuse></material>
+        </visual>
+        <visual name="tile_299">
+          <pose>18.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_300">
+          <pose>18.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.54 0.28 0.18 1</ambient><diffuse>0.64 0.33 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_301">
+          <pose>18.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.40 0.18 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_302">
+          <pose>18.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="cliff_303_0">
+          <pose>18.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_303_1">
+          <pose>18.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_303">
+          <pose>21.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.21 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="cliff_304_0">
+          <pose>21.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_304_1">
+          <pose>21.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_304">
+          <pose>21.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.25 0.14 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_305">
+          <pose>21.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_306">
+          <pose>21.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.28 0.18 1</ambient><diffuse>0.65 0.34 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_307">
+          <pose>21.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_308">
+          <pose>21.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.62 0.38 0.22 1</ambient><diffuse>0.73 0.45 0.26 1</diffuse></material>
+        </visual>
+        <visual name="tile_309">
+          <pose>21.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.57 0.29 0.16 1</ambient><diffuse>0.66 0.34 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_310">
+          <pose>21.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.60 0.36 0.20 1</ambient><diffuse>0.71 0.43 0.24 1</diffuse></material>
+        </visual>
+        <visual name="tile_311">
+          <pose>21.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.14 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_312">
+          <pose>21.00 0.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.25 0.20 0.18 1</ambient><diffuse>0.29 0.23 0.21 1</diffuse></material>
+        </visual>
+        <visual name="tile_313">
+          <pose>21.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="tile_314">
+          <pose>21.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_315">
+          <pose>21.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_316">
+          <pose>21.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.25 0.15 1</ambient><diffuse>0.61 0.30 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_317">
+          <pose>21.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.13 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="tile_318">
+          <pose>21.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.16 1</ambient><diffuse>0.62 0.31 0.19 1</diffuse></material>
+        </visual>
+        <visual name="tile_319">
+          <pose>21.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_320">
+          <pose>21.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.52 0.26 0.16 1</ambient><diffuse>0.61 0.30 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_321">
+          <pose>21.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="cliff_322_0">
+          <pose>21.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_322_1">
+          <pose>21.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_322">
+          <pose>24.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="cliff_323_0">
+          <pose>24.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_323_1">
+          <pose>24.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_323">
+          <pose>24.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.12 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="step_324">
+          <pose>24.00 -24.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_324">
+          <pose>24.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.52 0.25 0.15 1</ambient><diffuse>0.61 0.30 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_325">
+          <pose>24.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.56 0.29 0.16 1</ambient><diffuse>0.66 0.34 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_326">
+          <pose>24.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.71 0.43 0.24 1</diffuse></material>
+        </visual>
+        <visual name="tile_327">
+          <pose>24.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.57 0.30 0.16 1</ambient><diffuse>0.67 0.35 0.19 1</diffuse></material>
+        </visual>
+        <visual name="tile_328">
+          <pose>24.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.61 0.38 0.22 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_329">
+          <pose>24.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_330">
+          <pose>24.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.25 0.15 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_331">
+          <pose>24.00 0.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.19 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="tile_332">
+          <pose>24.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.26 0.21 0.19 1</ambient><diffuse>0.31 0.25 0.23 1</diffuse></material>
+        </visual>
+        <visual name="tile_333">
+          <pose>24.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="tile_334">
+          <pose>24.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.23 0.18 0.16 1</ambient><diffuse>0.27 0.21 0.19 1</diffuse></material>
+        </visual>
+        <visual name="tile_335">
+          <pose>24.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.22 0.14 1</ambient><diffuse>0.52 0.26 0.17 1</diffuse></material>
+        </visual>
+        <visual name="tile_336">
+          <pose>24.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.55 0.29 0.19 1</ambient><diffuse>0.65 0.34 0.22 1</diffuse></material>
+        </visual>
+        <visual name="tile_337">
+          <pose>24.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.19 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="tile_338">
+          <pose>24.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.52 0.25 0.15 1</ambient><diffuse>0.61 0.30 0.18 1</diffuse></material>
+        </visual>
+        <visual name="tile_339">
+          <pose>24.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.41 0.18 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="step_340">
+          <pose>24.00 24.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+          <material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="tile_340">
+          <pose>24.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.50 0.24 0.14 1</ambient><diffuse>0.59 0.28 0.16 1</diffuse></material>
+        </visual>
+        <visual name="cliff_341_0">
+          <pose>24.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_341_1">
+          <pose>24.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_341">
+          <pose>27.00 -27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.44 0.21 0.14 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="cliff_342_0">
+          <pose>27.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_342">
+          <pose>27.00 -24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.53 0.27 0.17 1</ambient><diffuse>0.63 0.32 0.20 1</diffuse></material>
+        </visual>
+        <visual name="cliff_343_0">
+          <pose>27.00 -24.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_343_1">
+          <pose>27.00 -24.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_343">
+          <pose>27.00 -21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.56 0.29 0.15 1</ambient><diffuse>0.66 0.34 0.18 1</diffuse></material>
+        </visual>
+        <visual name="cliff_344_0">
+          <pose>27.00 -21.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_344">
+          <pose>27.00 -18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.62 0.38 0.22 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_345_0">
+          <pose>27.00 -18.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_345_1">
+          <pose>27.00 -18.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_345">
+          <pose>27.00 -15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.58 0.30 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material>
+        </visual>
+        <visual name="cliff_346_0">
+          <pose>27.00 -15.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_346_1">
+          <pose>27.00 -15.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_346">
+          <pose>27.00 -12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.60 0.36 0.20 1</ambient><diffuse>0.70 0.42 0.23 1</diffuse></material>
+        </visual>
+        <visual name="cliff_347_0">
+          <pose>27.00 -12.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_347">
+          <pose>27.00 -9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.57 0.29 0.16 1</ambient><diffuse>0.67 0.35 0.19 1</diffuse></material>
+        </visual>
+        <visual name="cliff_348_0">
+          <pose>27.00 -9.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_348_1">
+          <pose>27.00 -9.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_348">
+          <pose>27.00 -6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.24 0.14 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="cliff_349_0">
+          <pose>27.00 -6.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_349">
+          <pose>27.00 -3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="cliff_350_0">
+          <pose>27.00 -3.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_350">
+          <pose>27.00 0.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material>
+        </visual>
+        <visual name="cliff_351_0">
+          <pose>27.00 0.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_351_1">
+          <pose>27.00 0.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_351_2">
+          <pose>27.00 0.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_351">
+          <pose>27.00 3.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.40 0.18 0.10 1</ambient><diffuse>0.47 0.21 0.12 1</diffuse></material>
+        </visual>
+        <visual name="cliff_352_0">
+          <pose>27.00 3.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_352">
+          <pose>27.00 6.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.25 0.20 0.19 1</ambient><diffuse>0.30 0.24 0.22 1</diffuse></material>
+        </visual>
+        <visual name="cliff_353_0">
+          <pose>27.00 6.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_353_1">
+          <pose>27.00 6.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_353">
+          <pose>27.00 9.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.40 0.18 0.11 1</ambient><diffuse>0.48 0.22 0.13 1</diffuse></material>
+        </visual>
+        <visual name="cliff_354_0">
+          <pose>27.00 9.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_354">
+          <pose>27.00 12.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.51 0.24 0.14 1</ambient><diffuse>0.60 0.29 0.17 1</diffuse></material>
+        </visual>
+        <visual name="cliff_355_0">
+          <pose>27.00 12.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_355_1">
+          <pose>27.00 12.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_355">
+          <pose>27.00 15.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.43 0.21 0.13 1</ambient><diffuse>0.51 0.25 0.16 1</diffuse></material>
+        </visual>
+        <visual name="cliff_356_0">
+          <pose>27.00 15.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_356_1">
+          <pose>27.00 15.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_356_2">
+          <pose>27.00 15.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_356">
+          <pose>27.00 18.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.22 0.17 0.16 1</ambient><diffuse>0.26 0.20 0.18 1</diffuse></material>
+        </visual>
+        <visual name="cliff_357_0">
+          <pose>27.00 18.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_357_1">
+          <pose>27.00 18.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_357_2">
+          <pose>27.00 18.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_357">
+          <pose>27.00 21.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.42 0.20 0.12 1</ambient><diffuse>0.49 0.23 0.14 1</diffuse></material>
+        </visual>
+        <visual name="cliff_358_0">
+          <pose>27.00 21.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_358_1">
+          <pose>27.00 21.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="tile_358">
+          <pose>27.00 24.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.52 0.25 0.15 1</ambient><diffuse>0.61 0.30 0.18 1</diffuse></material>
+        </visual>
+        <visual name="cliff_359_0">
+          <pose>27.00 24.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_359_1">
+          <pose>27.00 24.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <visual name="cliff_359_2">
+          <pose>27.00 24.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="tile_359">
+          <pose>27.00 27.00 0.01 0 0 0</pose>
+          <geometry><box><size>2.94 2.94 0.02</size></box></geometry>
+          <material><ambient>0.60 0.33 0.19 1</ambient><diffuse>0.71 0.39 0.23 1</diffuse></material>
+        </visual>
+        <visual name="cliff_360_0">
+          <pose>27.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+          <material><ambient>0.42 0.20 0.13 1</ambient><diffuse>0.50 0.24 0.15 1</diffuse></material>
+        </visual>
+        <visual name="cliff_360_1">
+          <pose>27.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+          <material><ambient>0.61 0.37 0.21 1</ambient><diffuse>0.72 0.44 0.25 1</diffuse></material>
+        </visual>
+        <collision name="cliff_col_1_0">
+          <pose>-27.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_2_0">
+          <pose>-27.00 -24.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_3_0">
+          <pose>-27.00 -21.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_4_0">
+          <pose>-27.00 -18.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_4_1">
+          <pose>-27.00 -18.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_4_2">
+          <pose>-27.00 -18.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_5_0">
+          <pose>-27.00 -15.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_5_1">
+          <pose>-27.00 -15.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_5_2">
+          <pose>-27.00 -15.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_6_0">
+          <pose>-27.00 -12.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_6_1">
+          <pose>-27.00 -12.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_7_0">
+          <pose>-27.00 -9.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_8_0">
+          <pose>-27.00 -6.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_9_0">
+          <pose>-27.00 -3.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_9_1">
+          <pose>-27.00 -3.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_10_0">
+          <pose>-27.00 0.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_11_0">
+          <pose>-27.00 3.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_11_1">
+          <pose>-27.00 3.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_12_0">
+          <pose>-27.00 6.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_12_1">
+          <pose>-27.00 6.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_13_0">
+          <pose>-27.00 9.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_13_1">
+          <pose>-27.00 9.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_14_0">
+          <pose>-27.00 12.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_15_0">
+          <pose>-27.00 15.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_15_1">
+          <pose>-27.00 15.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_15_2">
+          <pose>-27.00 15.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_16_0">
+          <pose>-27.00 18.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_16_1">
+          <pose>-27.00 18.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_17_0">
+          <pose>-27.00 21.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_17_1">
+          <pose>-27.00 21.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_18_0">
+          <pose>-27.00 24.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_18_1">
+          <pose>-27.00 24.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_18_2">
+          <pose>-27.00 24.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_19_0">
+          <pose>-27.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_19_1">
+          <pose>-27.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_20_0">
+          <pose>-24.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_20_1">
+          <pose>-24.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_20_2">
+          <pose>-24.00 -27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="blk1_col_25">
+          <pose>-24.00 -12.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+        </collision>
+        <collision name="blk2_col_25">
+          <pose>-24.00 -12.00 1.60 0 0 0</pose>
+          <geometry><box><size>1.10 1.10 0.80</size></box></geometry>
+        </collision>
+        <collision name="step_col_27">
+          <pose>-24.00 -6.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_38_0">
+          <pose>-24.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_38_1">
+          <pose>-24.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_38_2">
+          <pose>-24.00 27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_39_0">
+          <pose>-21.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_39_1">
+          <pose>-21.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="blk1_col_46">
+          <pose>-21.00 -6.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+        </collision>
+        <collision name="blk1_col_54">
+          <pose>-21.00 18.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+        </collision>
+        <collision name="blk2_col_54">
+          <pose>-21.00 18.00 1.60 0 0 0</pose>
+          <geometry><box><size>1.10 1.10 0.80</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_57_0">
+          <pose>-21.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_58_0">
+          <pose>-18.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_58_1">
+          <pose>-18.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="step_col_67">
+          <pose>-18.00 0.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_76_0">
+          <pose>-18.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_76_1">
+          <pose>-18.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_76_2">
+          <pose>-18.00 27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_77_0">
+          <pose>-15.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_77_1">
+          <pose>-15.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_77_2">
+          <pose>-15.00 -27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="step_col_79">
+          <pose>-15.00 -21.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="step_col_82">
+          <pose>-15.00 -12.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_95_0">
+          <pose>-15.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_96_0">
+          <pose>-12.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_96_1">
+          <pose>-12.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_96_2">
+          <pose>-12.00 -27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="blk1_col_98">
+          <pose>-12.00 -21.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+        </collision>
+        <collision name="blk2_col_98">
+          <pose>-12.00 -21.00 1.60 0 0 0</pose>
+          <geometry><box><size>1.10 1.10 0.80</size></box></geometry>
+        </collision>
+        <collision name="step_col_102">
+          <pose>-12.00 -9.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="blk1_col_105">
+          <pose>-12.00 0.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+        </collision>
+        <collision name="blk2_col_105">
+          <pose>-12.00 0.00 1.60 0 0 0</pose>
+          <geometry><box><size>1.10 1.10 0.80</size></box></geometry>
+        </collision>
+        <collision name="blk1_col_112">
+          <pose>-12.00 21.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+        </collision>
+        <collision name="blk2_col_112">
+          <pose>-12.00 21.00 1.60 0 0 0</pose>
+          <geometry><box><size>1.10 1.10 0.80</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_114_0">
+          <pose>-12.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_114_1">
+          <pose>-12.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_114_2">
+          <pose>-12.00 27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_115_0">
+          <pose>-9.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="blk1_col_117">
+          <pose>-9.00 -21.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+        </collision>
+        <collision name="blk1_col_118">
+          <pose>-9.00 -18.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+        </collision>
+        <collision name="blk1_col_124">
+          <pose>-9.00 0.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_133_0">
+          <pose>-9.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_134_0">
+          <pose>-6.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_134_1">
+          <pose>-6.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_134_2">
+          <pose>-6.00 -27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="step_col_139">
+          <pose>-6.00 -12.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="step_col_140">
+          <pose>-6.00 -9.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="step_col_146">
+          <pose>-6.00 9.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="step_col_151">
+          <pose>-6.00 24.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_152_0">
+          <pose>-6.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_152_1">
+          <pose>-6.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_152_2">
+          <pose>-6.00 27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_153_0">
+          <pose>-3.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_153_1">
+          <pose>-3.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_153_2">
+          <pose>-3.00 -27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="blk1_col_170">
+          <pose>-3.00 24.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_171_0">
+          <pose>-3.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_172_0">
+          <pose>0.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="step_col_177">
+          <pose>0.00 -12.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="step_col_185">
+          <pose>0.00 15.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="step_col_188">
+          <pose>0.00 24.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_189_0">
+          <pose>0.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_190_0">
+          <pose>3.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_190_1">
+          <pose>3.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_190_2">
+          <pose>3.00 -27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_208_0">
+          <pose>3.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_208_1">
+          <pose>3.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_209_0">
+          <pose>6.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="blk1_col_216">
+          <pose>6.00 -6.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+        </collision>
+        <collision name="blk2_col_216">
+          <pose>6.00 -6.00 1.60 0 0 0</pose>
+          <geometry><box><size>1.10 1.10 0.80</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_227_0">
+          <pose>6.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_228_0">
+          <pose>9.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_228_1">
+          <pose>9.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="step_col_241">
+          <pose>9.00 12.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="step_col_243">
+          <pose>9.00 18.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="blk1_col_245">
+          <pose>9.00 24.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+        </collision>
+        <collision name="blk2_col_245">
+          <pose>9.00 24.00 1.60 0 0 0</pose>
+          <geometry><box><size>1.10 1.10 0.80</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_246_0">
+          <pose>9.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_246_1">
+          <pose>9.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_246_2">
+          <pose>9.00 27.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_247_0">
+          <pose>12.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="step_col_249">
+          <pose>12.00 -21.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="step_col_256">
+          <pose>12.00 0.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="step_col_260">
+          <pose>12.00 12.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="step_col_261">
+          <pose>12.00 15.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_265_0">
+          <pose>12.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_265_1">
+          <pose>12.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_266_0">
+          <pose>15.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_266_1">
+          <pose>15.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="step_col_271">
+          <pose>15.00 -12.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="step_col_280">
+          <pose>15.00 15.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="blk1_col_283">
+          <pose>15.00 24.00 0.60 0 0 0</pose>
+          <geometry><box><size>1.50 1.50 1.20</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_284_0">
+          <pose>15.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_285_0">
+          <pose>18.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="step_col_286">
+          <pose>18.00 -24.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="step_col_291">
+          <pose>18.00 -9.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_303_0">
+          <pose>18.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_303_1">
+          <pose>18.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_304_0">
+          <pose>21.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_304_1">
+          <pose>21.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_322_0">
+          <pose>21.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_322_1">
+          <pose>21.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_323_0">
+          <pose>24.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_323_1">
+          <pose>24.00 -27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="step_col_324">
+          <pose>24.00 -24.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="step_col_340">
+          <pose>24.00 24.00 0.17 0 0 0</pose>
+          <geometry><box><size>2.76 2.76 0.35</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_341_0">
+          <pose>24.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_341_1">
+          <pose>24.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_342_0">
+          <pose>27.00 -27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_343_0">
+          <pose>27.00 -24.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_343_1">
+          <pose>27.00 -24.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_344_0">
+          <pose>27.00 -21.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_345_0">
+          <pose>27.00 -18.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_345_1">
+          <pose>27.00 -18.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_346_0">
+          <pose>27.00 -15.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_346_1">
+          <pose>27.00 -15.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_347_0">
+          <pose>27.00 -12.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_348_0">
+          <pose>27.00 -9.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_348_1">
+          <pose>27.00 -9.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_349_0">
+          <pose>27.00 -6.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_350_0">
+          <pose>27.00 -3.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_351_0">
+          <pose>27.00 0.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_351_1">
+          <pose>27.00 0.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_351_2">
+          <pose>27.00 0.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_352_0">
+          <pose>27.00 3.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_353_0">
+          <pose>27.00 6.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_353_1">
+          <pose>27.00 6.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_354_0">
+          <pose>27.00 9.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_355_0">
+          <pose>27.00 12.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_355_1">
+          <pose>27.00 12.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_356_0">
+          <pose>27.00 15.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_356_1">
+          <pose>27.00 15.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_356_2">
+          <pose>27.00 15.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_357_0">
+          <pose>27.00 18.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_357_1">
+          <pose>27.00 18.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_357_2">
+          <pose>27.00 18.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_358_0">
+          <pose>27.00 21.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_358_1">
+          <pose>27.00 21.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_359_0">
+          <pose>27.00 24.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_359_1">
+          <pose>27.00 24.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_359_2">
+          <pose>27.00 24.00 3.50 0 0 0</pose>
+          <geometry><box><size>2.52 2.52 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_360_0">
+          <pose>27.00 27.00 0.70 0 0 0</pose>
+          <geometry><box><size>2.88 2.88 1.40</size></box></geometry>
+        </collision>
+        <collision name="cliff_col_360_1">
+          <pose>27.00 27.00 2.10 0 0 0</pose>
+          <geometry><box><size>2.70 2.70 1.40</size></box></geometry>
+        </collision>
+      </link>
+    </model>
+
+    <model name="home_pad">
+      <static>true</static>
+      <pose>0 0 0.02 0 0 0</pose>
+      <link name="pad_link">
+        <visual name="pad_vis">
+          <geometry><box><size>1.4 1.4 0.04</size></box></geometry>
+          <material><ambient>0.18 0.20 0.22 1</ambient><diffuse>0.22 0.25 0.28 1</diffuse></material>
+        </visual>
+        <visual name="pad_h_cross">
+          <pose>0 0 0.022 0 0 0</pose>
+          <geometry><box><size>0.12 0.55 0.005</size></box></geometry>
+          <material><ambient>0.95 0.85 0.1 1</ambient><diffuse>0.95 0.85 0.1 1</diffuse></material>
+        </visual>
+        <visual name="pad_h_left">
+          <pose>0 0.24 0.022 0 0 0</pose>
+          <geometry><box><size>0.55 0.10 0.005</size></box></geometry>
+          <material><ambient>0.95 0.85 0.1 1</ambient><diffuse>0.95 0.85 0.1 1</diffuse></material>
+        </visual>
+        <visual name="pad_h_right">
+          <pose>0 -0.24 0.022 0 0 0</pose>
+          <geometry><box><size>0.55 0.10 0.005</size></box></geometry>
+          <material><ambient>0.95 0.85 0.1 1</ambient><diffuse>0.95 0.85 0.1 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="zone1_orange_cone">
+      <static>true</static>
+      <pose>14.39 8.25 0.115 0 0 0</pose>
+      <link name="cone_link">
+        <visual name="base">
+          <pose>0 0 -0.10 0 0 0</pose>
+          <geometry><box><size>0.28 0.28 0.03</size></box></geometry>
+          <material><ambient>0.95 0.38 0.02 1</ambient><diffuse>0.98 0.42 0.04 1</diffuse></material>
+        </visual>
+        <visual name="cone_body">
+          <geometry><cylinder><radius>0.095</radius><length>0.23</length></cylinder></geometry>
+          <material><ambient>0.98 0.38 0.02 1</ambient><diffuse>1.0 0.45 0.05 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="zone2_orange_cone">
+      <static>true</static>
+      <pose>-16.97 11.46 0.115 0 0 0</pose>
+      <link name="cone_link">
+        <visual name="base">
+          <pose>0 0 -0.10 0 0 0</pose>
+          <geometry><box><size>0.28 0.28 0.03</size></box></geometry>
+          <material><ambient>0.95 0.38 0.02 1</ambient><diffuse>0.98 0.42 0.04 1</diffuse></material>
+        </visual>
+        <visual name="cone_body">
+          <geometry><cylinder><radius>0.095</radius><length>0.23</length></cylinder></geometry>
+          <material><ambient>0.98 0.38 0.02 1</ambient><diffuse>1.0 0.45 0.05 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="zone3_orange_cone">
+      <static>true</static>
+      <pose>18.36 2.44 0.115 0 0 0</pose>
+      <link name="cone_link">
+        <visual name="base">
+          <pose>0 0 -0.10 0 0 0</pose>
+          <geometry><box><size>0.28 0.28 0.03</size></box></geometry>
+          <material><ambient>0.95 0.38 0.02 1</ambient><diffuse>0.98 0.42 0.04 1</diffuse></material>
+        </visual>
+        <visual name="cone_body">
+          <geometry><cylinder><radius>0.095</radius><length>0.23</length></cylinder></geometry>
+          <material><ambient>0.98 0.38 0.02 1</ambient><diffuse>1.0 0.45 0.05 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="site4_drop_ring">
+      <static>true</static>
+      <pose>16.03 -17.13 0.025 0 0 0</pose>
+      <link name="ring_link">
+        <visual name="outer_ring">
+          <geometry><cylinder><radius>0.30</radius><length>0.03</length></cylinder></geometry>
+          <material><ambient>0.95 0.96 0.98 1</ambient><diffuse>0.98 0.98 1.0 1</diffuse></material>
+        </visual>
+        <visual name="inner_crater">
+          <pose>0 0 0.005 0 0 0</pose>
+          <geometry><cylinder><radius>0.15</radius><length>0.032</length></cylinder></geometry>
+          <material><ambient>0.25 0.14 0.10 1</ambient><diffuse>0.30 0.16 0.12 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <include>
+      <uri>model://isdc_drone</uri>
+      <pose>0 0 0.16 0 0 0</pose>
+    </include>
+  </world>
+</sdf>

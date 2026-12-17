@@ -75,6 +75,7 @@ install(TARGETS isdc_vision_node isdc_science_controller sim_twist_relay
 
 install(PROGRAMS
   scripts/bme280_sensor_node.py
+  scripts/generate_sproscape_world.py
   scripts/isdc_gcs_bridge.py
   DESTINATION lib/${PROJECT_NAME}
 )
