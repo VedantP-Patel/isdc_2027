@@ -80,12 +80,13 @@ install(DIRECTORY include/
   DESTINATION include
 )
 
-install(DIRECTORY launch
+install(DIRECTORY config launch
   DESTINATION share/${PROJECT_NAME}
 )
 
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
+
   ament_add_gtest(test_stage1 test/test_stage1.cpp)
   target_include_directories(test_stage1 PRIVATE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -94,6 +95,11 @@ if(BUILD_TESTING)
   target_link_libraries(test_stage1
     cv_bridge::cv_bridge
     ${OpenCV_LIBRARIES}
+  )
+
+  ament_add_gtest(test_vision_and_planner test/test_vision_and_planner.cpp)
+  target_include_directories(test_vision_and_planner PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   )
 endif()
 

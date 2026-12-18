@@ -25,6 +25,8 @@ def _parse_altitudes(raw_str: str):
 
 def _launch_setup(context, *args, **kwargs):
     sim_share = get_package_share_directory("sim_testbed")
+    mars_share = get_package_share_directory("mars_autonomy")
+    params_yaml = os.path.join(mars_share, "config", "stage2_params.yaml")
     models_path = os.path.join(sim_share, "models")
     ros_gz_launch = os.path.join(
         get_package_share_directory("ros_gz_sim"), "launch", "gz_sim.launch.py"
@@ -83,13 +85,13 @@ def _launch_setup(context, *args, **kwargs):
         Node(
             package="mars_autonomy",
             executable="marker_detector_node",
-            parameters=[{"use_sim_time": True}],
+            parameters=[params_yaml, {"use_sim_time": True}],
             output="screen",
         ),
         Node(
             package="mars_autonomy",
             executable="stage2_autonomous_finder",
-            parameters=[{
+            parameters=[params_yaml, {
                 "use_sim_time": True,
                 "auto_execute": auto_exec,
                 "target_altitudes_ft": alts_list,

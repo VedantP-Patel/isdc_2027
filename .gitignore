@@ -1,14 +1,28 @@
+# ROS 2 build artifacts
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
 build/
 install/
 log/
+
+# Rust / Windows GCS build & binary caches
+gcs/target/
+gcs/map_cache/
 target/
+*.exe
+*.pdb
+
+# Python / PlatformIO / IDE
 __pycache__/
 *.pyc
 *.pyo
 .pytest_cache/
 .pio/
+.vscode/
+*.swp
+.DS_Store
+
+# Flight recordings & mission evidence output
 isdc_recordings/
 evidence_out/
-*.jpg
-*.png
-!ros2_ws/src/isdc_science_pkg/worlds/**/*.png

@@ -1,33 +1,19 @@
 # drone_interfaces
 
-Custom ROS 2 message definitions for the autonomous drone perception, tracking, monocular pseudo-scan, world model, and mission stack.
+Custom ROS 2 message definitions for the ISDC 2027 autonomous drone perception, tracking, terrain estimation, and mission stack.
 
 ## Messages
 
-### `Detection.msg` & `Detections.msg`
-Single object detection (`id`, `label`, `confidence`, bbox `(x, y, width, height)`, `(center_x, center_y)`, `stamp`) and array wrapper `Detections.msg`.
-
-### `TrackedObject.msg` & `TrackedObjects.msg`
-Kalman-filtered & Hungarian-matched object (`track_id`, `label`, `confidence`, bbox, center, `(velocity_x, velocity_y)`, `estimated_distance`, `threat_score`).
-
-### `FlowStatus.msg`
-Monocular front optical-flow metrics:
-- `float32 left_ttc`, `center_ttc`, `right_ttc`
-- `float32 steer_bias`, `center_distance_est`
-- `bool obstacle_looming`, `bool texture_dropout`, `builtin_interfaces/Time stamp`
-
-### `MonoScan.msg`
-24-ray horizontal monocular pseudo-LiDAR range strip (`std_msgs/Header header`, `angle_min`, `angle_increment`, `range_max`, `float32[] ranges`, `bool[] valid`) fused from optical-flow motion stereo, ground-plane projection, and optional ONNX depth.
-
-### `WorldObject.msg` & `WorldObjects.msg`
-World-frame (`odom`) object memory entry (`track_id`, `label`, `x_world`, `y_world`, `distance`, `velocity_x`, `velocity_y`, `threat_score`, `last_seen`).
-
-### `MissionState.msg`
-Mission telemetry (`state`, `current_waypoint_idx`, `geometry_msgs/Point current_target`, `battery_percent`, `failsafe_active`).
+- `Detection.msg` & `Detections.msg`: Single object detection (`id`, `label`, `confidence`, bbox `(x, y, width, height)`, `(center_x, center_y)`, `stamp`) and array wrapper.
+- `TrackedObject.msg` & `TrackedObjects.msg`: Tracked object (`track_id`, `label`, `confidence`, bbox, center, `(velocity_x, velocity_y)`, `estimated_distance`, `threat_score`).
+- `WorldObject.msg` & `WorldObjects.msg`: World-frame (`odom`) persistent marker entry (`track_id`, `label`, `x_world`, `y_world`, `distance`, `threat_score`, `last_seen`).
+- `TerrainStatus.msg`: Downward optical-flow AGL & terrain elevation (`agl_m`, `terrain_z_m`, `slope_pitch_rad`, `slope_roll_rad`, `under_belly_clearance_m`, `safe_to_land`, `confidence`).
+- `IsdcMissionStatus.msg`: Stage 2 mission telemetry (`autonomy_mode`, `phase`, `active_zone_idx`, `agl_m`, `within_25ft_ceiling`, `drop_zone_locked`, `payload_released`, `saved_stills_count`, `status_text`).
+- `FlowStatus.msg`, `MonoScan.msg`, `AtmosphereSample.msg`, `MissionState.msg`: Optical-flow TTC, 24-ray pseudo-scan, BME280 atmosphere, and legacy mission state.
 
 ## Build
 
 ```bash
-cd ~/autonomous_drone_ws
+cd /home/vedan/isdc_2027/ros2_ws
 colcon build --packages-select drone_interfaces
 ```

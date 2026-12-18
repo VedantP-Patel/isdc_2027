@@ -1,0 +1,10 @@
+# Normalize line endings across WSL2 (Linux) and Windows builds
+* text=auto eol=lf
+
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+*.stl binary
+*.png binary
+*.jpg binary
+*.pdf binary

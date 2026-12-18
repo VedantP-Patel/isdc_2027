@@ -1,0 +1,59 @@
+name: ISDC 2027 CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  ros2-and-python:
+    name: ROS 2 Headless Build & Unit Tests
+    runs-on: ubuntu-24.04
+    container:
+      image: ros:jazzy-ros-base
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ROS 2 & Python Dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            python3-pytest python3-yaml \
+            ros-jazzy-cv-bridge ros-jazzy-rclcpp-components \
+            ros-jazzy-geometry-msgs ros-jazzy-nav-msgs ros-jazzy-sensor-msgs
+          rm -rf /var/lib/apt/lists/*
+
+      - name: Build Headless Pi Packages
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          cd ros2_ws
+          colcon build --packages-select drone_interfaces mars_autonomy
+
+      - name: Run ROS 2 GTests
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          cd ros2_ws
+          colcon test --packages-select mars_autonomy
+          colcon test-result --all --verbose
+
+      - name: Run Python Exporter & World Generator Checks
+        run: |
+          python3 -m pytest gcs/exporter/test_exporter.py -v
+          python3 ros2_ws/src/sim_testbed/scripts/generate_sproscape_world.py \
+            --seed 42 --out-sdf /tmp/ci_world.sdf --out-yaml /tmp/ci_world.yaml
+
+  gcs-rust:
+    name: Rust GCS Workspace Check & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Format, Check & Test GCS Workspace
+        working-directory: gcs
+        run: |
+          cargo fmt --check
+          cargo check --workspace
+          cargo test --workspace
