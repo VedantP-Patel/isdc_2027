@@ -1,4 +1,4 @@
-# Synchronized Minecraft Sproscape Mission (seed=42)
+# Synchronized Fine-Chunk Minecraft Sproscape Mission (seed=42, tile=1.5m)
 /**:
   ros__parameters:
     auto_execute: false
@@ -11,19 +11,19 @@
     home_lat_deg: 12.8231
     home_lon_deg: 77.5102
     zone_lats_deg:
-    - 12.8231741
-    - 12.8232029
-    - 12.823122
+    - 12.8232221
+    - 12.8231793
+    - 12.8230623
     zone_lons_deg:
-    - 77.5103326
-    - 77.5100436
-    - 77.5103692
+    - 77.5103302
+    - 77.5101123
+    - 77.5103206
     zone_target_agl_ft:
     - 10.0
     - 15.0
     - 20.0
-    deploy_lat_deg: 12.8229461
-    deploy_lon_deg: 77.5103477
+    deploy_lat_deg: 12.8229926
+    deploy_lon_deg: 77.5102852
     deploy_hover_agl_ft: 6.5
     deploy_land_to_place: false
     ring_align_tolerance_m: 0.12

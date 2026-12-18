@@ -19,6 +19,7 @@ find_package(OpenCV REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_components REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(std_msgs REQUIRED)
 
 # Cross-distro helper: uses modern *_TARGETS on 24.04/26.04 and falls back cleanly on 22.04 Humble.
 function(link_ros_pkg target pkg)
@@ -41,7 +42,37 @@ link_ros_pkg(stage1_takeoff_hover rclcpp)
 link_ros_pkg(stage1_takeoff_hover geometry_msgs)
 link_ros_pkg(stage1_takeoff_hover nav_msgs)
 
-install(TARGETS stage1_takeoff_hover
+# --- Stage 2A: Power-Optimized Dual-Cam Marker + Sparse PyrLK Terrain Node ---
+add_executable(marker_detector_node src/marker_detector_node.cpp)
+target_include_directories(marker_detector_node PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+  ${OpenCV_INCLUDE_DIRS}
+)
+link_ros_pkg(marker_detector_node rclcpp)
+link_ros_pkg(marker_detector_node cv_bridge)
+link_ros_pkg(marker_detector_node drone_interfaces)
+link_ros_pkg(marker_detector_node nav_msgs)
+link_ros_pkg(marker_detector_node sensor_msgs)
+link_ros_pkg(marker_detector_node std_msgs)
+target_link_libraries(marker_detector_node PUBLIC ${OpenCV_LIBRARIES})
+
+# --- Stage 2B: Comfortable-Altitude Autonomous Marker Finder + Multi-Altitude Sampler ---
+add_executable(stage2_autonomous_finder src/stage2_autonomous_finder.cpp)
+target_include_directories(stage2_autonomous_finder PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>
+)
+link_ros_pkg(stage2_autonomous_finder rclcpp)
+link_ros_pkg(stage2_autonomous_finder drone_interfaces)
+link_ros_pkg(stage2_autonomous_finder geometry_msgs)
+link_ros_pkg(stage2_autonomous_finder nav_msgs)
+link_ros_pkg(stage2_autonomous_finder std_msgs)
+
+install(TARGETS
+  stage1_takeoff_hover
+  marker_detector_node
+  stage2_autonomous_finder
   DESTINATION lib/${PROJECT_NAME}
 )
 

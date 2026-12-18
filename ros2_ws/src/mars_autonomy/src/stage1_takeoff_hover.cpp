@@ -50,6 +50,7 @@ private:
   void tick()
   {
     if (!has_odom_) {
+      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000, "No odometry yet, waiting...");
       return;
     }
 
