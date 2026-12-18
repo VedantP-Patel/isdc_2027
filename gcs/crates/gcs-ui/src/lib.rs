@@ -80,117 +80,7 @@ impl CameraLayoutMode {
     }
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum ShaderUpscalerMode {
-    Linear,
-    RcasOnly,
-    FsrEasuRcas,
-    Anime4kDoG,
-    Ls1Nis,
-}
-
-impl ShaderUpscalerMode {
-    pub fn as_f32(self) -> f32 {
-        match self {
-            ShaderUpscalerMode::Linear => 0.0,
-            ShaderUpscalerMode::RcasOnly => 1.0,
-            ShaderUpscalerMode::FsrEasuRcas => 2.0,
-            ShaderUpscalerMode::Anime4kDoG => 3.0,
-            ShaderUpscalerMode::Ls1Nis => 4.0,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ShaderUpscalerMode::Linear => "Linear (Off)",
-            ShaderUpscalerMode::RcasOnly => "RCAS Sharpen",
-            ShaderUpscalerMode::FsrEasuRcas => "EASU + RCAS",
-            ShaderUpscalerMode::Anime4kDoG => "Anime4K DoG",
-            ShaderUpscalerMode::Ls1Nis => "LS1 / NIS",
-        }
-    }
-}
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum SuperResScale {
-    X1,
-    X15,
-    X2,
-}
-
-impl SuperResScale {
-    pub fn factor(self) -> f32 {
-        match self {
-            Self::X1 => 1.0,
-            Self::X15 => 1.5,
-            Self::X2 => 2.0,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::X1 => "1× Window",
-            Self::X15 => "1.5× 1080p+",
-            Self::X2 => "2× 1440p+",
-        }
-    }
-}
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum FgMultiplierMode {
-    Off,
-    X2,
-    X3,
-    X4,
-    PanelSync,
-}
-
-impl FgMultiplierMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Off => "Off",
-            Self::X2 => "2×",
-            Self::X3 => "3×",
-            Self::X4 => "4×",
-            Self::PanelSync => "Panel Sync",
-        }
-    }
-
-    pub fn mult_f32(self) -> f32 {
-        match self {
-            Self::Off => 0.0,
-            Self::X2 => 2.0,
-            Self::X3 => 3.0,
-            Self::X4 => 4.0,
-            Self::PanelSync => 1.0,
-        }
-    }
-}
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum DenoiseLevel {
-    Off,
-    Balanced,
-    Strong,
-}
-
-impl DenoiseLevel {
-    pub fn as_f32(self) -> f32 {
-        match self {
-            Self::Off => 0.0,
-            Self::Balanced => 1.0,
-            Self::Strong => 2.0,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Off => "Off",
-            Self::Balanced => "Balanced",
-            Self::Strong => "Strong",
-        }
-    }
-}
+// Direct 1-pass live video pipeline: no multi-pass upscaling, TSR, SVGF, or frame generation enums.
 
 fn estimate_wb_gains(frame: &LiveFrame) -> (f32, f32) {
     let w = frame.width as usize;
@@ -355,7 +245,7 @@ struct HudShaderUniforms {
     pitch_rad: f32,
     reticle_dx_norm: f32,
     reticle_dy_norm: f32,
-    rcas_sharpness: f32,
+    _pad0: f32,
     loupe_roi: [f32; 4],
     pip_rect: [f32; 4],
     show_loupe: f32,
@@ -363,65 +253,19 @@ struct HudShaderUniforms {
     has_cam1: f32,
     has_cam2: f32,
     layout_mode: f32,
-    upscaler_mode: f32,
     vision_lut_mode: f32,
-    frame_gen_alpha: f32,
-    frame_gen_on: f32,
-    super_res_scale: f32,
-    compare_wipe: f32,
-    denoise_level: f32,
-    tsr_enabled: f32,
-    tsr_reset: f32,
     wb_r_gain: f32,
     wb_b_gain: f32,
 }
 
 struct HudShaderResources {
     pipeline: wgpu::RenderPipeline,
-    tsr_pipeline: wgpu::RenderPipeline,
-    sr_pipeline: wgpu::RenderPipeline,
-    svgf_step1_pipe: wgpu::ComputePipeline,
-    svgf_step2_pipe: wgpu::ComputePipeline,
-    flow_est_pipe: wgpu::ComputePipeline,
-    flow_smooth_pipe: wgpu::ComputePipeline,
     bgl: wgpu::BindGroupLayout,
-    sr_bgl: wgpu::BindGroupLayout,
-    compute_bgl: wgpu::BindGroupLayout,
-    hud_bg_a: wgpu::BindGroup,
-    hud_bg_b: wgpu::BindGroup,
-    tsr_bg_a: wgpu::BindGroup,
-    tsr_bg_b: wgpu::BindGroup,
-    sr_bg_a: wgpu::BindGroup,
-    sr_bg_b: wgpu::BindGroup,
-    cg_svgf1_a: wgpu::BindGroup,
-    cg_svgf1_b: wgpu::BindGroup,
-    cg_svgf2_a: wgpu::BindGroup,
-    cg_svgf2_b: wgpu::BindGroup,
-    cg_flow_a: wgpu::BindGroup,
-    cg_flow_b: wgpu::BindGroup,
-    cg_flow_smooth_a: wgpu::BindGroup,
-    cg_flow_smooth_b: wgpu::BindGroup,
-    cam1_curr_is_a: bool,
-    tsr_needs_reset: bool,
-    last_denoise_bits: u32,
+    hud_bg: wgpu::BindGroup,
     uniform_buffer: wgpu::Buffer,
     sampler: wgpu::Sampler,
     cam_tex_format: wgpu::TextureFormat,
-    cam1_a_tex: wgpu::Texture,
-    cam1_b_tex: wgpu::Texture,
-    denoise_tmp_tex: wgpu::Texture,
-    clean_a_tex: wgpu::Texture,
-    clean_b_tex: wgpu::Texture,
-    flow_raw_tex: wgpu::Texture,
-    flow_smooth_tex: wgpu::Texture,
-    flow_size: (u32, u32),
-    cam1_hist_a_tex: wgpu::Texture,
-    cam1_hist_b_tex: wgpu::Texture,
-    cam1_hist_a_view: wgpu::TextureView,
-    cam1_hist_b_view: wgpu::TextureView,
-    cam1_sr_tex: wgpu::Texture,
-    cam1_sr_view: wgpu::TextureView,
-    cam1_sr_size: (u32, u32),
+    cam1_tex: wgpu::Texture,
     cam1_size: (u32, u32),
     cam1_seq: u64,
     cam2_tex: wgpu::Texture,
@@ -432,16 +276,8 @@ struct HudShaderResources {
 impl HudShaderResources {
     fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("ISDC Dual-Cam HUD Shader"),
+            label: Some("ISDC Direct Live Dual-Cam HUD Shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/hud_pipeline.wgsl").into()),
-        });
-        let sr_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("ISDC TSR & Offscreen Super-Res Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/hud_upscale.wgsl").into()),
-        });
-        let compute_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("ISDC SVGF & Compute Flow Shader"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/hud_compute.wgsl").into()),
         });
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("HUD Uniforms"),
@@ -460,26 +296,13 @@ impl HudShaderResources {
         } else {
             wgpu::TextureFormat::Rgba8Unorm
         };
-        let hdr_fmt = wgpu::TextureFormat::Rgba16Float;
 
-        let cam1_a_tex = Self::create_tex(device, 4, 4, cam_tex_format, "Cam1A", false, false);
-        let cam1_b_tex = Self::create_tex(device, 4, 4, cam_tex_format, "Cam1B", false, false);
-        let denoise_tmp_tex = Self::create_tex(device, 4, 4, hdr_fmt, "DenoiseTmp", false, true);
-        let clean_a_tex = Self::create_tex(device, 4, 4, hdr_fmt, "CleanA", false, true);
-        let clean_b_tex = Self::create_tex(device, 4, 4, hdr_fmt, "CleanB", false, true);
-        let flow_raw_tex = Self::create_tex(device, 4, 4, hdr_fmt, "FlowRaw", false, true);
-        let flow_smooth_tex = Self::create_tex(device, 4, 4, hdr_fmt, "FlowSmooth", false, true);
-        let cam1_hist_a_tex = Self::create_tex(device, 4, 4, hdr_fmt, "HistA", true, false);
-        let cam1_hist_b_tex = Self::create_tex(device, 4, 4, hdr_fmt, "HistB", true, false);
-        let cam1_hist_a_view = cam1_hist_a_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let cam1_hist_b_view = cam1_hist_b_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let cam1_sr_tex = Self::create_tex(device, 4, 4, cam_tex_format, "Cam1SR", true, false);
-        let cam1_sr_view = cam1_sr_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let cam2_tex = Self::create_tex(device, 4, 4, cam_tex_format, "Cam2", false, false);
+        let cam1_tex = Self::create_tex(device, 4, 4, cam_tex_format, "Cam1");
+        let cam2_tex = Self::create_tex(device, 4, 4, cam_tex_format, "Cam2");
 
-        let tex_entry = |binding: u32, vis: wgpu::ShaderStages| wgpu::BindGroupLayoutEntry {
+        let tex_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
             binding,
-            visibility: vis,
+            visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Texture {
                 sample_type: wgpu::TextureSampleType::Float { filterable: true },
                 view_dimension: wgpu::TextureViewDimension::D2,
@@ -487,140 +310,28 @@ impl HudShaderResources {
             },
             count: None,
         };
-        let ubo_entry = |vis: wgpu::ShaderStages| wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: vis,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        let samp_entry = |vis: wgpu::ShaderStages| wgpu::BindGroupLayoutEntry {
-            binding: 3,
-            visibility: vis,
-            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-            count: None,
-        };
-
-        let compute_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("HUD Compute BGL"),
-            entries: &[
-                ubo_entry(wgpu::ShaderStages::COMPUTE),
-                tex_entry(1, wgpu::ShaderStages::COMPUTE),
-                tex_entry(2, wgpu::ShaderStages::COMPUTE),
-                samp_entry(wgpu::ShaderStages::COMPUTE),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::StorageTexture {
-                        access: wgpu::StorageTextureAccess::WriteOnly,
-                        format: hdr_fmt,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                    },
-                    count: None,
-                },
-            ],
-        });
-
-        let sr_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("HUD SR BGL"),
-            entries: &[
-                ubo_entry(wgpu::ShaderStages::VERTEX_FRAGMENT),
-                tex_entry(1, wgpu::ShaderStages::FRAGMENT),
-                tex_entry(2, wgpu::ShaderStages::FRAGMENT),
-                samp_entry(wgpu::ShaderStages::FRAGMENT),
-                tex_entry(4, wgpu::ShaderStages::FRAGMENT),
-                tex_entry(5, wgpu::ShaderStages::FRAGMENT),
-            ],
-        });
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("HUD BGL"),
             entries: &[
-                ubo_entry(wgpu::ShaderStages::VERTEX_FRAGMENT),
-                tex_entry(1, wgpu::ShaderStages::FRAGMENT),
-                tex_entry(2, wgpu::ShaderStages::FRAGMENT),
-                samp_entry(wgpu::ShaderStages::FRAGMENT),
-                tex_entry(4, wgpu::ShaderStages::FRAGMENT),
-                tex_entry(5, wgpu::ShaderStages::FRAGMENT),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                tex_entry(1),
+                tex_entry(2),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
-        });
-
-        let compute_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("HUD Compute Layout"),
-            bind_group_layouts: &[&compute_bgl],
-            push_constant_ranges: &[],
-        });
-        let make_cp = |entry: &str, lbl: &str| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(lbl),
-                layout: Some(&compute_layout),
-                module: &compute_shader,
-                entry_point: entry,
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                cache: None,
-            })
-        };
-        let svgf_step1_pipe = make_cp("cs_svgf_step1", "SVGF Step 1");
-        let svgf_step2_pipe = make_cp("cs_svgf_step2", "SVGF Step 2");
-        let flow_est_pipe = make_cp("cs_flow_estimate", "Compute Flow Est");
-        let flow_smooth_pipe = make_cp("cs_flow_smooth", "Compute Flow Smooth");
-
-        let sr_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("HUD SR Pipeline Layout"),
-            bind_group_layouts: &[&sr_bgl],
-            push_constant_ranges: &[],
-        });
-        let tsr_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("HUD TSR Accum Pipeline"),
-            layout: Some(&sr_layout),
-            vertex: wgpu::VertexState {
-                module: &sr_shader,
-                entry_point: "vs_main",
-                buffers: &[],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &sr_shader,
-                entry_point: "fs_tsr_accum",
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: hdr_fmt,
-                    blend: Some(wgpu::BlendState::REPLACE),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
-        });
-        let sr_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("HUD SR Pipeline"),
-            layout: Some(&sr_layout),
-            vertex: wgpu::VertexState {
-                module: &sr_shader,
-                entry_point: "vs_main",
-                buffers: &[],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &sr_shader,
-                entry_point: "fs_upscale",
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: cam_tex_format,
-                    blend: Some(wgpu::BlendState::REPLACE),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview: None,
-            cache: None,
         });
 
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -654,67 +365,16 @@ impl HudShaderResources {
             cache: None,
         });
 
-        let hud_bg_a = Self::create_6_bg(device, &bgl, &uniform_buffer, &cam1_a_tex, &cam2_tex, &sampler, &cam1_b_tex, &cam1_sr_tex, "H");
-        let hud_bg_b = Self::create_6_bg(device, &bgl, &uniform_buffer, &cam1_b_tex, &cam2_tex, &sampler, &cam1_a_tex, &cam1_sr_tex, "H");
-        let tsr_bg_a = Self::create_6_bg(device, &sr_bgl, &uniform_buffer, &clean_a_tex, &clean_b_tex, &sampler, &flow_smooth_tex, &cam1_hist_b_tex, "T");
-        let tsr_bg_b = Self::create_6_bg(device, &sr_bgl, &uniform_buffer, &clean_b_tex, &clean_a_tex, &sampler, &flow_smooth_tex, &cam1_hist_a_tex, "T");
-        let sr_bg_a = Self::create_6_bg(device, &sr_bgl, &uniform_buffer, &clean_a_tex, &clean_b_tex, &sampler, &flow_smooth_tex, &cam1_hist_a_tex, "S");
-        let sr_bg_b = Self::create_6_bg(device, &sr_bgl, &uniform_buffer, &clean_b_tex, &clean_a_tex, &sampler, &flow_smooth_tex, &cam1_hist_b_tex, "S");
-        let cg_svgf1_a = Self::create_cmp_bg(device, &compute_bgl, &uniform_buffer, &cam1_a_tex, &cam1_a_tex, &sampler, &denoise_tmp_tex);
-        let cg_svgf1_b = Self::create_cmp_bg(device, &compute_bgl, &uniform_buffer, &cam1_b_tex, &cam1_b_tex, &sampler, &denoise_tmp_tex);
-        let cg_svgf2_a = Self::create_cmp_bg(device, &compute_bgl, &uniform_buffer, &denoise_tmp_tex, &denoise_tmp_tex, &sampler, &clean_a_tex);
-        let cg_svgf2_b = Self::create_cmp_bg(device, &compute_bgl, &uniform_buffer, &denoise_tmp_tex, &denoise_tmp_tex, &sampler, &clean_b_tex);
-        let cg_flow_a = Self::create_cmp_bg(device, &compute_bgl, &uniform_buffer, &clean_a_tex, &clean_b_tex, &sampler, &flow_raw_tex);
-        let cg_flow_b = Self::create_cmp_bg(device, &compute_bgl, &uniform_buffer, &clean_b_tex, &clean_a_tex, &sampler, &flow_raw_tex);
-        let cg_flow_smooth_a = Self::create_cmp_bg(device, &compute_bgl, &uniform_buffer, &flow_raw_tex, &clean_a_tex, &sampler, &flow_smooth_tex);
-        let cg_flow_smooth_b = Self::create_cmp_bg(device, &compute_bgl, &uniform_buffer, &flow_raw_tex, &clean_b_tex, &sampler, &flow_smooth_tex);
+        let hud_bg = Self::create_hud_bg(device, &bgl, &uniform_buffer, &cam1_tex, &cam2_tex, &sampler);
 
         Self {
             pipeline,
-            tsr_pipeline,
-            sr_pipeline,
-            svgf_step1_pipe,
-            svgf_step2_pipe,
-            flow_est_pipe,
-            flow_smooth_pipe,
             bgl,
-            sr_bgl,
-            compute_bgl,
-            hud_bg_a,
-            hud_bg_b,
-            tsr_bg_a,
-            tsr_bg_b,
-            sr_bg_a,
-            sr_bg_b,
-            cg_svgf1_a,
-            cg_svgf1_b,
-            cg_svgf2_a,
-            cg_svgf2_b,
-            cg_flow_a,
-            cg_flow_b,
-            cg_flow_smooth_a,
-            cg_flow_smooth_b,
-            cam1_curr_is_a: true,
-            tsr_needs_reset: true,
-            last_denoise_bits: 1,
+            hud_bg,
             uniform_buffer,
             sampler,
             cam_tex_format,
-            cam1_a_tex,
-            cam1_b_tex,
-            denoise_tmp_tex,
-            clean_a_tex,
-            clean_b_tex,
-            flow_raw_tex,
-            flow_smooth_tex,
-            flow_size: (4, 4),
-            cam1_hist_a_tex,
-            cam1_hist_b_tex,
-            cam1_hist_a_view,
-            cam1_hist_b_view,
-            cam1_sr_tex,
-            cam1_sr_view,
-            cam1_sr_size: (4, 4),
+            cam1_tex,
             cam1_size: (4, 4),
             cam1_seq: 0,
             cam2_tex,
@@ -729,16 +389,7 @@ impl HudShaderResources {
         height: u32,
         format: wgpu::TextureFormat,
         label: &str,
-        render_target: bool,
-        storage: bool,
     ) -> wgpu::Texture {
-        let mut usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC;
-        if render_target {
-            usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
-        }
-        if storage {
-            usage |= wgpu::TextureUsages::STORAGE_BINDING;
-        }
         device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
@@ -750,81 +401,35 @@ impl HudShaderResources {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
-            usage,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         })
     }
 
-    fn create_cmp_bg(
-        device: &wgpu::Device,
-        bgl: &wgpu::BindGroupLayout,
-        uniform_buffer: &wgpu::Buffer,
-        src_a: &wgpu::Texture,
-        src_b: &wgpu::Texture,
-        sampler: &wgpu::Sampler,
-        dst: &wgpu::Texture,
-    ) -> wgpu::BindGroup {
-        let va = src_a.create_view(&wgpu::TextureViewDescriptor::default());
-        let vb = src_b.create_view(&wgpu::TextureViewDescriptor::default());
-        let vd = dst.create_view(&wgpu::TextureViewDescriptor::default());
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("HUD Compute BG"),
-            layout: bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&va) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&vb) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(sampler) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&vd) },
-            ],
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn create_6_bg(
+    fn create_hud_bg(
         device: &wgpu::Device,
         bgl: &wgpu::BindGroupLayout,
         uniform_buffer: &wgpu::Buffer,
         t1: &wgpu::Texture,
         t2: &wgpu::Texture,
         sampler: &wgpu::Sampler,
-        t4: &wgpu::Texture,
-        t5: &wgpu::Texture,
-        lbl: &str,
     ) -> wgpu::BindGroup {
         let v1 = t1.create_view(&wgpu::TextureViewDescriptor::default());
         let v2 = t2.create_view(&wgpu::TextureViewDescriptor::default());
-        let v4 = t4.create_view(&wgpu::TextureViewDescriptor::default());
-        let v5 = t5.create_view(&wgpu::TextureViewDescriptor::default());
         device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(lbl),
+            label: Some("HUD Direct Live BG"),
             layout: bgl,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&v1) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&v2) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(sampler) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&v4) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&v5) },
             ],
         })
     }
 
-    fn rebuild_all_bind_groups(&mut self, device: &wgpu::Device) {
-        self.hud_bg_a = Self::create_6_bg(device, &self.bgl, &self.uniform_buffer, &self.cam1_a_tex, &self.cam2_tex, &self.sampler, &self.cam1_b_tex, &self.cam1_sr_tex, "HudBGA");
-        self.hud_bg_b = Self::create_6_bg(device, &self.bgl, &self.uniform_buffer, &self.cam1_b_tex, &self.cam2_tex, &self.sampler, &self.cam1_a_tex, &self.cam1_sr_tex, "HudBGB");
-        self.tsr_bg_a = Self::create_6_bg(device, &self.sr_bgl, &self.uniform_buffer, &self.clean_a_tex, &self.clean_b_tex, &self.sampler, &self.flow_smooth_tex, &self.cam1_hist_b_tex, "TsrBGA");
-        self.tsr_bg_b = Self::create_6_bg(device, &self.sr_bgl, &self.uniform_buffer, &self.clean_b_tex, &self.clean_a_tex, &self.sampler, &self.flow_smooth_tex, &self.cam1_hist_a_tex, "TsrBGB");
-        self.sr_bg_a = Self::create_6_bg(device, &self.sr_bgl, &self.uniform_buffer, &self.clean_a_tex, &self.clean_b_tex, &self.sampler, &self.flow_smooth_tex, &self.cam1_hist_a_tex, "SrBGA");
-        self.sr_bg_b = Self::create_6_bg(device, &self.sr_bgl, &self.uniform_buffer, &self.clean_b_tex, &self.clean_a_tex, &self.sampler, &self.flow_smooth_tex, &self.cam1_hist_b_tex, "SrBGB");
-        self.cg_svgf1_a = Self::create_cmp_bg(device, &self.compute_bgl, &self.uniform_buffer, &self.cam1_a_tex, &self.cam1_a_tex, &self.sampler, &self.denoise_tmp_tex);
-        self.cg_svgf1_b = Self::create_cmp_bg(device, &self.compute_bgl, &self.uniform_buffer, &self.cam1_b_tex, &self.cam1_b_tex, &self.sampler, &self.denoise_tmp_tex);
-        self.cg_svgf2_a = Self::create_cmp_bg(device, &self.compute_bgl, &self.uniform_buffer, &self.denoise_tmp_tex, &self.denoise_tmp_tex, &self.sampler, &self.clean_a_tex);
-        self.cg_svgf2_b = Self::create_cmp_bg(device, &self.compute_bgl, &self.uniform_buffer, &self.denoise_tmp_tex, &self.denoise_tmp_tex, &self.sampler, &self.clean_b_tex);
-        self.cg_flow_a = Self::create_cmp_bg(device, &self.compute_bgl, &self.uniform_buffer, &self.clean_a_tex, &self.clean_b_tex, &self.sampler, &self.flow_raw_tex);
-        self.cg_flow_b = Self::create_cmp_bg(device, &self.compute_bgl, &self.uniform_buffer, &self.clean_b_tex, &self.clean_a_tex, &self.sampler, &self.flow_raw_tex);
-        self.cg_flow_smooth_a = Self::create_cmp_bg(device, &self.compute_bgl, &self.uniform_buffer, &self.flow_raw_tex, &self.clean_a_tex, &self.sampler, &self.flow_smooth_tex);
-        self.cg_flow_smooth_b = Self::create_cmp_bg(device, &self.compute_bgl, &self.uniform_buffer, &self.flow_raw_tex, &self.clean_b_tex, &self.sampler, &self.flow_smooth_tex);
+    fn rebuild_bind_group(&mut self, device: &wgpu::Device) {
+        self.hud_bg = Self::create_hud_bg(device, &self.bgl, &self.uniform_buffer, &self.cam1_tex, &self.cam2_tex, &self.sampler);
     }
 }
 
@@ -867,7 +472,6 @@ pub struct GcsApp {
     cal_3d: Calibration3DState,
     mission: MissionAssistantState,
     vision_cfg: VisionPipelineConfig,
-    upscaler_mode: ShaderUpscalerMode,
     output_dir: String,
     mavlink_port: u16,
     active_tab: ActiveTab,
@@ -902,13 +506,6 @@ pub struct GcsApp {
     map_scale_spring: SpringF32,
     map_rot_spring: SpringF32,
     is_fullscreen: bool,
-    frame_gen_enabled: bool,
-    fg_mult_mode: FgMultiplierMode,
-    super_res_scale: SuperResScale,
-    compare_wipe_enabled: bool,
-    compare_wipe_x: f32,
-    denoise_level: DenoiseLevel,
-    tsr_enabled: bool,
     auto_wb_enabled: bool,
     wb_gains: (f32, f32),
     reflex_enabled: bool,
@@ -953,9 +550,7 @@ pub struct GcsApp {
     rec_start: Option<Instant>,
     last_srt_sec: u64,
     snap_toast: Option<(String, Instant)>,
-    fg_last_cam1_seq: u64,
-    fg_last_cam1_at: Instant,
-    fg_interval_s: f32,
+    last_cam1_seq: u64,
 }
 
 impl GcsApp {
@@ -992,12 +587,7 @@ impl GcsApp {
             prev_tab: ActiveTab::FlightHud,
             cal_3d: Calibration3DState::default(),
             mission: MissionAssistantState::default(),
-            vision_cfg: {
-                let mut vc = VisionPipelineConfig::default();
-                vc.rcas_sharpness = 0.42;
-                vc
-            },
-            upscaler_mode: ShaderUpscalerMode::FsrEasuRcas,
+            vision_cfg: VisionPipelineConfig::default(),
             output_dir: "./isdc_recordings".to_string(),
             mavlink_port: 14550,
             active_tab: ActiveTab::FlightHud,
@@ -1032,13 +622,6 @@ impl GcsApp {
             map_scale_spring: SpringF32::new(1.0),
             map_rot_spring: SpringF32::new(0.0),
             is_fullscreen: false,
-            frame_gen_enabled: false,
-            fg_mult_mode: FgMultiplierMode::Off,
-            super_res_scale: SuperResScale::X15,
-            compare_wipe_enabled: false,
-            compare_wipe_x: 0.50,
-            denoise_level: DenoiseLevel::Balanced,
-            tsr_enabled: false,
             auto_wb_enabled: false,
             wb_gains: (1.0, 1.0),
             reflex_enabled: true,
@@ -1082,9 +665,7 @@ impl GcsApp {
             rec_start: None,
             last_srt_sec: u64::MAX,
             snap_toast: None,
-            fg_last_cam1_seq: 0,
-            fg_last_cam1_at: Instant::now(),
-            fg_interval_s: 1.0 / 30.0,
+            last_cam1_seq: 0,
         }
     }
 }
@@ -1711,17 +1292,6 @@ impl eframe::App for GcsApp {
         if ctx.input(|i| i.key_pressed(egui::Key::L)) {
             self.vision_lut = self.vision_lut.next();
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::G)) {
-            self.frame_gen_enabled = !self.frame_gen_enabled;
-            self.fg_mult_mode = if self.frame_gen_enabled {
-                if self.fg_mult_mode == FgMultiplierMode::Off { FgMultiplierMode::PanelSync } else { self.fg_mult_mode }
-            } else {
-                FgMultiplierMode::Off
-            };
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::B)) {
-            self.compare_wipe_enabled = !self.compare_wipe_enabled;
-        }
         if ctx.input(|i| i.key_pressed(egui::Key::V)) {
             self.layout_mode = self.layout_mode.next();
         }
@@ -1810,91 +1380,26 @@ impl eframe::App for GcsApp {
                         ui.set_opacity(tab_t.clamp(0.15, 1.0));
                         ui.columns(2, |cols| {
                             bento_card().show(&mut cols[0], |ui| {
-                                ui.heading("Vision, Super-Res (LS1 / Anime4K), Frame Gen & Edge RPi");
+                                ui.heading("Vision & Edge RPi Link");
                                 ui.add_space(6.0);
                                 let (src_w, src_h) = snap.cam1_frame.as_ref().map(|f| (f.width, f.height)).unwrap_or((1280, 720));
-                                let out_w = ((src_w as f32 * self.super_res_scale.factor()).round() as u32).min(3840);
-                                let out_h = ((src_h as f32 * self.super_res_scale.factor()).round() as u32).min(2160);
-                                let fg_nx = match self.fg_mult_mode {
-                                    FgMultiplierMode::Off => 1.0,
-                                    FgMultiplierMode::X2 => 2.0,
-                                    FgMultiplierMode::X3 => 3.0,
-                                    FgMultiplierMode::X4 => 4.0,
-                                    FgMultiplierMode::PanelSync => (snap.panel_hz.max(30) as f32 / snap.cam1_fps.max(12.0)).clamp(1.0, 8.0),
-                                };
-                                let eff_fps = if self.frame_gen_enabled {
-                                    (snap.cam1_fps.max(1.0) * fg_nx).min(snap.panel_hz.max(60) as f32)
-                                } else {
-                                    snap.cam1_fps
-                                };
                                 ui.colored_label(
                                     theme::ACCENT_LIME,
                                     format!(
-                                        "ACTIVE: WGSL {} | SRC {}×{}@{:.0}fps → OUT {}×{} ({:.1}×) | FG {:.1}× ({:.0}fps)",
-                                        self.upscaler_mode.label(),
-                                        src_w, src_h, snap.cam1_fps,
-                                        out_w, out_h, self.super_res_scale.factor(),
-                                        fg_nx, eff_fps
+                                        "LIVE 1:1: {}×{} @ {:.0}fps (Direct Raw WGPU Texture)",
+                                        src_w, src_h, snap.cam1_fps
                                     ),
                                 );
                                 ui.colored_label(
                                     theme::TEXT_MUTED,
-                                    "Pipeline: Pure WGPU Spatial Shader (no external vendor DLLs / zero-lag default)",
+                                    "Pipeline: 1-Pass Direct Video Render (zero upscaling, zero frame gen, zero compute passes)",
                                 );
                                 ui.add_space(6.0);
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label("Shader Mode:");
-                                    for m in [
-                                        ShaderUpscalerMode::Linear,
-                                        ShaderUpscalerMode::RcasOnly,
-                                        ShaderUpscalerMode::FsrEasuRcas,
-                                        ShaderUpscalerMode::Anime4kDoG,
-                                        ShaderUpscalerMode::Ls1Nis,
-                                    ] {
-                                        ui.selectable_value(&mut self.upscaler_mode, m, m.label());
-                                    }
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label("Output Scale:");
-                                    for s in [SuperResScale::X1, SuperResScale::X15, SuperResScale::X2] {
-                                        ui.selectable_value(&mut self.super_res_scale, s, s.label());
-                                    }
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label("FG Multiplier:");
-                                    for fg in [
-                                        FgMultiplierMode::Off,
-                                        FgMultiplierMode::X2,
-                                        FgMultiplierMode::X3,
-                                        FgMultiplierMode::X4,
-                                        FgMultiplierMode::PanelSync,
-                                    ] {
-                                        if ui.selectable_value(&mut self.fg_mult_mode, fg, fg.label()).clicked() {
-                                            self.frame_gen_enabled = fg != FgMultiplierMode::Off;
-                                        }
-                                    }
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label("Denoise / Deblock:");
-                                    for d in [DenoiseLevel::Off, DenoiseLevel::Balanced, DenoiseLevel::Strong] {
-                                        ui.selectable_value(&mut self.denoise_level, d, d.label());
-                                    }
-                                });
                                 ui.horizontal(|ui| {
-                                    ui.checkbox(&mut self.tsr_enabled, "TSR Temporal Super-Res (YCoCg Variance Clip)");
                                     ui.checkbox(&mut self.auto_wb_enabled, "Neutral Auto WB");
-                                });
-                                ui.horizontal(|ui| {
-                                    ui.checkbox(&mut self.reflex_enabled, "Reflex Low Latency (0ms Immediate Pacing)");
+                                    ui.checkbox(&mut self.reflex_enabled, "Low-Latency Immediate Pacing (0ms)");
                                     ui.monospace(if self.reflex_enabled { "PACING: 0ms AutoNoVsync" } else { "PACING: Panel Interval" });
                                 });
-                                ui.horizontal(|ui| {
-                                    ui.checkbox(&mut self.compare_wipe_enabled, "Before / After Compare Wipe [B]");
-                                    if self.compare_wipe_enabled {
-                                        ui.add(egui::Slider::new(&mut self.compare_wipe_x, 0.15..=0.85).text("Split X"));
-                                    }
-                                });
-                                ui.add(egui::Slider::new(&mut self.vision_cfg.rcas_sharpness, 0.0..=1.0).text("RCAS / LS1 Sharpness"));
                                 ui.add(egui::Slider::new(&mut self.vision_cfg.loupe_zoom, 2.0..=6.0).text("Target Loupe Zoom (x)"));
                                 ui.separator();
                                 ui.heading("Edge Raspberry Pi 4B / 5 (UDP:5600)");
@@ -3206,13 +2711,8 @@ impl eframe::App for GcsApp {
                             }
                         }
 
-                        let mut frame_gen_alpha = 1.0f32;
                         if let Some(ref f) = snap.cam1_frame {
-                            if f.seq != self.fg_last_cam1_seq {
-                                let dt_c = self.fg_last_cam1_at.elapsed().as_secs_f32();
-                                if dt_c > 0.005 && dt_c < 0.25 {
-                                    self.fg_interval_s = self.fg_interval_s * 0.7 + dt_c * 0.3;
-                                }
+                            if f.seq != self.last_cam1_seq {
                                 if self.auto_wb_enabled {
                                     let (rg, bg) = estimate_wb_gains(f);
                                     self.wb_gains.0 = self.wb_gains.0 * 0.75 + rg * 0.25;
@@ -3220,17 +2720,8 @@ impl eframe::App for GcsApp {
                                 } else {
                                     self.wb_gains = (1.0, 1.0);
                                 }
-                                self.fg_last_cam1_seq = f.seq;
-                                self.fg_last_cam1_at = Instant::now();
+                                self.last_cam1_seq = f.seq;
                             }
-                            let raw_alpha = (self.fg_last_cam1_at.elapsed().as_secs_f32() / self.fg_interval_s.max(0.01)).clamp(0.0, 1.0);
-                            frame_gen_alpha = match self.fg_mult_mode {
-                                FgMultiplierMode::X2 => (raw_alpha * 2.0).floor() / 2.0,
-                                FgMultiplierMode::X3 => (raw_alpha * 3.0).floor() / 3.0,
-                                FgMultiplierMode::X4 => (raw_alpha * 4.0).floor() / 4.0,
-                                FgMultiplierMode::PanelSync => raw_alpha,
-                                FgMultiplierMode::Off => 1.0,
-                            };
                         }
 
                         let uniforms = HudShaderUniforms {
@@ -3241,7 +2732,7 @@ impl eframe::App for GcsApp {
                             pitch_rad: pitch,
                             reticle_dx_norm: rx_norm,
                             reticle_dy_norm: ry_norm,
-                            rcas_sharpness: self.vision_cfg.rcas_sharpness,
+                            _pad0: 0.0,
                             loupe_roi,
                             pip_rect: pip_rect_norm,
                             show_loupe: if self.show_loupe && snap.cam1_frame.is_some() { 1.0 } else { 0.0 },
@@ -3249,15 +2740,7 @@ impl eframe::App for GcsApp {
                             has_cam1: if snap.cam1_frame.is_some() { 1.0 } else { 0.0 },
                             has_cam2: if snap.cam2_frame.is_some() { 1.0 } else { 0.0 },
                             layout_mode: self.layout_mode.as_f32(),
-                            upscaler_mode: self.upscaler_mode.as_f32(),
                             vision_lut_mode: self.vision_lut.as_f32(),
-                            frame_gen_alpha,
-                            frame_gen_on: if self.frame_gen_enabled && self.fg_mult_mode != FgMultiplierMode::Off && snap.cam1_frame.is_some() { 1.0 } else { 0.0 },
-                            super_res_scale: self.super_res_scale.factor(),
-                            compare_wipe: if self.compare_wipe_enabled { self.compare_wipe_x } else { 0.0 },
-                            denoise_level: self.denoise_level.as_f32(),
-                            tsr_enabled: if self.tsr_enabled { 1.0 } else { 0.0 },
-                            tsr_reset: 0.0,
                             wb_r_gain: if self.auto_wb_enabled { self.wb_gains.0 } else { 1.0 },
                             wb_b_gain: if self.auto_wb_enabled { self.wb_gains.1 } else { 1.0 },
                         };
@@ -3485,14 +2968,12 @@ impl eframe::App for GcsApp {
                         let telem_card = egui::Rect::from_min_size(egui::pos2(outer_left, stack_y0), egui::vec2(outer_w, 66.0));
                         theme::paint_glass_card(p, telem_card, 10.0);
                         let (src_w, src_h) = snap.cam1_frame.as_ref().map(|f| (f.width, f.height)).unwrap_or((1280, 720));
-                        let out_w = ((src_w as f32 * self.super_res_scale.factor()).round() as u32).min(3840);
-                        let out_h = ((src_h as f32 * self.super_res_scale.factor()).round() as u32).min(2160);
                         let rng_m = (snap.rangefinder_m.max(snap.telemetry.agl_ft / 3.28084) * 1.4).max(1.0);
                         p.text(telem_card.min + egui::vec2(10.0, 14.0), egui::Align2::LEFT_CENTER, "LAT :", egui::FontId::proportional(10.5), theme::TEXT_MUTED);
                         p.text(telem_card.min + egui::vec2(46.0, 14.0), egui::Align2::LEFT_CENTER, format!("{:.5}°   LON: {:.5}°", snap.telemetry.gps_lat, snap.telemetry.gps_lon), egui::FontId::monospace(9.5), egui::Color32::WHITE);
                         p.text(telem_card.min + egui::vec2(10.0, 32.0), egui::Align2::LEFT_CENTER, "RNG :", egui::FontId::proportional(10.5), theme::TEXT_MUTED);
                         p.text(telem_card.min + egui::vec2(46.0, 32.0), egui::Align2::LEFT_CENTER, format!("{:.1}M   AZM: {:03.0}°   {:.0}fps", rng_m, hdg_deg, snap.cam1_fps), egui::FontId::monospace(9.5), theme::TEXT_PRIMARY);
-                        p.text(telem_card.min + egui::vec2(10.0, 50.0), egui::Align2::LEFT_CENTER, format!("{}×{}→{}×{} ({})", src_w, src_h, out_w, out_h, self.upscaler_mode.label()), egui::FontId::proportional(10.5), theme::ACCENT_CYAN);
+                        p.text(telem_card.min + egui::vec2(10.0, 50.0), egui::Align2::LEFT_CENTER, format!("LIVE 1:1  {}×{}  ({:.0}fps)", src_w, src_h, snap.cam1_fps), egui::FontId::proportional(10.5), theme::ACCENT_CYAN);
 
                         // Interactive POI | SNAP | REC Tactile Capsule Row with Vector Icons
                         let act_bar = egui::Rect::from_min_size(egui::pos2(outer_left, telem_card.bottom() + 8.0), egui::vec2(outer_w, 36.0));
@@ -3594,9 +3075,9 @@ impl eframe::App for GcsApp {
                             self.layout_mode = self.layout_mode.next();
                         }
 
-                        // 5. BOTTOM-RIGHT DUAL CIRCULAR FLIGHT DIALS + WIDE 1-ROW QUICK PRESET PILL BAR (zero clipping!)
-                        let sc = egui::pos2(vid_rect.right() - 190.0, vid_rect.bottom() - 108.0);
-                        let wc = egui::pos2(vid_rect.right() - 72.0, vid_rect.bottom() - 108.0);
+                        // 5. BOTTOM-RIGHT DUAL CIRCULAR FLIGHT DIALS
+                        let sc = egui::pos2(vid_rect.right() - 190.0, vid_rect.bottom() - 72.0);
+                        let wc = egui::pos2(vid_rect.right() - 72.0, vid_rect.bottom() - 72.0);
                         let dr = 47.0_f32;
                         p.circle_filled(sc, dr + 4.0, theme::GLASS_CAPSULE);
                         p.circle_stroke(sc, dr + 4.0, egui::Stroke::new(1.0_f32, theme::GLASS_STROKE));
@@ -3626,37 +3107,6 @@ impl eframe::App for GcsApp {
                         p.circle_filled(w_tip, 3.0, theme::ACCENT_CYAN);
                         p.text(wc + egui::vec2(0.0, -3.0), egui::Align2::CENTER_CENTER, format!("{:.1} m/s", snap.wind.speed_mps), egui::FontId::proportional(13.0), egui::Color32::WHITE);
                         p.text(wc + egui::vec2(0.0, 16.0), egui::Align2::CENTER_CENTER, wind_cardinal(snap.wind.dir_deg), egui::FontId::proportional(10.5), theme::TEXT_MUTED);
-
-                        // Wide 246px 1-Row Shader / FG / Wipe Preset Capsule (Proportional sans, zero label overlap)
-                        let preset_bar = egui::Rect::from_min_size(egui::pos2(vid_rect.right() - 258.0, vid_rect.bottom() - 48.0), egui::vec2(246.0, 32.0));
-                        theme::paint_glass_card(p, preset_bar, 10.0);
-                        let items_preset = [
-                            ("EWA", self.upscaler_mode == ShaderUpscalerMode::FsrEasuRcas),
-                            ("CNN", self.upscaler_mode == ShaderUpscalerMode::Anime4kDoG),
-                            ("LS1", self.upscaler_mode == ShaderUpscalerMode::Ls1Nis),
-                            (if self.frame_gen_enabled { "FG:ON" } else { "FG" }, self.frame_gen_enabled && self.fg_mult_mode != FgMultiplierMode::Off),
-                            ("WIPE", self.compare_wipe_enabled),
-                        ];
-                        let pw = (preset_bar.width() - 8.0) / items_preset.len() as f32;
-                        for (idx, (lbl, active)) in items_preset.iter().enumerate() {
-                            let r = egui::Rect::from_min_size(egui::pos2(preset_bar.left() + 4.0 + idx as f32 * pw + 2.0, preset_bar.top() + 4.0), egui::vec2(pw - 4.0, preset_bar.height() - 8.0));
-                            if *active {
-                                p.rect_filled(r, 7.0, theme::ACCENT_CYAN);
-                            }
-                            p.text(r.center(), egui::Align2::CENTER_CENTER, *lbl, egui::FontId::proportional(10.5), if *active { theme::BG_DOCK } else { egui::Color32::WHITE });
-                            if ui.interact(r, ui.id().with(("preset_pill", idx)), egui::Sense::click()).clicked() {
-                                match idx {
-                                    0 => self.upscaler_mode = ShaderUpscalerMode::FsrEasuRcas,
-                                    1 => self.upscaler_mode = ShaderUpscalerMode::Anime4kDoG,
-                                    2 => self.upscaler_mode = ShaderUpscalerMode::Ls1Nis,
-                                    3 => {
-                                        self.frame_gen_enabled = !self.frame_gen_enabled;
-                                        self.fg_mult_mode = if self.frame_gen_enabled { FgMultiplierMode::PanelSync } else { FgMultiplierMode::Off };
-                                    }
-                                    _ => self.compare_wipe_enabled = !self.compare_wipe_enabled,
-                                }
-                            }
-                        }
 
                         // 6. CENTER SIGHTLINE: LUMINOUS AR RIBBON + VELOCITY VECTOR + KIROSHI DETECTIONS
                         if self.show_ar_path {
@@ -3710,10 +3160,6 @@ impl eframe::App for GcsApp {
                                 draw_pill_label(p, egui::pos2(vid_rect.center().x - 95.0, vid_rect.top() + 80.0), &format!("ADS-B {} {:.0}m ALT {:.0}m", ad.callsign, d_m, ad.alt_m), theme::SEMANTIC_WARN);
                                 break;
                             }
-                        }
-                        if self.compare_wipe_enabled {
-                            let wx = vid_rect.left() + vid_rect.width() * self.compare_wipe_x;
-                            draw_pill_label(p, egui::pos2((wx - 95.0).clamp(vid_rect.left() + 86.0, vid_rect.right() - 210.0), vid_rect.top() + 58.0), &format!("RAW LINEAR | {} + FG [B]", self.upscaler_mode.label()), theme::ACCENT_LIME);
                         }
                         if let Some((ref msg, ts)) = self.snap_toast {
                             if ts.elapsed().as_secs_f32() < 2.5 {
@@ -3877,59 +3323,32 @@ impl egui_wgpu::CallbackTrait for HudPaintCallback {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         _screen_descriptor: &egui_wgpu::ScreenDescriptor,
-        egui_encoder: &mut wgpu::CommandEncoder,
+        _egui_encoder: &mut wgpu::CommandEncoder,
         resources: &mut egui_wgpu::CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         if let Some(res) = resources.get_mut::<HudShaderResources>() {
             let mut rebound = false;
-            let mut cam1_updated = false;
-            let mut copy_clean_init = false;
-            let hdr_fmt = wgpu::TextureFormat::Rgba16Float;
 
             if let Some(ref f) = self.cam1_frame {
                 if f.seq != res.cam1_seq && f.width > 0 && f.height > 0 {
                     if res.cam1_size != (f.width, f.height) {
-                        res.cam1_a_tex = HudShaderResources::create_tex(device, f.width, f.height, res.cam_tex_format, "Cam1A", false, false);
-                        res.cam1_b_tex = HudShaderResources::create_tex(device, f.width, f.height, res.cam_tex_format, "Cam1B", false, false);
-                        res.denoise_tmp_tex = HudShaderResources::create_tex(device, f.width, f.height, hdr_fmt, "DenoiseTmp", false, true);
-                        res.clean_a_tex = HudShaderResources::create_tex(device, f.width, f.height, hdr_fmt, "CleanA", false, true);
-                        res.clean_b_tex = HudShaderResources::create_tex(device, f.width, f.height, hdr_fmt, "CleanB", false, true);
-                        let fw = (f.width / 4).max(4);
-                        let fh = (f.height / 4).max(4);
-                        res.flow_raw_tex = HudShaderResources::create_tex(device, fw, fh, hdr_fmt, "FlowRaw", false, true);
-                        res.flow_smooth_tex = HudShaderResources::create_tex(device, fw, fh, hdr_fmt, "FlowSmooth", false, true);
-                        res.flow_size = (fw, fh);
+                        res.cam1_tex = HudShaderResources::create_tex(device, f.width, f.height, res.cam_tex_format, "Cam1");
                         res.cam1_size = (f.width, f.height);
-                        res.cam1_curr_is_a = true;
-                        res.tsr_needs_reset = true;
-                        copy_clean_init = true;
-                        for tex in [&res.cam1_a_tex, &res.cam1_b_tex] {
-                            queue.write_texture(
-                                wgpu::ImageCopyTexture { texture: tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                                &f.rgba,
-                                wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(4 * f.width), rows_per_image: Some(f.height) },
-                                wgpu::Extent3d { width: f.width, height: f.height, depth_or_array_layers: 1 },
-                            );
-                        }
                         rebound = true;
-                    } else {
-                        res.cam1_curr_is_a = !res.cam1_curr_is_a;
-                        let target_tex = if res.cam1_curr_is_a { &res.cam1_a_tex } else { &res.cam1_b_tex };
-                        queue.write_texture(
-                            wgpu::ImageCopyTexture { texture: target_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                            &f.rgba,
-                            wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(4 * f.width), rows_per_image: Some(f.height) },
-                            wgpu::Extent3d { width: f.width, height: f.height, depth_or_array_layers: 1 },
-                        );
                     }
+                    queue.write_texture(
+                        wgpu::ImageCopyTexture { texture: &res.cam1_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                        &f.rgba,
+                        wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(4 * f.width), rows_per_image: Some(f.height) },
+                        wgpu::Extent3d { width: f.width, height: f.height, depth_or_array_layers: 1 },
+                    );
                     res.cam1_seq = f.seq;
-                    cam1_updated = true;
                 }
             }
             if let Some(ref f) = self.cam2_frame {
                 if f.seq != res.cam2_seq && f.width > 0 && f.height > 0 {
                     if res.cam2_size != (f.width, f.height) {
-                        res.cam2_tex = HudShaderResources::create_tex(device, f.width, f.height, res.cam_tex_format, "Cam2", false, false);
+                        res.cam2_tex = HudShaderResources::create_tex(device, f.width, f.height, res.cam_tex_format, "Cam2");
                         res.cam2_size = (f.width, f.height);
                         rebound = true;
                     }
@@ -3942,116 +3361,10 @@ impl egui_wgpu::CallbackTrait for HudPaintCallback {
                     res.cam2_seq = f.seq;
                 }
             }
-            if res.cam1_size.0 > 4 {
-                let scale = self.uniforms.super_res_scale.max(1.0);
-                let sr_w = ((res.cam1_size.0 as f32 * scale).round() as u32).clamp(16, 3840);
-                let sr_h = ((res.cam1_size.1 as f32 * scale).round() as u32).clamp(16, 2160);
-                if res.cam1_sr_size != (sr_w, sr_h) {
-                    res.cam1_hist_a_tex = HudShaderResources::create_tex(device, sr_w, sr_h, hdr_fmt, "HistA", true, false);
-                    res.cam1_hist_b_tex = HudShaderResources::create_tex(device, sr_w, sr_h, hdr_fmt, "HistB", true, false);
-                    res.cam1_hist_a_view = res.cam1_hist_a_tex.create_view(&wgpu::TextureViewDescriptor::default());
-                    res.cam1_hist_b_view = res.cam1_hist_b_tex.create_view(&wgpu::TextureViewDescriptor::default());
-                    res.cam1_sr_tex = HudShaderResources::create_tex(device, sr_w, sr_h, res.cam_tex_format, "Cam1SR", true, false);
-                    res.cam1_sr_view = res.cam1_sr_tex.create_view(&wgpu::TextureViewDescriptor::default());
-                    res.cam1_sr_size = (sr_w, sr_h);
-                    res.tsr_needs_reset = true;
-                    rebound = true;
-                }
-            }
             if rebound {
-                res.rebuild_all_bind_groups(device);
+                res.rebuild_bind_group(device);
             }
-            let d_bits = self.uniforms.denoise_level.to_bits();
-            if d_bits != res.last_denoise_bits {
-                res.last_denoise_bits = d_bits;
-                cam1_updated = true;
-            }
-            let mut u = self.uniforms;
-            u.tsr_reset = if res.tsr_needs_reset { 1.0 } else { 0.0 };
-            queue.write_buffer(&res.uniform_buffer, 0, bytemuck::bytes_of(&u));
-
-            if self.uniforms.has_cam1 > 0.5 && res.cam1_size.0 > 4 && res.cam1_sr_size.0 > 4 {
-                if cam1_updated || res.tsr_needs_reset {
-                    let (sw, sh) = res.cam1_size;
-                    let (fw, fh) = res.flow_size;
-                    let wg_sx = sw.div_ceil(8);
-                    let wg_sy = sh.div_ceil(8);
-                    let wg_fx = fw.div_ceil(8);
-                    let wg_fy = fh.div_ceil(8);
-
-                    {
-                        let mut cp = egui_encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                            label: Some("ISDC SVGF Denoise Pass"),
-                            timestamp_writes: None,
-                        });
-                        cp.set_pipeline(&res.svgf_step1_pipe);
-                        cp.set_bind_group(0, if res.cam1_curr_is_a { &res.cg_svgf1_a } else { &res.cg_svgf1_b }, &[]);
-                        cp.dispatch_workgroups(wg_sx, wg_sy, 1);
-
-                        cp.set_pipeline(&res.svgf_step2_pipe);
-                        cp.set_bind_group(0, if res.cam1_curr_is_a { &res.cg_svgf2_a } else { &res.cg_svgf2_b }, &[]);
-                        cp.dispatch_workgroups(wg_sx, wg_sy, 1);
-                    }
-                    if copy_clean_init {
-                        egui_encoder.copy_texture_to_texture(
-                            wgpu::ImageCopyTexture { texture: &res.clean_a_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                            wgpu::ImageCopyTexture { texture: &res.clean_b_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                            wgpu::Extent3d { width: sw, height: sh, depth_or_array_layers: 1 },
-                        );
-                    }
-                    {
-                        let mut cp = egui_encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                            label: Some("ISDC Compute Optical Flow Pass"),
-                            timestamp_writes: None,
-                        });
-                        cp.set_pipeline(&res.flow_est_pipe);
-                        cp.set_bind_group(0, if res.cam1_curr_is_a { &res.cg_flow_a } else { &res.cg_flow_b }, &[]);
-                        cp.dispatch_workgroups(wg_fx, wg_fy, 1);
-
-                        cp.set_pipeline(&res.flow_smooth_pipe);
-                        cp.set_bind_group(0, if res.cam1_curr_is_a { &res.cg_flow_smooth_a } else { &res.cg_flow_smooth_b }, &[]);
-                        cp.dispatch_workgroups(wg_fx, wg_fy, 1);
-                    }
-
-                    let hist_view = if res.cam1_curr_is_a { &res.cam1_hist_a_view } else { &res.cam1_hist_b_view };
-                    let mut tsr_pass = egui_encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("ISDC TSR Variance-Clip Pass"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: hist_view,
-                            resolve_target: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        depth_stencil_attachment: None,
-                        timestamp_writes: None,
-                        occlusion_query_set: None,
-                    });
-                    tsr_pass.set_pipeline(&res.tsr_pipeline);
-                    tsr_pass.set_bind_group(0, if res.cam1_curr_is_a { &res.tsr_bg_a } else { &res.tsr_bg_b }, &[]);
-                    tsr_pass.draw(0..3, 0..1);
-                    res.tsr_needs_reset = false;
-                }
-
-                let mut sr_pass = egui_encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("ISDC Offscreen Super-Res Pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &res.cam1_sr_view,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                });
-                sr_pass.set_pipeline(&res.sr_pipeline);
-                sr_pass.set_bind_group(0, if res.cam1_curr_is_a { &res.sr_bg_a } else { &res.sr_bg_b }, &[]);
-                sr_pass.draw(0..3, 0..1);
-            }
+            queue.write_buffer(&res.uniform_buffer, 0, bytemuck::bytes_of(&self.uniforms));
         }
         Vec::new()
     }
@@ -4064,8 +3377,7 @@ impl egui_wgpu::CallbackTrait for HudPaintCallback {
     ) {
         if let Some(res) = resources.get::<HudShaderResources>() {
             render_pass.set_pipeline(&res.pipeline);
-            let hud_bg = if res.cam1_curr_is_a { &res.hud_bg_a } else { &res.hud_bg_b };
-            render_pass.set_bind_group(0, hud_bg, &[]);
+            render_pass.set_bind_group(0, &res.hud_bg, &[]);
             render_pass.draw(0..3, 0..1);
         }
     }
