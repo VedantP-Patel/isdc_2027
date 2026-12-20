@@ -338,7 +338,7 @@ class IsdcGcsBridge(Node):
             bgr = arr.reshape(h, w, 3)
         else:
             return
-        ok, jpg = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 72])
+        ok, jpg = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 58])
         if not ok:
             return
         raw = jpg.tobytes()

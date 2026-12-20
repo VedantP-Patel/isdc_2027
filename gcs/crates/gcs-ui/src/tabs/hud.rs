@@ -207,14 +207,14 @@ impl GcsApp {
                         p.circle_filled(egui::pos2(top_left.left() + 16.0, top_left.center().y), 4.5, pf_col);
                         let pf_lbl = if compact_hud {
                             if all_ready && gps_ok {
-                                format!("GPS {} • READY ▾", snap.telemetry.gps_sats)
+                                format!("GPS {} • READY v", snap.telemetry.gps_sats)
                             } else {
-                                format!("GPS {} • CHECK ▾", snap.telemetry.gps_sats)
+                                format!("GPS {} • CHECK v", snap.telemetry.gps_sats)
                             }
                         } else if all_ready && gps_ok {
-                            format!("GPS 3D  •  {} SATS  •  PREFLIGHT READY ▾", snap.telemetry.gps_sats)
+                            format!("GPS 3D  •  {} SATS  •  PREFLIGHT READY v", snap.telemetry.gps_sats)
                         } else {
-                            format!("GPS {} SATS  •  PREFLIGHT CHECK ▾", snap.telemetry.gps_sats)
+                            format!("GPS {} SATS  •  PREFLIGHT CHECK v", snap.telemetry.gps_sats)
                         };
                         p.with_clip_rect(top_left.shrink2(egui::vec2(8.0, 2.0))).text(
                             egui::pos2(top_left.left() + 30.0, top_left.center().y),
@@ -415,8 +415,8 @@ impl GcsApp {
                             p.rect_filled(right_strip, 0.0, theme::GLASS_CAPSULE);
                         }
                         p.rect_stroke(loupe_outer, 11.0, egui::Stroke::new(1.0_f32, theme::GLASS_STROKE));
-                        p.text(egui::pos2(l_head.left() + 10.0, l_head.center().y), egui::Align2::LEFT_CENTER, format!("{:.0}x OPTICAL TARGET LOUPE", self.vision_cfg.loupe_zoom), egui::FontId::proportional(11.0), theme::TEXT_PRIMARY);
-                        p.text(egui::pos2(l_head.right() - 10.0, l_head.center().y), egui::Align2::RIGHT_CENTER, if self.show_loupe { "˄" } else { "˅" }, egui::FontId::proportional(12.0), theme::TEXT_MUTED);
+                        p.text(egui::pos2(l_head.left() + 10.0, l_head.center().y), egui::Align2::LEFT_CENTER, format!("{:.0}x OPTICAL LOUPE", self.vision_cfg.loupe_zoom), egui::FontId::proportional(if compact_hud { 10.0 } else { 11.0 }), theme::TEXT_PRIMARY);
+                        p.text(egui::pos2(l_head.right() - 10.0, l_head.center().y), egui::Align2::RIGHT_CENTER, if self.show_loupe { "^" } else { "v" }, egui::FontId::proportional(12.0), theme::TEXT_MUTED);
                         if ui.interact(l_head, ui.id().with("loupe_hdr_btn"), egui::Sense::click()).on_hover_text("Toggle Target Loupe [Z]").clicked() {
                             self.show_loupe = !self.show_loupe;
                         }
@@ -430,17 +430,17 @@ impl GcsApp {
                             l_head.bottom() + 8.0
                         };
 
-                        // Telemetry Readout Card below Loupe
+                        // Telemetry Readout Card below Loupe (clipped & responsive so nothing overflows)
                         let outer_w = outer_right - outer_left;
                         let telem_card = egui::Rect::from_min_size(egui::pos2(outer_left, stack_y0), egui::vec2(outer_w, 66.0));
                         theme::paint_glass_card(p, telem_card, 10.0);
+                        let tp_card = p.with_clip_rect(telem_card.shrink2(egui::vec2(6.0, 2.0)));
                         let (src_w, src_h) = snap.cam1_frame.as_ref().map(|f| (f.width, f.height)).unwrap_or((1280, 720));
                         let rng_m = (snap.rangefinder_m.max(snap.telemetry.agl_ft / 3.28084) * 1.4).max(1.0);
-                        p.text(telem_card.min + egui::vec2(10.0, 14.0), egui::Align2::LEFT_CENTER, "LAT :", egui::FontId::proportional(10.5), theme::TEXT_MUTED);
-                        p.text(telem_card.min + egui::vec2(46.0, 14.0), egui::Align2::LEFT_CENTER, format!("{:.5}°   LON: {:.5}°", snap.telemetry.gps_lat, snap.telemetry.gps_lon), egui::FontId::monospace(9.5), egui::Color32::WHITE);
-                        p.text(telem_card.min + egui::vec2(10.0, 32.0), egui::Align2::LEFT_CENTER, "RNG :", egui::FontId::proportional(10.5), theme::TEXT_MUTED);
-                        p.text(telem_card.min + egui::vec2(46.0, 32.0), egui::Align2::LEFT_CENTER, format!("{:.1}M   AZM: {:03.0}°   {:.0}fps", rng_m, hdg_deg, snap.cam1_fps), egui::FontId::monospace(9.5), theme::TEXT_PRIMARY);
-                        p.text(telem_card.min + egui::vec2(10.0, 50.0), egui::Align2::LEFT_CENTER, format!("LIVE 1:1  {}×{}  ({:.0}fps)", src_w, src_h, snap.cam1_fps), egui::FontId::proportional(10.5), theme::ACCENT_CYAN);
+                        let mono_sz = if compact_hud { 8.5 } else { 9.5 };
+                        tp_card.text(telem_card.min + egui::vec2(8.0, 14.0), egui::Align2::LEFT_CENTER, format!("{:.4}°, {:.4}°", snap.telemetry.gps_lat, snap.telemetry.gps_lon), egui::FontId::monospace(mono_sz), egui::Color32::WHITE);
+                        tp_card.text(telem_card.min + egui::vec2(8.0, 32.0), egui::Align2::LEFT_CENTER, format!("RNG {:.1}m • AZM {:03.0}°", rng_m, hdg_deg), egui::FontId::monospace(mono_sz), theme::TEXT_PRIMARY);
+                        tp_card.text(telem_card.min + egui::vec2(8.0, 50.0), egui::Align2::LEFT_CENTER, format!("{}×{} C1:{:.0} C2:{:.0}fps", src_w, src_h, snap.cam1_fps, snap.cam2_fps), egui::FontId::proportional(if compact_hud { 9.5 } else { 10.5 }), theme::ACCENT_CYAN);
 
                         // Interactive POI | SNAP | REC Tactile Capsule Row with Vector Icons
                         let act_bar = egui::Rect::from_min_size(egui::pos2(outer_left, telem_card.bottom() + 8.0), egui::vec2(outer_w, 36.0));
@@ -533,7 +533,7 @@ impl GcsApp {
                         let swap_split_rect = egui::Rect::from_min_size(egui::pos2(pip_dock_rect.right() - 92.0, pip_dock_rect.bottom() - 22.0), egui::vec2(87.0, 18.0));
                         p.rect_filled(swap_split_rect, 5.0, theme::GLASS_CAPSULE);
                         p.rect_stroke(swap_split_rect, 5.0, egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE));
-                        p.text(swap_split_rect.center(), egui::Align2::CENTER_CENTER, "⇄ SWAP / SPLIT", egui::FontId::proportional(9.5), egui::Color32::WHITE);
+                        p.text(swap_split_rect.center(), egui::Align2::CENTER_CENTER, "SWAP / SPLIT", egui::FontId::proportional(9.5), egui::Color32::WHITE);
                         let ss_resp = ui.interact(swap_split_rect, ui.id().with("swap_split_dock"), egui::Sense::click());
                         if ss_resp.clicked() {
                             self.swapped_cams = !self.swapped_cams;
