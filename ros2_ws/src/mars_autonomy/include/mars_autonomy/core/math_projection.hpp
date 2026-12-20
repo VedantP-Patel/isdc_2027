@@ -68,11 +68,12 @@ inline void worldVelToBodyFlu(
   vy_left = -s * vx_east + c * vy_north;
 }
 
-/// Downward nadir camera pixel (u, v) -> ENU ground offset (dx_east, dy_north) from drone.
+/// Downward nadir camera pixel (u, v) -> ENU ground offset (dx_east, dy_north) with roll/pitch tilt compensation.
 inline bool downwardPixelToWorldOffset(
   double u_px, double v_px, double agl_m, double yaw_rad,
   double img_w, double img_h, double hfov_rad,
-  double & dx_east, double & dy_north)
+  double & dx_east, double & dy_north,
+  double roll_rad = 0.0, double pitch_rad = 0.0)
 {
   if (!std::isfinite(agl_m) || agl_m < 0.25 || img_w <= 1.0 || img_h <= 1.0) {
     return false;
@@ -81,12 +82,33 @@ inline bool downwardPixelToWorldOffset(
   const double cx = img_w * 0.5;
   const double cy = img_h * 0.5;
 
-  const double dx_body = -((v_px - cy) / fx) * agl_m;
-  const double dy_body = -((u_px - cx) / fx) * agl_m;
+  const double rx_b = -((v_px - cy) / fx);
+  const double ry_b = -((u_px - cx) / fx);
+  const double rz_b = -1.0;
+
+  // Rotate body ray to level frame: R_y(pitch) * R_x(roll)
+  const double cr = std::cos(roll_rad);
+  const double sr = std::sin(roll_rad);
+  const double ry1 = ry_b * cr - rz_b * sr;
+  const double rz1 = ry_b * sr + rz_b * cr;
+
+  const double cp = std::cos(pitch_rad);
+  const double sp = std::sin(pitch_rad);
+  const double rx2 = rx_b * cp + rz1 * sp;
+  const double ry2 = ry1;
+  const double rz2 = -rx_b * sp + rz1 * cp;
+
+  if (rz2 >= -0.15) {
+    return false;
+  }
+  const double scale = agl_m / (-rz2);
+  const double dx_level = rx2 * scale;
+  const double dy_level = ry2 * scale;
+
   const double c = std::cos(yaw_rad);
   const double s = std::sin(yaw_rad);
-  dx_east = c * dx_body - s * dy_body;
-  dy_north = s * dx_body + c * dy_body;
+  dx_east = c * dx_level - s * dy_level;
+  dy_north = s * dx_level + c * dy_level;
   return true;
 }
 

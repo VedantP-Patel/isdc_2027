@@ -16,6 +16,8 @@ def _launch_setup(context, *args, **kwargs):
 
     auto_exec = LaunchConfiguration("auto_execute").perform(context).strip().lower() in ("1", "true", "yes")
     with_mavros = LaunchConfiguration("with_mavros").perform(context).strip().lower() in ("1", "true", "yes")
+    with_gcs_bridge = LaunchConfiguration("with_gcs_bridge").perform(context).strip().lower() in ("1", "true", "yes")
+    use_servo = LaunchConfiguration("use_mavros_servo").perform(context).strip().lower() in ("1", "true", "yes")
 
     actions = []
     if os.path.isfile(fastdds_xml):
@@ -47,10 +49,25 @@ def _launch_setup(context, *args, **kwargs):
         Node(
             package="mars_autonomy",
             executable="mission_node",
-            parameters=[params_yaml, {"auto_execute": auto_exec}],
+            parameters=[params_yaml, {
+                "auto_execute": auto_exec,
+                "use_mavros_servo": use_servo,
+            }],
             output="screen",
         ),
     ])
+    if with_gcs_bridge:
+        actions.append(
+            Node(
+                package="sim_testbed",
+                executable="gcs_telemetry_bridge.py",
+                parameters=[{
+                    "auto_execute": auto_exec,
+                    "gcs_host": LaunchConfiguration("gcs_host"),
+                }],
+                output="screen",
+            )
+        )
     return actions
 
 
@@ -58,5 +75,8 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("auto_execute", default_value="false", description="Competition-legal Manual Assist when false"),
         DeclareLaunchArgument("with_mavros", default_value="true", description="Launch mavros_node for Pixhawk 6C Mini"),
+        DeclareLaunchArgument("with_gcs_bridge", default_value="true", description="Stream MAVLink & dual cameras to GCS"),
+        DeclareLaunchArgument("use_mavros_servo", default_value="false", description="Trigger MAV_CMD_DO_SET_SERVO on drop"),
+        DeclareLaunchArgument("gcs_host", default_value="auto"),
         OpaqueFunction(function=_launch_setup),
     ])

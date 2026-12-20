@@ -77,6 +77,13 @@ TEST(MathAndSafetyTest, PixelProjections)
   EXPECT_TRUE(mars_autonomy::core::frontPixelToWorldFloor(
     160.0, 200.0, 4.0, 0.0, 0.0, 320.0, 240.0, 1.047, 25.0, dxe, dyn));
   EXPECT_GT(dxe, 5.0);
+
+  // Pitch nose-down (+0.18 rad) shifts nadir center ray backward (-dx_east)
+  double pitch_dxe = 0.0, pitch_dyn = 0.0;
+  EXPECT_TRUE(mars_autonomy::core::downwardPixelToWorldOffset(
+    160.0, 120.0, 4.0, 0.0, 320.0, 240.0, 1.047, pitch_dxe, pitch_dyn, 0.0, 0.18));
+  EXPECT_LT(pitch_dxe, -0.6);
+  EXPECT_NEAR(pitch_dyn, 0.0, 1e-4);
 }
 
 int main(int argc, char ** argv)

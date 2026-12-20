@@ -22,6 +22,7 @@ A 1-page guide to where every responsibility lives across the repository.
 
 ## 2. `ros2_ws/src/sim_testbed/` (Gazebo Harmonic Testbed)
 - `scripts/generate_mars_world.py`: Generates organic `.stl` non-square terrain (`sproscape_organic.sdf`) + `0.75 m` greedy-merged voxel terrain (`sproscape_minecraft.sdf`) + mission YAMLs.
+- `scripts/sim_moving_obstacle.py`: Spawns patrolling `moving_rover` obstacle in Gazebo to stress-test 3-sector TTC avoidance.
 - `scripts/sim_payload_dropper.py`: Spawns dynamic `aa_battery_payload` in Gazebo on `/science/deploy_payload`, publishes center miss distance on `/science/drop_error_m`, and streams BME280 `/science/atmosphere`.
-- `scripts/gcs_telemetry_bridge.py`: Streams MAVLink v2 (`:14550`, incl. `WIND`), `"ISDC"` chunked JPEG (`:5600`, `:5601`), forwards GCS uploads to `/gcs/uploaded_polygon`, and exports HTML/MD/JSON science reports.
+- `scripts/gcs_telemetry_bridge.py`: Streams MAVLink v2 (`:14550`, incl. `WIND` & `STATUSTEXT`), `"ISDC"` chunked JPEG (`:5600`, `:5601`), forwards GCS uploads to `/gcs/uploaded_polygon`, and exports HTML/MD/JSON science reports.
 - `src/sim_twist_relay.cpp`: Relays `TwistStamped /cmd_vel` -> `Twist /gz_cmd_vel` with configurable wind disturbance (`/sim/wind_vel`).

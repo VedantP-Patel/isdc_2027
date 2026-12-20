@@ -41,8 +41,9 @@ def _launch_setup(context, *args, **kwargs):
     auto_exec = LaunchConfiguration("auto_execute").perform(context).strip().lower() in ("1", "true", "yes")
     ceiling_local = LaunchConfiguration("ceiling_is_local_agl").perform(context).strip().lower() in ("1", "true", "yes")
     visit_ring = LaunchConfiguration("visit_drop_ring").perform(context).strip().lower() in ("1", "true", "yes")
+    with_mover = LaunchConfiguration("with_moving_obstacle").perform(context).strip().lower() in ("1", "true", "yes")
 
-    return [
+    actions = [
         SetEnvironmentVariable(
             name="GZ_SIM_RESOURCE_PATH",
             value=models_path + ":" + worlds_path + ":" + os.environ.get("GZ_SIM_RESOURCE_PATH", ""),
@@ -58,6 +59,7 @@ def _launch_setup(context, *args, **kwargs):
                 "/world/sproscape_mars/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock",
                 "/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry",
                 "/gz_cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist",
+                "/moving_rover_cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist",
                 "/camera/front/image_raw@sensor_msgs/msg/Image[gz.msgs.Image",
                 "/camera/downward/image_raw@sensor_msgs/msg/Image[gz.msgs.Image",
             ],
@@ -117,6 +119,16 @@ def _launch_setup(context, *args, **kwargs):
             output="screen",
         ),
     ]
+    if with_mover:
+        actions.append(
+            Node(
+                package="sim_testbed",
+                executable="sim_moving_obstacle.py",
+                parameters=[{"use_sim_time": True, "world_name": "sproscape_mars"}],
+                output="screen",
+            )
+        )
+    return actions
 
 
 def generate_launch_description():
@@ -127,6 +139,7 @@ def generate_launch_description():
         DeclareLaunchArgument("auto_execute", default_value="true"),
         DeclareLaunchArgument("ceiling_is_local_agl", default_value="false"),
         DeclareLaunchArgument("visit_drop_ring", default_value="true"),
+        DeclareLaunchArgument("with_moving_obstacle", default_value="true"),
         DeclareLaunchArgument("wind_speed_mps", default_value="2.0"),
         DeclareLaunchArgument("wind_dir_deg", default_value="35.0"),
         DeclareLaunchArgument("gust_amp_mps", default_value="0.4"),

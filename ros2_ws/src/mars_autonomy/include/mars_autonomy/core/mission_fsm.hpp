@@ -85,6 +85,8 @@ struct MissionInputs
   double wind_vx_mps = 0.0;
   double wind_vy_mps = 0.0;
   bool battery_low = false;
+  bool odom_stale = false;
+  bool vision_stale = false;
   bool obstacle_looming = false;
   double steer_bias = 0.0;
   const MarkObservation * marks = nullptr;
@@ -161,6 +163,43 @@ public:
     double yaw_rate = 0.0;
     bool apply_avoidance = false;
     capture_still_pulse_ = false;
+
+    if (in.odom_stale) {
+      vx_e_cmd_ = vy_n_cmd_ = vz_cmd_ = 0.0;
+      MissionOutputs out;
+      out.phase = phase_;
+      out.vision_mode = activeVisionMode(in);
+      out.active_zone_idx = zone_idx_;
+      out.agl_m = agl_m;
+      out.within_25ft_ceiling = ((cfg_.ceiling_is_local_agl ? agl_m : rel_z) * kMetersToFeet) < 25.0;
+      out.payload_released = payload_released_;
+      out.saved_stills_count = saved_stills_count_;
+      out.phase_name = phaseName();
+      out.status_text = "ODOM_TIMEOUT_HOLD";
+      return out;
+    }
+
+    if (in.vision_stale &&
+        (phase_ == MissionPhase::SEARCH_SWEEP ||
+         phase_ == MissionPhase::APPROACH_MARK ||
+         phase_ == MissionPhase::CENTER_OVER_MARK ||
+         phase_ == MissionPhase::SEARCH_DROP_RING ||
+         phase_ == MissionPhase::CENTER_DROP_RING))
+    {
+      vx_e_cmd_ = vy_n_cmd_ = 0.0;
+      vz_cmd_ = 0.0;
+      MissionOutputs out;
+      out.phase = phase_;
+      out.vision_mode = activeVisionMode(in);
+      out.active_zone_idx = zone_idx_;
+      out.agl_m = agl_m;
+      out.within_25ft_ceiling = ((cfg_.ceiling_is_local_agl ? agl_m : rel_z) * kMetersToFeet) < 25.0;
+      out.payload_released = payload_released_;
+      out.saved_stills_count = saved_stills_count_;
+      out.phase_name = phaseName();
+      out.status_text = "VISION_TIMEOUT_HOLD";
+      return out;
+    }
 
     if (in.battery_low &&
         (phase_ == MissionPhase::SEARCH_SWEEP ||
@@ -504,19 +543,35 @@ private:
     const MissionInputs & in, double & vx_e, double & vy_n, double & vz, double & yaw_rate)
   {
     double mx = 0.0, my = 0.0, mscore = 0.0;
+    bool ring_visible_now = false;
     if (findBestMark(in, 2, true, mx, my, mscore)) {
       target_x_ = mx;
       target_y_ = my;
       last_ring_seen_sec_ = in.now_sec;
+      ring_visible_now = true;
     } else if (findBestMark(in, 2, false, mx, my, mscore) &&
                std::hypot(mx - target_x_, my - target_y_) < 1.2)
     {
       target_x_ = mx;
       target_y_ = my;
       last_ring_seen_sec_ = in.now_sec;
+      ring_visible_now = true;
     }
 
+    // Competition IBVS/PBVS pattern: if drop_ring leaves narrow low-AGL FOV (>1.2s), freeze descent & climb to widen FOV
     const double agl_m = std::max(0.4, (in.odom_z - in.home_z) - in.terrain_z);
+    if (!ring_visible_now && (in.now_sec - last_ring_seen_sec_) > 1.2) {
+      const auto widen = computeSafeTargetZ(
+        in.home_z, in.terrain_z, std::max(cfg_.drop_ring_agl_m, 2.2),
+        cfg_.max_auto_rel_z_m, cfg_.min_sample_agl_m, cfg_.ceiling_is_local_agl);
+      flyToward(in, target_x_, target_y_, widen.target_agl_m, 0.5, vx_e, vy_n, vz, yaw_rate);
+      drop_hold_sec_ = std::max(0.0, drop_hold_sec_ - 2.0 * std::max(0.0, in.dt_sec));
+      status_text_ = "REACQUIRING_DROP_RING";
+      if ((in.now_sec - last_ring_seen_sec_) <= 10.0 && (in.now_sec - phase_start_sec_) <= 25.0) {
+        return;
+      }
+    }
+
     const double t_fall = std::sqrt((2.0 * agl_m) / 9.81);
     const double lead_x = in.vx_odom * t_fall + cfg_.wind_drag_coeff * in.wind_vx_mps * t_fall;
     const double lead_y = in.vy_odom * t_fall + cfg_.wind_drag_coeff * in.wind_vy_mps * t_fall;

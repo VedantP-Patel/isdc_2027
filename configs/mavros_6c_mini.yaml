@@ -22,3 +22,8 @@ mavros_node:
       - "vision_speed"
       - "obstacle_distance"
       - "distance_sensor"
+
+setpoint_velocity:
+  ros__parameters:
+    # Crucial: mission_node publishes body-FLU /cmd_vel; MAVROS ignores header.frame_id without this
+    mav_frame: BODY_NED

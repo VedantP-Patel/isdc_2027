@@ -69,6 +69,14 @@ link_ros_pkg(mission_node geometry_msgs)
 link_ros_pkg(mission_node nav_msgs)
 link_ros_pkg(mission_node sensor_msgs)
 link_ros_pkg(mission_node std_msgs)
+find_package(mavros_msgs QUIET)
+if(mavros_msgs_FOUND)
+  if(DEFINED mavros_msgs_TARGETS)
+    target_link_libraries(mission_node PUBLIC ${mavros_msgs_TARGETS})
+  else()
+    ament_target_dependencies(mission_node mavros_msgs)
+  endif()
+endif()
 
 install(TARGETS
   hover_safety_node

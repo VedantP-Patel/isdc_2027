@@ -114,22 +114,34 @@ private:
 
   void odomCb(const nav_msgs::msg::Odometry::SharedPtr msg)
   {
-    odom_x_ = msg->pose.pose.position.x;
-    odom_y_ = msg->pose.pose.position.y;
+    const double nx = msg->pose.pose.position.x;
+    const double ny = msg->pose.pose.position.y;
+    const double t_sec = this->now().seconds();
+    if (has_odom_) {
+      const double dt = t_sec - prev_odom_sec_;
+      if (dt > 0.005 && dt < 0.25) {
+        vx_world_ = vx_world_ * 0.5 + ((nx - odom_x_) / dt) * 0.5;
+        vy_world_ = vy_world_ * 0.5 + ((ny - odom_y_) / dt) * 0.5;
+      }
+    }
+    prev_odom_sec_ = t_sec;
+    odom_x_ = nx;
+    odom_y_ = ny;
     odom_z_ = msg->pose.pose.position.z;
     if (!home_datum_.settled() && std::abs(msg->twist.twist.linear.z) < 0.15) {
       home_datum_.update(odom_z_);
     }
     const auto & q = msg->pose.pose.orientation;
     mars_autonomy::core::quatToRpy(q.x, q.y, q.z, q.w, roll_rad_, pitch_rad_, yaw_rad_);
-    v_xy_ = std::hypot(msg->twist.twist.linear.x, msg->twist.twist.linear.y);
-    v_fwd_ = msg->twist.twist.linear.x;
+    v_xy_ = std::hypot(vx_world_, vy_world_);
+    v_fwd_ = vx_world_ * std::cos(yaw_rad_) + vy_world_ * std::sin(yaw_rad_);
     yaw_rate_ = std::abs(msg->twist.twist.angular.z);
     has_odom_ = true;
   }
 
   void publishWorldMarks(const rclcpp::Time & stamp)
   {
+    tracks_.pruneExpired(stamp.seconds(), 6.0);
     marks_msg_.objects.clear();
     for (const auto & t : tracks_.slots()) {
       if (!tracks_.isConfirmed(t)) {
@@ -269,7 +281,8 @@ private:
       const double cy_320 = cc_centroids_.at<double>(i, 1);
       double dx_e = 0.0, dy_n = 0.0;
       if (mars_autonomy::core::downwardPixelToWorldOffset(
-            cx_320, cy_320, est_agl, yaw_rad_, kWorkW, kWorkH, kHfovRad, dx_e, dy_n))
+            cx_320, cy_320, est_agl, yaw_rad_, kWorkW, kWorkH, kHfovRad,
+            dx_e, dy_n, roll_rad_, pitch_rad_))
       {
         tracks_.update(
           static_cast<uint8_t>(kind), odom_x_ + dx_e, odom_y_ + dy_n, 0.95, stamp.seconds());
@@ -409,6 +422,9 @@ private:
   double odom_x_ = 0.0;
   double odom_y_ = 0.0;
   double odom_z_ = 0.0;
+  double vx_world_ = 0.0;
+  double vy_world_ = 0.0;
+  double prev_odom_sec_ = 0.0;
   double roll_rad_ = 0.0;
   double pitch_rad_ = 0.0;
   double yaw_rad_ = 0.0;

@@ -37,6 +37,13 @@ TEST(PlannerAndVisionTest, TrackTableAndVisitedDeduplication)
   table.update(1, 10.2, 11.9, 0.65, 1.4);
   EXPECT_TRUE(table.isConfirmed(table.slots()[0]));
 
+  // Unconfirmed low-conf track expires after TTL while confirmed track persists
+  table.update(2, -5.0, -5.0, 0.65, 1.5);
+  EXPECT_TRUE(table.slots()[1].active);
+  table.pruneExpired(8.0, 6.0);
+  EXPECT_TRUE(table.slots()[0].active);
+  EXPECT_FALSE(table.slots()[1].active);
+
   mars_autonomy::core::VisitedMarkMemory<32> mem(2.8);
   mem.add(10.0, 12.0);
   EXPECT_TRUE(mem.isVisited(11.2, 12.8));

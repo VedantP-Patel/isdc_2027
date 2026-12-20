@@ -24,6 +24,12 @@
 #include "sensor_msgs/msg/battery_state.hpp"
 #include "std_msgs/msg/bool.hpp"
 #include "std_msgs/msg/u_int8.hpp"
+#if __has_include(<mavros_msgs/srv/command_long.hpp>)
+#include <mavros_msgs/srv/command_long.hpp>
+#define HAS_MAVROS_MSGS 1
+#else
+#define HAS_MAVROS_MSGS 0
+#endif
 
 using namespace std::chrono_literals;
 
@@ -50,6 +56,11 @@ public:
     cfg.avoid_lat_mps = std::clamp(this->declare_parameter("avoid_lat_mps", 1.25), 0.3, 2.5);
     cfg.avoid_hold_sec = std::clamp(this->declare_parameter("avoid_hold_sec", 0.8), 0.0, 3.0);
     low_batt_v_ = this->declare_parameter("low_batt_v", 14.0);
+    odom_timeout_sec_ = std::clamp(this->declare_parameter("odom_timeout_sec", 0.45), 0.15, 3.0);
+    vision_timeout_sec_ = std::clamp(this->declare_parameter("vision_timeout_sec", 3.0), 0.5, 10.0);
+    use_mavros_servo_ = this->declare_parameter("use_mavros_servo", false);
+    servo_channel_ = static_cast<float>(this->declare_parameter("servo_channel", 9.0));
+    servo_open_pwm_ = static_cast<float>(this->declare_parameter("servo_open_pwm", 1900.0));
     cfg.center_tol_m = std::clamp(this->declare_parameter("center_tol_m", 0.30), 0.10, 0.80);
     cfg.drop_center_tol_m = std::clamp(this->declare_parameter("drop_center_tol_m", 0.06), 0.03, 0.20);
     cfg.drop_max_vel_mps = std::clamp(this->declare_parameter("drop_max_vel_mps", 0.14), 0.05, 0.50);
@@ -93,6 +104,7 @@ public:
         double r = 0.0, p = 0.0;
         const auto & q = msg->pose.pose.orientation;
         mars_autonomy::core::quatToRpy(q.x, q.y, q.z, q.w, r, p, yaw_rad_);
+        last_odom_rx_ = this->now();
         has_odom_ = true;
       });
     pixhawk_wind_sub_ = this->create_subscription<geometry_msgs::msg::TwistWithCovarianceStamped>(
@@ -121,6 +133,8 @@ public:
     terrain_sub_ = this->create_subscription<drone_interfaces::msg::TerrainStatus>(
       "/terrain_status", 10,
       [this](const drone_interfaces::msg::TerrainStatus::SharedPtr msg) {
+        last_perception_rx_ = this->now();
+        has_perception_ = true;
         if (std::isfinite(msg->terrain_z_m) && msg->confidence > 0.15F) {
           terrain_z_m_ = static_cast<double>(msg->terrain_z_m);
         } else {
@@ -161,6 +175,11 @@ public:
     vision_mode_pub_ = this->create_publisher<std_msgs::msg::UInt8>("/science/vision_mode", 10);
     deploy_pub_ = this->create_publisher<std_msgs::msg::Bool>("/science/deploy_payload", 10);
     still_pub_ = this->create_publisher<std_msgs::msg::Bool>("/science/capture_still", 10);
+#if HAS_MAVROS_MSGS
+    if (use_mavros_servo_) {
+      servo_client_ = this->create_client<mavros_msgs::srv::CommandLong>("/mavros/cmd/command");
+    }
+#endif
     timer_ = this->create_timer(50ms, std::bind(&MissionNode::tick, this));
 
     RCLCPP_INFO(
@@ -205,6 +224,8 @@ private:
     in.wind_vx_mps = wind_vx;
     in.wind_vy_mps = wind_vy;
     in.battery_low = battery_low_;
+    in.odom_stale = (now - last_odom_rx_).seconds() > odom_timeout_sec_;
+    in.vision_stale = has_perception_ && ((now - last_perception_rx_).seconds() > vision_timeout_sec_);
     in.obstacle_looming = obstacle_looming_;
     in.steer_bias = steer_bias_;
     in.marks = marks_buf_.data();
@@ -236,6 +257,15 @@ private:
       std_msgs::msg::Bool b;
       b.data = true;
       deploy_pub_->publish(b);
+#if HAS_MAVROS_MSGS
+      if (use_mavros_servo_ && servo_client_ && servo_client_->service_is_ready()) {
+        auto req = std::make_shared<mavros_msgs::srv::CommandLong::Request>();
+        req->command = 183;  // MAV_CMD_DO_SET_SERVO
+        req->param1 = servo_channel_;
+        req->param2 = servo_open_pwm_;
+        servo_client_->async_send_request(req);
+      }
+#endif
       RCLCPP_INFO(
         this->get_logger(), "Payload released! (agl=%.2fm, est_wind=(%.2f, %.2f)m/s)",
         out.agl_m, wind_vx, wind_vy);
@@ -280,6 +310,9 @@ private:
   rclcpp::Publisher<std_msgs::msg::UInt8>::SharedPtr vision_mode_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr deploy_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr still_pub_;
+#if HAS_MAVROS_MSGS
+  rclcpp::Client<mavros_msgs::srv::CommandLong>::SharedPtr servo_client_;
+#endif
   rclcpp::TimerBase::SharedPtr timer_;
 
   mars_autonomy::core::HomeDatumEstimator home_datum_{8};
@@ -314,6 +347,14 @@ private:
   bool obstacle_looming_ = false;
   bool battery_low_ = false;
   double low_batt_v_ = 14.0;
+  double odom_timeout_sec_ = 0.45;
+  double vision_timeout_sec_ = 3.0;
+  bool has_perception_ = false;
+  rclcpp::Time last_odom_rx_{0, 0, RCL_ROS_TIME};
+  rclcpp::Time last_perception_rx_{0, 0, RCL_ROS_TIME};
+  bool use_mavros_servo_ = false;
+  float servo_channel_ = 9.0F;
+  float servo_open_pwm_ = 1900.0F;
   double steer_bias_ = 0.0;
   bool has_odom_ = false;
   bool prev_payload_released_ = false;

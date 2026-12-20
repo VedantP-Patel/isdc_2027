@@ -107,13 +107,17 @@ public:
         out.right_ttc = ttc_sec[2];
         out.center_distance_est = std::clamp(out.center_ttc * v_fwd_mps, 0.4, 20.0);
         out.texture_dropout = (total_inliers < 4);
-        out.obstacle_looming = (!out.texture_dropout && center_inliers >= 2 && out.center_ttc < ttc_thresh_s_);
+        const bool raw_loom = (!out.texture_dropout && center_inliers >= 2 && out.center_ttc < ttc_thresh_s_);
+        loom_streak_ = raw_loom ? std::min(10, loom_streak_ + 1) : 0;
+        out.obstacle_looming = (loom_streak_ >= 2);
         out.steer_bias = std::clamp((out.left_ttc - out.right_ttc) / 4.0, -1.0, 1.0);
         std::swap(pyr_prev_, pyr_curr_);
       } else {
+        loom_streak_ = 0;
         cv::buildOpticalFlowPyramid(curr_gray, pyr_prev_, cv::Size(15, 15), 2, false);
       }
     } else {
+      loom_streak_ = 0;
       cv::buildOpticalFlowPyramid(curr_gray, pyr_prev_, cv::Size(15, 15), 2, false);
     }
 
@@ -137,6 +141,7 @@ private:
 
   bool has_prev_ = false;
   double prev_stamp_sec_ = 0.0;
+  int loom_streak_ = 0;
 };
 
 }  // namespace mars_autonomy::vision

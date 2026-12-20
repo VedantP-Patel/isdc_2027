@@ -39,6 +39,7 @@ MAV_CRC_EXTRA: Dict[int, int] = {
     168: 1,    # WIND
     173: 83,   # RANGEFINDER
     251: 170,  # NAMED_VALUE_FLOAT
+    253: 83,   # STATUSTEXT
 }
 
 
@@ -182,6 +183,7 @@ class IsdcGcsBridge(Node):
         self.create_subscription(IsdcMissionStatus, "/science/mission_status", self._status_cb, 10)
         self.create_subscription(Detections, "/science/detections", self._dets_cb, 10)
         self.create_subscription(Bool, "/payload/release", self._release_cb, 10)
+        self.create_subscription(Bool, "/science/deploy_payload", self._release_cb, 10)
         self.create_subscription(String, "/science/export_report", self._export_cb, 10)
         self.create_subscription(UInt32, "/science/saved_stills_count", self._stills_cnt_cb, 10)
 
@@ -253,19 +255,25 @@ class IsdcGcsBridge(Node):
         self.last_status = msg
         agl_ft = float(msg.agl_m) * 3.28084
         self.max_alt_ft = max(self.max_alt_ft, agl_ft)
-        if msg.phase != self.last_phase and (
-            msg.phase.startswith("SAMPLE_ZONE_") or msg.phase == "RELEASE_PAYLOAD"
-        ):
-            self._record_bookmark(msg.phase, agl_ft)
+        if msg.phase != self.last_phase:
+            txt = f"[ISDC] {msg.phase}: {msg.status_text}"[:50].encode("ascii", errors="ignore")
+            self._send_mav(253, struct.pack("<B50s", 6, txt.ljust(50, b"\x00")))
+            if msg.phase.startswith("SAMPLE_ZONE_") or msg.phase == "RELEASE_PAYLOAD":
+                self._record_bookmark(msg.phase, agl_ft)
         self.last_phase = msg.phase
 
     def _stills_cnt_cb(self, msg: UInt32) -> None:
-        stills_dir = os.path.join(self.evidence_dir, "stills")
-        if not os.path.isdir(stills_dir) or not self.bookmarks:
-            return
-        pngs = sorted(f for f in os.listdir(stills_dir) if f.endswith(".png"))
-        if pngs:
-            self.bookmarks[-1]["image_path"] = os.path.join(stills_dir, pngs[-1])
+        latest = self._latest_still_path()
+        if latest and self.bookmarks:
+            self.bookmarks[-1]["image_path"] = latest
+
+    def _latest_still_path(self) -> Optional[str]:
+        for d in (self.evidence_dir, os.path.join(self.evidence_dir, "stills")):
+            if os.path.isdir(d):
+                imgs = sorted(f for f in os.listdir(d) if f.endswith(".jpg") or f.endswith(".png"))
+                if imgs:
+                    return os.path.join(d, imgs[-1])
+        return None
 
     def _release_cb(self, msg: Bool) -> None:
         if msg.data:
@@ -273,12 +281,7 @@ class IsdcGcsBridge(Node):
             self._record_bookmark("AA_BATTERY_DROP", agl_ft)
 
     def _record_bookmark(self, label: str, agl_ft: float) -> None:
-        stills_dir = os.path.join(self.evidence_dir, "stills")
-        latest_still = None
-        if os.path.isdir(stills_dir):
-            pngs = sorted(f for f in os.listdir(stills_dir) if f.endswith(".png"))
-            if pngs:
-                latest_still = os.path.join(stills_dir, pngs[-1])
+        latest_still = self._latest_still_path()
         bm: Dict[str, Any] = {
             "label": label,
             "frame_id": self.total_frames,

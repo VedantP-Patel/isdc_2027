@@ -193,6 +193,51 @@ TEST(MissionFsmTest, BatteryLowRtlAndAvoidHysteresisAndPolygonUpdate)
   out = fsm.step(in);
   EXPECT_EQ(out.phase, mars_autonomy::core::MissionPhase::RTL_HOME);
   EXPECT_STREQ(out.status_text, "BATT_LOW_RTL");
+
+  // Stale odom or stale vision triggers zero-velocity safety hold
+  in.battery_low = false;
+  in.odom_stale = true;
+  out = fsm.step(in);
+  EXPECT_STREQ(out.status_text, "ODOM_TIMEOUT_HOLD");
+  EXPECT_DOUBLE_EQ(out.vx_body, 0.0);
+  EXPECT_DOUBLE_EQ(out.vz_cmd, 0.0);
+}
+
+TEST(MissionFsmTest, FovLossInDropCenterClimbsToReacquire)
+{
+  mars_autonomy::core::MissionConfig cfg;
+  cfg.target_altitudes_ft = {10.0};
+  cfg.search_polygon_xy = {-15.0, -10.0, 15.0, -10.0, 15.0, 10.0, -15.0, 10.0};
+  cfg.visit_drop_ring = true;
+  mars_autonomy::core::MissionControllerFsm fsm;
+  fsm.configure(cfg);
+
+  mars_autonomy::core::MissionInputs in;
+  in.home_z = 1.5;
+  in.odom_z = 1.5 + cfg.search_agl_m;
+  in.now_sec = 1.0;
+  fsm.step(in);
+
+  mars_autonomy::core::MarkObservation ring{2, 6.0, -4.0, 0.95};
+  in.marks = &ring;
+  in.marks_count = 1;
+  in.now_sec = 1.05;
+  fsm.step(in);  // -> CENTER_DROP_RING
+
+  // Drop_ring lost at low altitude (1.2m AGL) after 1.5s -> climb to widen FOV!
+  in.marks = nullptr;
+  in.marks_count = 0;
+  in.odom_x = 6.0;
+  in.odom_y = -4.0;
+  in.odom_z = 1.5 + 1.2;
+  mars_autonomy::core::MissionOutputs out;
+  for (int i = 0; i < 6; ++i) {
+    in.now_sec = 2.6 + i * 0.05;
+    out = fsm.step(in);
+  }
+  EXPECT_STREQ(out.status_text, "REACQUIRING_DROP_RING");
+  EXPECT_GT(out.vz_cmd, 0.15);
+  EXPECT_FALSE(out.payload_released);
 }
 
 int main(int argc, char ** argv)

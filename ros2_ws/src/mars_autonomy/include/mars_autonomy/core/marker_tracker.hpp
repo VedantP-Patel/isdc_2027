@@ -97,6 +97,18 @@ public:
     return slot.active && slot.hits >= min_hits_confirm_;
   }
 
+  /// Drops stale unconfirmed tracks so transient front false positives do not occupy slots.
+  void pruneExpired(double now_sec, double unconfirmed_ttl_sec = 6.0)
+  {
+    for (auto & slot : slots_) {
+      if (slot.active && slot.hits < min_hits_confirm_ &&
+          (now_sec - slot.last_seen_sec) > unconfirmed_ttl_sec)
+      {
+        slot = TrackSlot{};
+      }
+    }
+  }
+
   void clear()
   {
     slots_.fill(TrackSlot{});

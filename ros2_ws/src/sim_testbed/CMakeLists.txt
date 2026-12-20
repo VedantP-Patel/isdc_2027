@@ -22,6 +22,7 @@ install(TARGETS sim_twist_relay DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS
   scripts/generate_mars_world.py
   scripts/gcs_telemetry_bridge.py
+  scripts/sim_moving_obstacle.py
   scripts/sim_payload_dropper.py
   DESTINATION lib/${PROJECT_NAME}
 )

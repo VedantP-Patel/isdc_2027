@@ -4,13 +4,14 @@ ROS_SETUP := /opt/ros/$(ROS_DISTRO)/setup.bash
 WS_DIR := $(CURDIR)/ros2_ws
 SEED ?= 42
 
-.PHONY: help build-pi build-sim test test-ros test-py test-gcs world fmt clean
+.PHONY: help build-pi build-sim test test-sim test-ros test-py test-gcs world fmt clean
 
 help:
 	@echo "ISDC 2027 Industrial Workspace Targets:"
 	@echo "  make build-pi    - Build headless Pi 4B/5 packages (drone_interfaces mars_autonomy)"
 	@echo "  make build-sim   - Build full workstation + Gazebo testbed"
 	@echo "  make test        - Run ROS 2 GTests + Python exporter/generator checks"
+	@echo "  make test-sim    - Run automated headless Gazebo end-to-end mission regression"
 	@echo "  make test-ros    - Run colcon test on mars_autonomy"
 	@echo "  make test-py     - Run pytest on gcs/exporter + validate world generator"
 	@echo "  make test-gcs    - Run Rust cargo test --workspace via Windows toolchain"
@@ -36,6 +37,9 @@ test-gcs:
 	cd "/mnt/c/D Folder/Projects/isdc_2027_win" && /mnt/c/Windows/System32/cmd.exe /c "set \"PATH=C:\toolchains\cargo\bin;C:\msys64\mingw64\bin;%PATH%\" & set \"CARGO_HOME=C:\toolchains\cargo\" & set \"RUSTUP_HOME=C:\toolchains\rustup\" & cargo test --workspace" < /dev/null
 
 test: test-ros test-py
+
+test-sim:
+	source $(ROS_SETUP) && source $(WS_DIR)/install/setup.bash && python3 $(CURDIR)/scripts/run_sim_regression.py
 
 world:
 	python3 $(WS_DIR)/src/sim_testbed/scripts/generate_mars_world.py --seed $(SEED)
