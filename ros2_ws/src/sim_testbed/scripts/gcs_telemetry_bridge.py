@@ -14,6 +14,7 @@ import cv2
 import numpy as np
 import rclpy
 from drone_interfaces.msg import AtmosphereSample, Detections, IsdcMissionStatus, TerrainStatus
+from geometry_msgs.msg import Vector3Stamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
@@ -35,6 +36,7 @@ MAV_CRC_EXTRA: Dict[int, int] = {
     51: 196,   # MISSION_REQUEST_INT
     73: 38,    # MISSION_ITEM_INT
     74: 20,    # VFR_HUD
+    168: 1,    # WIND
     173: 83,   # RANGEFINDER
     251: 170,  # NAMED_VALUE_FLOAT
 }
@@ -157,6 +159,8 @@ class IsdcGcsBridge(Node):
         self.batt_v = 16.0
         self.batt_a = 4.0
         self.batt_pct = 98
+        self.wind_vx = 0.0
+        self.wind_vy = 0.0
         self.last_atmo: Optional[AtmosphereSample] = None
         self.last_status: Optional[IsdcMissionStatus] = None
         self.last_phase = ""
@@ -170,6 +174,7 @@ class IsdcGcsBridge(Node):
         self.create_subscription(NavSatFix, "/drone/gps_wgs84", self._gps_cb, qos_profile_sensor_data)
         self.create_subscription(TerrainStatus, "/terrain_status", self._terrain_cb, 10)
         self.create_subscription(BatteryState, "/battery", self._batt_cb, qos_profile_sensor_data)
+        self.create_subscription(Vector3Stamped, "/sim/wind_vel", self._wind_cb, 10)
         self.create_subscription(AtmosphereSample, "/science/atmosphere", self._atmo_cb, 10)
         self.create_subscription(IsdcMissionStatus, "/science/mission_status", self._status_cb, 10)
         self.create_subscription(Detections, "/science/detections", self._dets_cb, 10)
@@ -213,6 +218,10 @@ class IsdcGcsBridge(Node):
             cos_lat = math.cos(math.radians(self.home_lat))
             self.lat_deg = self.home_lat + math.degrees(self.odom_y / 6378137.0)
             self.lon_deg = self.home_lon + math.degrees(self.odom_x / (6378137.0 * cos_lat))
+
+    def _wind_cb(self, msg: Vector3Stamped) -> None:
+        self.wind_vx = float(msg.vector.x)
+        self.wind_vy = float(msg.vector.y)
 
     def _gps_cb(self, msg: NavSatFix) -> None:
         if math.isfinite(msg.latitude) and math.isfinite(msg.longitude) and abs(msg.latitude) > 1.0:
@@ -413,6 +422,11 @@ class IsdcGcsBridge(Node):
 
         # VFR_HUD (id=74)
         self._send_mav(74, struct.pack("<ffffhH", self.speed_mps, self.speed_mps, agl, 0.0, hdg_cdeg // 100, 45))
+
+        # WIND (id=168): direction(deg, 0=N/90=E), speed(m/s), speed_z(m/s)
+        wind_spd = math.hypot(self.wind_vx, self.wind_vy)
+        wind_dir = (90.0 - math.degrees(math.atan2(self.wind_vy, self.wind_vx))) % 360.0 if wind_spd > 0.05 else 0.0
+        self._send_mav(168, struct.pack("<fff", wind_dir, wind_spd, 0.0))
 
         # RANGEFINDER (id=173)
         self._send_mav(173, struct.pack("<ff", agl, 3.3))
