@@ -17,10 +17,11 @@ A 1-page guide to where every responsibility lives across the repository.
 | **Vision** | [`vision/obstacle_flow_ttc.hpp`](file:///home/vedan/isdc_2027/ros2_ws/src/mars_autonomy/include/mars_autonomy/vision/obstacle_flow_ttc.hpp) | `3`-sector (`Left`/`Center`/`Right`) front PyrLK TTC & `steer_bias` |
 | **Node** | [`src/nodes/hover_safety_node.cpp`](file:///home/vedan/isdc_2027/ros2_ws/src/mars_autonomy/src/nodes/hover_safety_node.cpp) | Minimal takeoff -> hover -> touchdown sanity node |
 | **Node** | [`src/nodes/perception_node.cpp`](file:///home/vedan/isdc_2027/ros2_ws/src/mars_autonomy/src/nodes/perception_node.cpp) | Publishes `/science/detections`, `/science/discovered_marks`, `/terrain_status`, `/science/flow_status`, saves `.jpg` stills |
-| **Node** | [`src/nodes/mission_node.cpp`](file:///home/vedan/isdc_2027/ros2_ws/src/mars_autonomy/src/nodes/mission_node.cpp) | Wraps `MissionControllerFsm`, reads `/mavros/wind_estimation` (with `WindEstimator` fallback), publishes `/cmd_vel`, `/science/mission_status`, `/science/deploy_payload`, `/science/capture_still` |
+| **Node** | [`src/nodes/mission_node.cpp`](file:///home/vedan/isdc_2027/ros2_ws/src/mars_autonomy/src/nodes/mission_node.cpp) | Wraps `MissionControllerFsm`, reads `/mavros/wind_estimation` (with `WindEstimator` fallback), `/battery`, `/gcs/uploaded_polygon`, publishes `/cmd_vel`, `/science/mission_status`, `/science/deploy_payload`, `/science/capture_still` |
+| **Launch** | [`launch/hardware.launch.py`](file:///home/vedan/isdc_2027/ros2_ws/src/mars_autonomy/launch/hardware.launch.py) | Zero-Gazebo Raspberry Pi 4B/5 launch (`fastdds_pi4b_shm.xml`, `mavros_6c_mini.yaml`, `auto_execute:=false` default) |
 
 ## 2. `ros2_ws/src/sim_testbed/` (Gazebo Harmonic Testbed)
-- `scripts/generate_mars_world.py`: Generates organic `.stl` non-square terrain (`sproscape_organic.sdf`) + mission YAML (`isdc_organic_mission.yaml`).
-- `scripts/sim_payload_dropper.py`: Spawns dynamic `aa_battery_payload` in Gazebo on `/science/deploy_payload` and publishes center miss distance on `/science/drop_error_m`.
-- `scripts/gcs_telemetry_bridge.py`: Streams MAVLink v2 (`:14550`) + `"ISDC"` chunked JPEG (`:5600`, `:5601`) + exports HTML/MD/JSON science reports.
+- `scripts/generate_mars_world.py`: Generates organic `.stl` non-square terrain (`sproscape_organic.sdf`) + `0.75 m` greedy-merged voxel terrain (`sproscape_minecraft.sdf`) + mission YAMLs.
+- `scripts/sim_payload_dropper.py`: Spawns dynamic `aa_battery_payload` in Gazebo on `/science/deploy_payload`, publishes center miss distance on `/science/drop_error_m`, and streams BME280 `/science/atmosphere`.
+- `scripts/gcs_telemetry_bridge.py`: Streams MAVLink v2 (`:14550`, incl. `WIND`), `"ISDC"` chunked JPEG (`:5600`, `:5601`), forwards GCS uploads to `/gcs/uploaded_polygon`, and exports HTML/MD/JSON science reports.
 - `src/sim_twist_relay.cpp`: Relays `TwistStamped /cmd_vel` -> `Twist /gz_cmd_vel` with configurable wind disturbance (`/sim/wind_vel`).

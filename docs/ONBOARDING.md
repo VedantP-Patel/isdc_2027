@@ -115,7 +115,7 @@ These headers have **zero ROS or Gazebo dependencies** and are all unit-tested o
 1. [`src/nodes/hover_safety_node.cpp`](../ros2_ws/src/mars_autonomy/src/nodes/hover_safety_node.cpp) — Simplest node (takeoff → hover → touchdown) to learn the ROS 2 node pattern.
 2. [`src/nodes/perception_node.cpp`](../ros2_ws/src/mars_autonomy/src/nodes/perception_node.cpp) — Dual-camera callbacks, phase-gated compute (`/science/vision_mode`), and world-frame tracking.
 3. [`src/nodes/mission_node.cpp`](../ros2_ws/src/mars_autonomy/src/nodes/mission_node.cpp) — Thin `20 Hz` loop feeding `MissionControllerFsm` and publishing `/cmd_vel`.
-4. `launch/sim_*.launch.py`, `config/mission_*.yaml`, and `test/test_*.cpp` — Launch wiring, parameters, and GTest suites.
+4. `launch/sim_*.launch.py`, `launch/hardware.launch.py`, `config/mission_*.yaml`, and `test/test_*.cpp` — Sim/Pi launch wiring, parameters, and GTest suites.
 
 ### Phase 6 — Simulation Testbed (`ros2_ws/src/sim_testbed/`)
 1. [`scripts/generate_mars_world.py`](../ros2_ws/src/sim_testbed/scripts/generate_mars_world.py) — Procedural `.stl` organic terrain + tilted rocks + non-square polygon world generator.

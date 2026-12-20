@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 import rclpy
 from drone_interfaces.msg import AtmosphereSample, Detections, IsdcMissionStatus, TerrainStatus
-from geometry_msgs.msg import Vector3Stamped
+from geometry_msgs.msg import Point32, Polygon, Vector3Stamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
@@ -188,6 +188,7 @@ class IsdcGcsBridge(Node):
         cam_qos = QoSProfile(reliability=ReliabilityPolicy.BEST_EFFORT, depth=1)
         self.create_subscription(Image, "/camera/front/image_raw", self._front_img_cb, cam_qos)
         self.create_subscription(Image, "/camera/downward/image_raw", self._nadir_img_cb, cam_qos)
+        self.poly_pub = self.create_publisher(Polygon, "/gcs/uploaded_polygon", 10)
 
         self.create_timer(0.10, self._mav_tx_and_rx_tick)
         self.get_logger().info(
@@ -398,6 +399,16 @@ class IsdcGcsBridge(Node):
                     ack = struct.pack("<BBB", 255, 190, 0)
                     self.mav_sock.sendto(pack_mavlink_v2(47, ack, self.mav_seq), addr)
                     self.mav_seq = (self.mav_seq + 1) & 0xFF
+                    poly_msg = Polygon()
+                    cos_lat = math.cos(math.radians(self.home_lat))
+                    for lat_w, lon_w, _ in self.incoming_waypoints:
+                        pt = Point32()
+                        pt.x = float((lon_w - self.home_lon) * 111111.0 * cos_lat)
+                        pt.y = float((lat_w - self.home_lat) * 111111.0)
+                        pt.z = 0.0
+                        poly_msg.points.append(pt)
+                    if len(poly_msg.points) >= 3:
+                        self.poly_pub.publish(poly_msg)
                     self.get_logger().info(f"Received {len(self.incoming_waypoints)} waypoints from GCS Mission Upload")
 
     def _mav_tx_and_rx_tick(self) -> None:

@@ -52,6 +52,7 @@ struct MissionConfig
   double min_sample_agl_m = 4.0 * kFeetToMeters;
   double cruise_speed_mps = 2.2;
   double avoid_lat_mps = 1.25;
+  double avoid_hold_sec = 0.8;
   double center_tol_m = 0.30;
   double drop_center_tol_m = 0.06;
   double drop_max_vel_mps = 0.14;
@@ -83,6 +84,7 @@ struct MissionInputs
   double terrain_z = 0.0;  // Signed relative to home_z (negative in valleys)
   double wind_vx_mps = 0.0;
   double wind_vy_mps = 0.0;
+  bool battery_low = false;
   bool obstacle_looming = false;
   double steer_bias = 0.0;
   const MarkObservation * marks = nullptr;
@@ -134,7 +136,19 @@ public:
     last_ring_seen_sec_ = 0.0;
     saved_stills_count_ = 0;
     capture_still_pulse_ = false;
+    avoid_until_sec_ = -1.0;
+    last_steer_bias_ = 0.0;
     status_text_ = "SEARCH_ACTIVE";
+  }
+
+  bool updateSearchPolygon(const std::vector<double> & poly_xy)
+  {
+    if (phase_ != MissionPhase::TAKEOFF || poly_xy.size() < 6) {
+      return false;
+    }
+    cfg_.search_polygon_xy = poly_xy;
+    return planner_.buildFromPolygon(
+      cfg_.search_polygon_xy, cfg_.lane_spacing_m, cfg_.boundary_margin_m);
   }
 
   MissionOutputs step(const MissionInputs & in)
@@ -147,6 +161,15 @@ public:
     double yaw_rate = 0.0;
     bool apply_avoidance = false;
     capture_still_pulse_ = false;
+
+    if (in.battery_low &&
+        (phase_ == MissionPhase::SEARCH_SWEEP ||
+         phase_ == MissionPhase::APPROACH_MARK ||
+         phase_ == MissionPhase::SEARCH_DROP_RING))
+    {
+      phase_ = MissionPhase::RTL_HOME;
+      status_text_ = "BATT_LOW_RTL";
+    }
 
     switch (phase_) {
       case MissionPhase::TAKEOFF:
@@ -193,11 +216,17 @@ public:
     double vy_body = 0.0;
     worldVelToBodyFlu(vx_e_cmd_, vy_n_cmd_, in.yaw_rad, vx_body, vy_body);
 
-    if (apply_avoidance && in.obstacle_looming) {
-      vx_body *= 0.45;
-      vy_body += std::clamp(in.steer_bias, -1.0, 1.0) * cfg_.avoid_lat_mps;
-      vz_cmd_ = std::max(vz_cmd_, 0.35);
-      status_text_ = "AVOIDING_OBSTACLE";
+    if (apply_avoidance) {
+      if (in.obstacle_looming) {
+        avoid_until_sec_ = in.now_sec + cfg_.avoid_hold_sec;
+        last_steer_bias_ = std::clamp(in.steer_bias, -1.0, 1.0);
+      }
+      if (in.now_sec <= avoid_until_sec_) {
+        vx_body *= 0.45;
+        vy_body += last_steer_bias_ * cfg_.avoid_lat_mps;
+        vz_cmd_ = std::max(vz_cmd_, 0.35);
+        status_text_ = "AVOIDING_OBSTACLE";
+      }
     }
 
     const double ceiling_ref = cfg_.ceiling_is_local_agl ? agl_m : rel_z;
@@ -309,10 +338,10 @@ private:
     const MissionInputs & in, double & vx_e, double & vy_n, double & vz, double & yaw_rate)
   {
     double mx = 0.0, my = 0.0, mscore = 0.0;
-    // Early weight shedding: drop package as soon as drop_ring is reliably spotted
+    // Early weight shedding: drop package as soon as nadir drop_ring is locked
     if (cfg_.visit_drop_ring && !payload_released_ &&
         in.now_sec >= drop_ring_cooldown_until_sec_ &&
-        findBestMark(in, 2, false, mx, my, mscore) && mscore >= 0.72)
+        findBestMark(in, 2, true, mx, my, mscore))
     {
       target_x_ = mx;
       target_y_ = my;
@@ -448,7 +477,7 @@ private:
     if (findBestMark(in, 2, false, mx, my, mscore)) {
       target_x_ = mx;
       target_y_ = my;
-      if (mscore >= 0.72 || std::hypot(mx - in.odom_x, my - in.odom_y) < 2.5) {
+      if (mscore >= 0.85) {
         phase_start_sec_ = in.now_sec;
         last_ring_seen_sec_ = in.now_sec;
         drop_hold_sec_ = 0.0;
@@ -475,12 +504,16 @@ private:
     const MissionInputs & in, double & vx_e, double & vy_n, double & vz, double & yaw_rate)
   {
     double mx = 0.0, my = 0.0, mscore = 0.0;
-    if (findBestMark(in, 2, false, mx, my, mscore)) {
-      if (mscore >= 0.85 || std::hypot(mx - target_x_, my - target_y_) < 1.2) {
-        target_x_ = mx;
-        target_y_ = my;
-        last_ring_seen_sec_ = in.now_sec;
-      }
+    if (findBestMark(in, 2, true, mx, my, mscore)) {
+      target_x_ = mx;
+      target_y_ = my;
+      last_ring_seen_sec_ = in.now_sec;
+    } else if (findBestMark(in, 2, false, mx, my, mscore) &&
+               std::hypot(mx - target_x_, my - target_y_) < 1.2)
+    {
+      target_x_ = mx;
+      target_y_ = my;
+      last_ring_seen_sec_ = in.now_sec;
     }
 
     const double agl_m = std::max(0.4, (in.odom_z - in.home_z) - in.terrain_z);
@@ -627,6 +660,8 @@ private:
   double last_ring_seen_sec_ = 0.0;
   uint16_t saved_stills_count_ = 0;
   bool capture_still_pulse_ = false;
+  double avoid_until_sec_ = -1.0;
+  double last_steer_bias_ = 0.0;
   double phase_start_sec_ = 0.0;
   double vx_e_cmd_ = 0.0;
   double vy_n_cmd_ = 0.0;

@@ -155,6 +155,46 @@ TEST(MissionFsmTest, CenterDropTimeoutAbortsWithoutReleasingOffCenter)
   EXPECT_EQ(out.phase, mars_autonomy::core::MissionPhase::SEARCH_SWEEP);
 }
 
+TEST(MissionFsmTest, BatteryLowRtlAndAvoidHysteresisAndPolygonUpdate)
+{
+  mars_autonomy::core::MissionConfig cfg;
+  cfg.target_altitudes_ft = {10.0};
+  cfg.avoid_hold_sec = 0.8;
+  mars_autonomy::core::MissionControllerFsm fsm;
+  fsm.configure(cfg);
+
+  // Dynamic polygon update succeeds while in TAKEOFF
+  EXPECT_TRUE(fsm.updateSearchPolygon({-8.0, -8.0, 8.0, -8.0, 8.0, 8.0, -8.0, 8.0}));
+
+  mars_autonomy::core::MissionInputs in;
+  in.home_z = 1.5;
+  in.odom_z = 1.5 + cfg.search_agl_m;
+  in.now_sec = 1.0;
+  fsm.step(in);  // -> SEARCH_SWEEP
+  EXPECT_FALSE(fsm.updateSearchPolygon({-5.0, -5.0, 5.0, -5.0, 5.0, 5.0}));
+
+  // Avoidance hysteresis: loom at t=1.1 -> still avoiding at t=1.5 even after looming clears
+  in.obstacle_looming = true;
+  in.steer_bias = -1.0;
+  in.now_sec = 1.1;
+  auto out = fsm.step(in);
+  EXPECT_STREQ(out.status_text, "AVOIDING_OBSTACLE");
+
+  in.obstacle_looming = false;
+  in.now_sec = 1.5;
+  out = fsm.step(in);
+  EXPECT_STREQ(out.status_text, "AVOIDING_OBSTACLE");
+
+  // Low battery away from home triggers immediate RTL_HOME
+  in.odom_x = 8.0;
+  in.odom_y = 6.0;
+  in.battery_low = true;
+  in.now_sec = 2.2;
+  out = fsm.step(in);
+  EXPECT_EQ(out.phase, mars_autonomy::core::MissionPhase::RTL_HOME);
+  EXPECT_STREQ(out.status_text, "BATT_LOW_RTL");
+}
+
 int main(int argc, char ** argv)
 {
   testing::InitGoogleTest(&argc, argv);

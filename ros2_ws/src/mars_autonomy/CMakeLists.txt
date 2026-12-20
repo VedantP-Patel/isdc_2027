@@ -67,6 +67,7 @@ link_ros_pkg(mission_node rclcpp)
 link_ros_pkg(mission_node drone_interfaces)
 link_ros_pkg(mission_node geometry_msgs)
 link_ros_pkg(mission_node nav_msgs)
+link_ros_pkg(mission_node sensor_msgs)
 link_ros_pkg(mission_node std_msgs)
 
 install(TARGETS

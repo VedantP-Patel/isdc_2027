@@ -13,6 +13,7 @@
 #include "drone_interfaces/msg/isdc_mission_status.hpp"
 #include "drone_interfaces/msg/terrain_status.hpp"
 #include "drone_interfaces/msg/world_objects.hpp"
+#include "geometry_msgs/msg/polygon.hpp"
 #include "geometry_msgs/msg/twist_stamped.hpp"
 #include "geometry_msgs/msg/twist_with_covariance_stamped.hpp"
 #include "mars_autonomy/core/altitude_safety.hpp"
@@ -20,6 +21,7 @@
 #include "mars_autonomy/core/wind_estimator.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
+#include "sensor_msgs/msg/battery_state.hpp"
 #include "std_msgs/msg/bool.hpp"
 #include "std_msgs/msg/u_int8.hpp"
 
@@ -46,6 +48,8 @@ public:
     cfg.ceiling_is_local_agl = this->declare_parameter("ceiling_is_local_agl", false);
     cfg.cruise_speed_mps = std::clamp(this->declare_parameter("cruise_speed_mps", 2.2), 0.6, 4.0);
     cfg.avoid_lat_mps = std::clamp(this->declare_parameter("avoid_lat_mps", 1.25), 0.3, 2.5);
+    cfg.avoid_hold_sec = std::clamp(this->declare_parameter("avoid_hold_sec", 0.8), 0.0, 3.0);
+    low_batt_v_ = this->declare_parameter("low_batt_v", 14.0);
     cfg.center_tol_m = std::clamp(this->declare_parameter("center_tol_m", 0.30), 0.10, 0.80);
     cfg.drop_center_tol_m = std::clamp(this->declare_parameter("drop_center_tol_m", 0.06), 0.03, 0.20);
     cfg.drop_max_vel_mps = std::clamp(this->declare_parameter("drop_max_vel_mps", 0.14), 0.05, 0.50);
@@ -129,6 +133,28 @@ public:
         obstacle_looming_ = msg->obstacle_looming;
         steer_bias_ = static_cast<double>(msg->steer_bias);
       });
+    batt_sub_ = this->create_subscription<sensor_msgs::msg::BatteryState>(
+      "/battery", sensor_qos,
+      [this](const sensor_msgs::msg::BatteryState::SharedPtr msg) {
+        if (low_batt_v_ > 1.0 && msg->voltage > 3.0F && msg->voltage < static_cast<float>(low_batt_v_)) {
+          battery_low_ = true;
+        }
+      });
+    poly_sub_ = this->create_subscription<geometry_msgs::msg::Polygon>(
+      "/gcs/uploaded_polygon", 10,
+      [this](const geometry_msgs::msg::Polygon::SharedPtr msg) {
+        std::vector<double> xy;
+        xy.reserve(msg->points.size() * 2);
+        for (const auto & pt : msg->points) {
+          xy.push_back(static_cast<double>(pt.x));
+          xy.push_back(static_cast<double>(pt.y));
+        }
+        if (fsm_.updateSearchPolygon(xy)) {
+          RCLCPP_INFO(
+            this->get_logger(), "Updated search polygon from GCS (%zu vertices, wps=%zu)",
+            msg->points.size(), fsm_.waypointCount());
+        }
+      });
 
     cmd_pub_ = this->create_publisher<geometry_msgs::msg::TwistStamped>("/cmd_vel", 10);
     status_pub_ = this->create_publisher<drone_interfaces::msg::IsdcMissionStatus>("/science/mission_status", 10);
@@ -178,6 +204,7 @@ private:
     in.terrain_z = terrain_z_m_;
     in.wind_vx_mps = wind_vx;
     in.wind_vy_mps = wind_vy;
+    in.battery_low = battery_low_;
     in.obstacle_looming = obstacle_looming_;
     in.steer_bias = steer_bias_;
     in.marks = marks_buf_.data();
@@ -246,6 +273,8 @@ private:
   rclcpp::Subscription<drone_interfaces::msg::WorldObjects>::SharedPtr marks_sub_;
   rclcpp::Subscription<drone_interfaces::msg::TerrainStatus>::SharedPtr terrain_sub_;
   rclcpp::Subscription<drone_interfaces::msg::FlowStatus>::SharedPtr flow_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::BatteryState>::SharedPtr batt_sub_;
+  rclcpp::Subscription<geometry_msgs::msg::Polygon>::SharedPtr poly_sub_;
   rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr cmd_pub_;
   rclcpp::Publisher<drone_interfaces::msg::IsdcMissionStatus>::SharedPtr status_pub_;
   rclcpp::Publisher<std_msgs::msg::UInt8>::SharedPtr vision_mode_pub_;
@@ -283,6 +312,8 @@ private:
   bool has_pixhawk_wind_ = false;
   rclcpp::Time last_pixhawk_wind_{0, 0, RCL_ROS_TIME};
   bool obstacle_looming_ = false;
+  bool battery_low_ = false;
+  double low_batt_v_ = 14.0;
   double steer_bias_ = 0.0;
   bool has_odom_ = false;
   bool prev_payload_released_ = false;
