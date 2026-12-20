@@ -77,13 +77,26 @@ impl GcsApp {
                             0.0
                         };
 
+                        let compact_hud = vid_rect.width() < 1180.0;
+
                         // Bottom-Left Unified Dual Dock Geometry (Minimap | Cam2 PiP side by side)
+                        let dock_w = if compact_hud { 292.0_f32 } else { 418.0_f32 };
+                        let dock_h = if compact_hud { 114.0_f32 } else { 130.0_f32 };
+                        let pane_w = (dock_w - 16.0) * 0.5;
+                        let pane_h = dock_h - 12.0;
+                        let dials_left_x = vid_rect.right() - 242.0;
+                        let cap_w = if compact_hud { 276.0_f32 } else { 316.0_f32 };
+                        let dock_y = if (vid_rect.left() + 16.0 + dock_w + 12.0 + cap_w + 12.0) > dials_left_x {
+                            vid_rect.bottom() - dock_h - 64.0
+                        } else {
+                            vid_rect.bottom() - dock_h - 16.0
+                        };
                         let dual_dock = egui::Rect::from_min_size(
-                            egui::pos2(vid_rect.left() + 16.0, vid_rect.bottom() - 146.0),
-                            egui::vec2(418.0, 130.0),
+                            egui::pos2(vid_rect.left() + 16.0, dock_y),
+                            egui::vec2(dock_w, dock_h),
                         );
-                        let map_rect = egui::Rect::from_min_size(dual_dock.min + egui::vec2(6.0, 6.0), egui::vec2(201.0, 118.0));
-                        let pip_dock_rect = egui::Rect::from_min_size(egui::pos2(map_rect.right() + 4.0, map_rect.top()), egui::vec2(201.0, 118.0));
+                        let map_rect = egui::Rect::from_min_size(dual_dock.min + egui::vec2(6.0, 6.0), egui::vec2(pane_w, pane_h));
+                        let pip_dock_rect = egui::Rect::from_min_size(egui::pos2(map_rect.right() + 4.0, map_rect.top()), egui::vec2(pane_w, pane_h));
 
                         let pip_rect_norm = if !self.pip_custom_pos {
                             [
@@ -187,16 +200,29 @@ impl GcsApp {
                         let all_ready = snap.telemetry.telemetry_live && ekf_ok && vibe_ok && batt_ok && lora_ok;
                         let pf_col = if all_ready && gps_ok { theme::SEMANTIC_SAFE } else if snap.telemetry.telemetry_live && all_ready { theme::SEMANTIC_WARN } else { theme::SEMANTIC_CRIT };
 
-                        let top_left = egui::Rect::from_min_size(egui::pos2(vid_rect.left() + 16.0, vid_rect.top() + 14.0), egui::vec2(308.0, 34.0));
+                        let tl_w = if compact_hud { 210.0_f32 } else { 308.0_f32 };
+                        let top_left = egui::Rect::from_min_size(egui::pos2(vid_rect.left() + 16.0, vid_rect.top() + 14.0), egui::vec2(tl_w, 34.0));
                         theme::paint_glass_card(p, top_left, 17.0);
                         p.circle_filled(egui::pos2(top_left.left() + 16.0, top_left.center().y), 8.0, egui::Color32::from_rgba_unmultiplied(pf_col.r(), pf_col.g(), pf_col.b(), 36));
                         p.circle_filled(egui::pos2(top_left.left() + 16.0, top_left.center().y), 4.5, pf_col);
-                        let pf_lbl = if all_ready && gps_ok {
+                        let pf_lbl = if compact_hud {
+                            if all_ready && gps_ok {
+                                format!("GPS {} • READY ▾", snap.telemetry.gps_sats)
+                            } else {
+                                format!("GPS {} • CHECK ▾", snap.telemetry.gps_sats)
+                            }
+                        } else if all_ready && gps_ok {
                             format!("GPS 3D  •  {} SATS  •  PREFLIGHT READY ▾", snap.telemetry.gps_sats)
                         } else {
                             format!("GPS {} SATS  •  PREFLIGHT CHECK ▾", snap.telemetry.gps_sats)
                         };
-                        p.text(egui::pos2(top_left.left() + 30.0, top_left.center().y), egui::Align2::LEFT_CENTER, pf_lbl, egui::FontId::proportional(11.5), egui::Color32::WHITE);
+                        p.with_clip_rect(top_left.shrink2(egui::vec2(8.0, 2.0))).text(
+                            egui::pos2(top_left.left() + 30.0, top_left.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            pf_lbl,
+                            egui::FontId::proportional(if compact_hud { 10.5 } else { 11.5 }),
+                            egui::Color32::WHITE,
+                        );
                         if ui.interact(top_left, ui.id().with("preflight_pill"), egui::Sense::click()).clicked() {
                             self.preflight_open = !self.preflight_open;
                         }
@@ -220,10 +246,49 @@ impl GcsApp {
                             }
                         }
 
-                        // Top-Center Compass Heading Tape + Clickable N-MODE/HDG badge
+                        // Top-Right System Health Capsule (responsive width so compass never overlaps)
+                        let cap_mah = snap.fc_params.get("BATT_CAPACITY").copied().unwrap_or(5200.0);
+                        let hover_s = predict_hover_seconds_remaining(&snap.telemetry, snap.r_int_ohm, cap_mah) as u64;
+                        let lora_txt = if snap.lora.link_healthy { "865MHz SAFE" } else { "865MHz KILL" };
+                        let tr_w = if compact_hud { 268.0_f32 } else { 368.0_f32 };
+                        let top_right = egui::Rect::from_min_size(egui::pos2(vid_rect.right() - tr_w - 16.0, vid_rect.top() + 14.0), egui::vec2(tr_w, 34.0));
+                        theme::paint_glass_card(p, top_right, 17.0);
+                        let bat_col = if bat_pct <= 20 { theme::SEMANTIC_CRIT } else { theme::SEMANTIC_SAFE };
+                        draw_micro_icon(p, egui::pos2(top_right.left() + 20.0, top_right.center().y), MicroIcon::Battery(bat_smooth / 100.0), bat_col);
+                        let health_str = if compact_hud {
+                            format!(
+                                "{}% • {:02}:{:02} • {} • N={}",
+                                bat_pct, hover_s / 60, hover_s % 60, if snap.lora.link_healthy { "SAFE" } else { "KILL" }, snap.nodes.len()
+                            )
+                        } else {
+                            format!(
+                                "BAT {}%   •   {:02}:{:02} HOV   •   {}   •   N={}",
+                                bat_pct, hover_s / 60, hover_s % 60, lora_txt, snap.nodes.len()
+                            )
+                        };
+                        p.with_clip_rect(egui::Rect::from_min_max(top_right.min, egui::pos2(top_right.right() - 34.0, top_right.bottom()))).text(
+                            egui::pos2(top_right.left() + 34.0, top_right.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            health_str,
+                            egui::FontId::proportional(if compact_hud { 10.5 } else { 11.5 }),
+                            if snap.lora.link_healthy { egui::Color32::WHITE } else { theme::SEMANTIC_CRIT },
+                        );
+                        let fs_btn = egui::Rect::from_center_size(egui::pos2(top_right.right() - 19.0, top_right.center().y), egui::vec2(24.0, 22.0));
+                        p.rect_filled(fs_btn, 6.0, theme::BG_ELEVATED);
+                        p.text(fs_btn.center(), egui::Align2::CENTER_CENTER, "FS", egui::FontId::proportional(9.5), theme::ACCENT_CYAN);
+                        if ui.interact(fs_btn, ui.id().with("top_fs_btn"), egui::Sense::click()).clicked() {
+                            self.is_fullscreen = !self.is_fullscreen;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.is_fullscreen));
+                        }
+
+                        // Top-Center Compass Heading Tape + Clickable N-MODE/HDG badge (fitted inside gap)
                         let hdg_deg = snap.telemetry.yaw_rad.to_degrees().rem_euclid(360.0);
-                        let tape_w = 264.0_f32;
-                        let tape_rect = egui::Rect::from_center_size(egui::pos2(vid_rect.center().x - 36.0, vid_rect.top() + 29.0), egui::vec2(tape_w, 30.0));
+                        let top_gap_left = top_left.right() + 10.0;
+                        let top_gap_right = top_right.left() - 10.0;
+                        let nmode_w = 72.0_f32;
+                        let tape_w = ((top_gap_right - top_gap_left) - nmode_w - 7.0).clamp(150.0, 264.0);
+                        let group_left = (top_gap_left + top_gap_right - (tape_w + 7.0 + nmode_w)) * 0.5;
+                        let tape_rect = egui::Rect::from_min_size(egui::pos2(group_left, vid_rect.top() + 14.0), egui::vec2(tape_w, 30.0));
                         theme::paint_glass_card(p, tape_rect, 11.0);
                         let tp = p.with_clip_rect(tape_rect);
                         let px_per_deg = tape_w / 84.0;
@@ -259,7 +324,7 @@ impl GcsApp {
                         let home_bearing = ((77.5102 - snap.telemetry.gps_lon).atan2(12.8231 - snap.telemetry.gps_lat) as f32).to_degrees().rem_euclid(360.0);
                         let h_rel = ((home_bearing - hdg_deg + 180.0).rem_euclid(360.0) - 180.0).clamp(-40.0, 40.0);
                         tp.text(egui::pos2(tape_rect.center().x + h_rel * px_per_deg, tape_rect.bottom() - 4.0), egui::Align2::CENTER_BOTTOM, "H", egui::FontId::proportional(9.5), theme::ACCENT_LIME);
-                        let nmode_rect = egui::Rect::from_min_size(egui::pos2(tape_rect.right() + 7.0, tape_rect.top()), egui::vec2(72.0, 30.0));
+                        let nmode_rect = egui::Rect::from_min_size(egui::pos2(tape_rect.right() + 7.0, tape_rect.top()), egui::vec2(nmode_w, 30.0));
                         theme::paint_glass_card(p, nmode_rect, 11.0);
                         if ui.interact(nmode_rect, ui.id().with("top_n_mode"), egui::Sense::click()).clicked() {
                             self.map_nose_up = !self.map_nose_up;
@@ -273,27 +338,6 @@ impl GcsApp {
                             egui::Stroke::NONE,
                         ));
                         p.text(hdg_box.center(), egui::Align2::CENTER_CENTER, format!("HDG {:03.0}°", hdg_deg), egui::FontId::proportional(10.5), theme::ACCENT_CYAN);
-
-                        // Top-Right System Health Capsule (Clean inline battery icon — no underline!)
-                        let cap_mah = snap.fc_params.get("BATT_CAPACITY").copied().unwrap_or(5200.0);
-                        let hover_s = predict_hover_seconds_remaining(&snap.telemetry, snap.r_int_ohm, cap_mah) as u64;
-                        let lora_txt = if snap.lora.link_healthy { "865MHz SAFE" } else { "865MHz KILL" };
-                        let top_right = egui::Rect::from_min_size(egui::pos2(vid_rect.right() - 384.0, vid_rect.top() + 14.0), egui::vec2(368.0, 34.0));
-                        theme::paint_glass_card(p, top_right, 17.0);
-                        let bat_col = if bat_pct <= 20 { theme::SEMANTIC_CRIT } else { theme::SEMANTIC_SAFE };
-                        draw_micro_icon(p, egui::pos2(top_right.left() + 20.0, top_right.center().y), MicroIcon::Battery(bat_smooth / 100.0), bat_col);
-                        let health_str = format!(
-                            "BAT {}%   •   {:02}:{:02} HOV   •   {}   •   N={}",
-                            bat_pct, hover_s / 60, hover_s % 60, lora_txt, snap.nodes.len()
-                        );
-                        p.text(egui::pos2(top_right.left() + 36.0, top_right.center().y), egui::Align2::LEFT_CENTER, health_str, egui::FontId::proportional(11.5), if snap.lora.link_healthy { egui::Color32::WHITE } else { theme::SEMANTIC_CRIT });
-                        let fs_btn = egui::Rect::from_center_size(egui::pos2(top_right.right() - 19.0, top_right.center().y), egui::vec2(24.0, 22.0));
-                        p.rect_filled(fs_btn, 6.0, theme::BG_ELEVATED);
-                        p.text(fs_btn.center(), egui::Align2::CENTER_CENTER, "FS", egui::FontId::proportional(9.5), theme::ACCENT_CYAN);
-                        if ui.interact(fs_btn, ui.id().with("top_fs_btn"), egui::Sense::click()).clicked() {
-                            self.is_fullscreen = !self.is_fullscreen;
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.is_fullscreen));
-                        }
 
                         // 2. LEFT VERTICAL 0..25 FT FROSTED ALTITUDE CAPSULE (Vertically centered per Concept 3)
                         let alt_h = (vid_rect.height() * 0.44).clamp(240.0, 324.0);
@@ -657,8 +701,13 @@ impl GcsApp {
                             }
                         }
 
-                        // 7. CENTERED FLOATING COMMAND CAPSULE (HUD | MAP | LOG | CFG)
-                        let capsule = egui::Rect::from_center_size(egui::pos2(vid_rect.center().x, vid_rect.bottom() - 34.0), egui::vec2(316.0, 40.0));
+                        // 7. CENTERED FLOATING COMMAND CAPSULE (centered in bottom gap so it never overlaps dual_dock or dials)
+                        let cap_cx = if compact_hud && (dual_dock.right() + 12.0 + cap_w + 12.0) <= dials_left_x {
+                            (dual_dock.right() + dials_left_x) * 0.5
+                        } else {
+                            vid_rect.center().x
+                        };
+                        let capsule = egui::Rect::from_center_size(egui::pos2(cap_cx, vid_rect.bottom() - 34.0), egui::vec2(cap_w, 40.0));
                         draw_floating_capsule_dock(ui, capsule, &mut self.active_tab, dock_pill_x_unused);
                     });
     }
