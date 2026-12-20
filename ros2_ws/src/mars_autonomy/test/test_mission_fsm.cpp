@@ -144,12 +144,12 @@ TEST(MissionFsmTest, CenterDropTimeoutAbortsWithoutReleasingOffCenter)
   in.now_sec = 1.05;
   fsm.step(in);  // -> CENTER_DROP_RING
 
-  // Lose ring and sit far away (> 8 s)
+  // Lose ring and sit far away (> 10 s)
   in.marks = nullptr;
   in.marks_count = 0;
   in.odom_x = 0.0;
   in.odom_y = 0.0;
-  in.now_sec = 10.0;
+  in.now_sec = 12.0;
   auto out = fsm.step(in);
   EXPECT_FALSE(out.payload_released);
   EXPECT_EQ(out.phase, mars_autonomy::core::MissionPhase::SEARCH_SWEEP);

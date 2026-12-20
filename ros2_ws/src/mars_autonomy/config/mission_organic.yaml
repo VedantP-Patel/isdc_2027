@@ -26,7 +26,7 @@ mission_node:
     avoid_lat_mps: 1.25
     dedup_radius_m: 2.8
     center_tol_m: 0.30
-    drop_center_tol_m: 0.06
+    drop_center_tol_m: 0.08
     drop_max_vel_mps: 0.14
     drop_hold_sec: 0.6
     wind_drag_coeff: 0.18

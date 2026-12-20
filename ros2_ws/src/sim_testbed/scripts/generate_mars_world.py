@@ -119,8 +119,9 @@ def _write_binary_stl(path: str, verts: List[List[Tuple[float, float, float]]]) 
             v10 = verts[r + 1][c]
             v01 = verts[r][c + 1]
             v11 = verts[r + 1][c + 1]
-            add_tri(v00, v10, v11)
-            add_tri(v00, v11, v01)
+            # CCW winding viewed from +Z so normals point upward
+            add_tri(v00, v11, v10)
+            add_tri(v00, v01, v11)
 
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "wb") as f:
@@ -401,6 +402,182 @@ def generate_organic_world(seed: int, home_z: float, out_sdf: str, out_yaml: str
     }
 
 
+def _quantize_voxel_z(z: float, step_z: float = 0.20) -> float:
+    return round(round(z / step_z) * step_z, 2)
+
+
+def generate_voxel_world(
+    seed: int, home_z: float, chunk_m: float, out_sdf: str, out_yaml: str
+) -> Dict[str, object]:
+    """Generate a fine-chunk (default 0.75 m) greedy-merged Minecraft-style Martian world."""
+    rng = random.Random(seed)
+    poly = NON_SQUARE_POLYGON_XY
+    craters = [
+        (rng.uniform(-11.0, -4.0), rng.uniform(2.0, 9.0), 4.2, 0.85),
+        (rng.uniform(5.0, 12.0), rng.uniform(-3.0, 5.0), 3.6, 0.75),
+    ]
+
+    half_span = 24.0
+    n_cells = max(8, int(round((2.0 * half_span) / chunk_m)))
+    actual_chunk = (2.0 * half_span) / n_cells
+    base_floor_z = max(0.0, home_z - 1.6)
+
+    grid: List[List[Tuple[float, int]]] = []
+    for r in range(n_cells):
+        cy = -half_span + (r + 0.5) * actual_chunk
+        row: List[Tuple[float, int]] = []
+        for c in range(n_cells):
+            cx = -half_span + (c + 0.5) * actual_chunk
+            raw_z = _organic_height(cx, cy, seed, home_z, craters, poly)
+            qz = _quantize_voxel_z(raw_z, 0.20)
+            rel = qz - home_z
+            if rel < -0.25:
+                biome = 1  # valley silt
+            elif rel > 0.75:
+                biome = 4  # basalt ridge
+            elif ((r * 7 + c * 13 + seed) % 17) == 0:
+                biome = 3  # dark pebble patch
+            elif ((r // 2 + c // 2) % 2) == 0:
+                biome = 0  # terracotta regolith
+            else:
+                biome = 2  # warm ochre dust
+            row.append((qz, biome))
+        grid.append(row)
+
+    # 2D greedy rectangle merging across identical (z_quant, biome) cells
+    visited = [[False] * n_cells for _ in range(n_cells)]
+    blocks_xml: List[str] = []
+    for r in range(n_cells):
+        for c in range(n_cells):
+            if visited[r][c]:
+                continue
+            qz, biome = grid[r][c]
+            w = 1
+            while c + w < n_cells and not visited[r][c + w] and grid[r][c + w] == (qz, biome):
+                w += 1
+            h = 1
+            while r + h < n_cells:
+                if all(not visited[r + h][c + k] and grid[r + h][c + k] == (qz, biome) for k in range(w)):
+                    h += 1
+                else:
+                    break
+            for rr in range(r, r + h):
+                for cc in range(c, c + w):
+                    visited[rr][cc] = True
+
+            sx = w * actual_chunk
+            sy = h * actual_chunk
+            sz = max(0.20, qz - base_floor_z)
+            cx = -half_span + (c + w * 0.5) * actual_chunk
+            cy = -half_span + (r + h * 0.5) * actual_chunk
+            cz = base_floor_z + sz * 0.5
+            rgb = BIOME_PALETTE[biome][1]
+            idx = len(blocks_xml)
+            blocks_xml.append(
+                f'        <collision name="vc_{idx}"><pose>{cx:.3f} {cy:.3f} {cz:.3f} 0 0 0</pose>'
+                f'<geometry><box><size>{sx:.3f} {sy:.3f} {sz:.3f}</size></box></geometry></collision>\n'
+                f'        <visual name="vv_{idx}"><pose>{cx:.3f} {cy:.3f} {cz:.3f} 0 0 0</pose>'
+                f'<geometry><box><size>{sx:.3f} {sy:.3f} {sz:.3f}</size></box></geometry>'
+                f'<material><ambient>{rgb[0]*0.88:.2f} {rgb[1]*0.88:.2f} {rgb[2]*0.88:.2f} 1</ambient>'
+                f'<diffuse>{rgb[0]:.2f} {rgb[1]:.2f} {rgb[2]:.2f} 1</diffuse></material></visual>'
+            )
+
+    quadrants = [
+        (11.5, 9.5, 10.0),
+        (-12.5, 7.5, 15.0),
+        (13.0, -3.5, 20.0),
+    ]
+    deploy_xy = (6.5, -6.2)
+    cones_xml = "\n".join(
+        _cone_sdf(i + 1, zx, zy, _quantize_voxel_z(_organic_height(zx, zy, seed, home_z, craters, poly), 0.20))
+        for i, (zx, zy, _) in enumerate(quadrants)
+    )
+    ring_z = _quantize_voxel_z(_organic_height(deploy_xy[0], deploy_xy[1], seed, home_z, craters, poly), 0.20)
+    pad_z = _quantize_voxel_z(home_z, 0.20)
+
+    sdf_xml = f"""<?xml version="1.0"?>
+<sdf version="1.9">
+  <!-- Fine-Chunk Greedy-Merged Voxel Sproscape (seed={seed}, chunk={actual_chunk:.2f}m, home_z={pad_z:.2f}m, blocks={len(blocks_xml)}) -->
+  <world name="sproscape_mars">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.002</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+    <plugin filename="gz-sim-air-pressure-system" name="gz::sim::systems::AirPressure"/>
+
+    <scene>
+      <ambient>0.74 0.52 0.40 1</ambient>
+      <background>0.78 0.50 0.36 1</background>
+      <shadows>false</shadows>
+    </scene>
+
+    <light type="directional" name="mars_sun">
+      <cast_shadows>false</cast_shadows>
+      <pose>0 0 28 0.32 -0.38 0</pose>
+      <diffuse>0.98 0.90 0.80 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.38 0.28 -0.88</direction>
+    </light>
+
+    <model name="minecraft_voxel_terrain">
+      <static>true</static>
+      <link name="terrain_link">
+{os.linesep.join(blocks_xml)}
+      </link>
+    </model>
+
+{_home_pad_sdf(pad_z)}
+
+{cones_xml}
+
+    <model name="site4_drop_ring">
+      <static>true</static>
+      <pose>{deploy_xy[0]:.2f} {deploy_xy[1]:.2f} {ring_z + 0.018:.3f} 0 0 0</pose>
+      <link name="ring_link">
+        <visual name="outer_ring">
+          <geometry><cylinder><radius>0.30</radius><length>0.03</length></cylinder></geometry>
+          <material><ambient>0.95 0.96 0.98 1</ambient><diffuse>0.98 0.98 1.0 1</diffuse></material>
+        </visual>
+        <visual name="inner_crater">
+          <pose>0 0 0.005 0 0 0</pose>
+          <geometry><cylinder><radius>0.15</radius><length>0.032</length></cylinder></geometry>
+          <material><ambient>0.25 0.14 0.10 1</ambient><diffuse>0.30 0.16 0.12 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <include>
+      <uri>model://isdc_drone</uri>
+      <pose>0 0 {pad_z + 0.18:.3f} 0 0 0</pose>
+    </include>
+  </world>
+</sdf>
+"""
+    os.makedirs(os.path.dirname(out_sdf), exist_ok=True)
+    with open(out_sdf, "w", encoding="utf-8") as sf:
+        sf.write(sdf_xml)
+    ET.fromstring(sdf_xml)
+
+    _write_mission_yaml(out_yaml, seed, "voxel", quadrants, deploy_xy, poly)
+    return {
+        "style": "voxel",
+        "seed": seed,
+        "home_z": pad_z,
+        "chunk_m": round(actual_chunk, 2),
+        "blocks": len(blocks_xml),
+        "out_sdf": out_sdf,
+        "out_yaml": out_yaml,
+    }
+
+
 def main() -> None:
     worlds_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "worlds")
     configs_dir = os.path.join(
@@ -411,17 +588,27 @@ def main() -> None:
     parser.add_argument("--style", choices=["organic", "voxel"], default="organic")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--home-z", type=float, default=1.5, help="Non-zero launchpad elevation (m)")
+    parser.add_argument("--chunk-size", type=float, default=0.75, help="Voxel chunk size in meters (voxel style)")
     parser.add_argument("--out-sdf", default="")
     parser.add_argument("--out-yaml", default="")
     args = parser.parse_args()
 
-    out_sdf = args.out_sdf or os.path.join(worlds_dir, "sproscape_organic.sdf")
-    out_yaml = args.out_yaml or os.path.join(configs_dir, "isdc_organic_mission.yaml")
-    info = generate_organic_world(args.seed, args.home_z, out_sdf, out_yaml)
-    print(
-        f"Generated {info['style']} Sproscape seed={info['seed']} home_z={info['home_z']}m: "
-        f"{info['triangles']} mesh tris, {info['rocks']} tilted rocks -> {info['out_sdf']}"
-    )
+    if args.style == "voxel":
+        out_sdf = args.out_sdf or os.path.join(worlds_dir, "sproscape_minecraft.sdf")
+        out_yaml = args.out_yaml or os.path.join(configs_dir, "isdc_minecraft_mission.yaml")
+        info = generate_voxel_world(args.seed, args.home_z, args.chunk_size, out_sdf, out_yaml)
+        print(
+            f"Generated voxel Sproscape seed={info['seed']} home_z={info['home_z']}m: "
+            f"chunk={info['chunk_m']}m, {info['blocks']} merged blocks -> {info['out_sdf']}"
+        )
+    else:
+        out_sdf = args.out_sdf or os.path.join(worlds_dir, "sproscape_organic.sdf")
+        out_yaml = args.out_yaml or os.path.join(configs_dir, "isdc_organic_mission.yaml")
+        info = generate_organic_world(args.seed, args.home_z, out_sdf, out_yaml)
+        print(
+            f"Generated {info['style']} Sproscape seed={info['seed']} home_z={info['home_z']}m: "
+            f"{info['triangles']} mesh tris, {info['rocks']} tilted rocks -> {info['out_sdf']}"
+        )
 
 
 if __name__ == "__main__":

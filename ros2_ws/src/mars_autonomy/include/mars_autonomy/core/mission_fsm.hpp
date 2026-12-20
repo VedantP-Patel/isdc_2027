@@ -524,7 +524,7 @@ private:
     }
 
     // Safety abort if ring lost or unable to center: never release off-center on timeout
-    if ((in.now_sec - last_ring_seen_sec_) > 8.0 || (in.now_sec - phase_start_sec_) > 16.0) {
+    if ((in.now_sec - last_ring_seen_sec_) > 10.0 || (in.now_sec - phase_start_sec_) > 25.0) {
       drop_ring_cooldown_until_sec_ = in.now_sec + 12.0;
       if (zone_idx_ < cfg_.target_altitudes_ft.size()) {
         status_text_ = "SEARCH_ACTIVE";

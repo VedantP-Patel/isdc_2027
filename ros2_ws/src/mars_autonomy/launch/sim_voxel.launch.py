@@ -69,7 +69,24 @@ def _launch_setup(context, *args, **kwargs):
         Node(
             package="sim_testbed",
             executable="sim_twist_relay",
-            parameters=[{"use_sim_time": True}],
+            parameters=[{
+                "use_sim_time": True,
+                "wind_speed_mps": ParameterValue(LaunchConfiguration("wind_speed_mps"), value_type=float),
+                "wind_dir_deg": ParameterValue(LaunchConfiguration("wind_dir_deg"), value_type=float),
+                "gust_amp_mps": ParameterValue(LaunchConfiguration("gust_amp_mps"), value_type=float),
+            }],
+            output="screen",
+        ),
+        Node(
+            package="sim_testbed",
+            executable="sim_payload_dropper.py",
+            parameters=[{
+                "use_sim_time": True,
+                "world_name": "sproscape_mars",
+                "drop_ring_x": 6.5,
+                "drop_ring_y": -6.2,
+                "wind_drag_coeff": 0.18,
+            }],
             output="screen",
         ),
         Node(
@@ -113,6 +130,9 @@ def generate_launch_description():
         DeclareLaunchArgument("auto_execute", default_value="true"),
         DeclareLaunchArgument("ceiling_is_local_agl", default_value="false"),
         DeclareLaunchArgument("visit_drop_ring", default_value="true"),
+        DeclareLaunchArgument("wind_speed_mps", default_value="2.0"),
+        DeclareLaunchArgument("wind_dir_deg", default_value="35.0"),
+        DeclareLaunchArgument("gust_amp_mps", default_value="0.4"),
         DeclareLaunchArgument("gz_args", default_value=""),
         OpaqueFunction(function=_launch_setup),
     ])

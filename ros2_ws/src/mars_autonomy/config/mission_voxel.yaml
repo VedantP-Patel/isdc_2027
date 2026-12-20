@@ -8,6 +8,7 @@ perception_node:
     max_ring_chroma: 68
     min_hits_confirm: 3
     enable_front_cue: true
+    evidence_dir: /home/vedan/isdc_2027/evidence_out
 
 mission_node:
   ros__parameters:
@@ -15,6 +16,7 @@ mission_node:
     search_agl_ft: 14.0
     max_auto_agl_ft: 23.0
     drop_ring_agl_ft: 6.5
+    drop_release_agl_ft: 4.6
     min_belly_clearance_ft: 5.0
     min_sample_agl_ft: 4.0
     ceiling_is_local_agl: false
@@ -24,6 +26,10 @@ mission_node:
     avoid_lat_mps: 1.25
     dedup_radius_m: 2.8
     center_tol_m: 0.30
+    drop_center_tol_m: 0.08
+    drop_max_vel_mps: 0.14
+    drop_hold_sec: 0.6
+    wind_drag_coeff: 0.18
     sample_hold_sec: 3.0
     visit_drop_ring: true
-    search_polygon_xy: [-21.0, -21.0, 21.0, -21.0, 21.0, 21.0, -21.0, 21.0]
+    search_polygon_xy: [-18.0, -6.0, 18.0, -10.0, 21.0, 10.0, 2.0, 20.0, -19.0, 14.0]
