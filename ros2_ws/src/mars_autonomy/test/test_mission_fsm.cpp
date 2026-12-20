@@ -3,7 +3,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 #include "mars_autonomy/core/mission_fsm.hpp"
+#include "mars_autonomy/core/wind_estimator.hpp"
 
 TEST(MissionFsmTest, NonZeroLaunchAndObstacleDodgeAndGeofence)
 {
@@ -46,6 +49,110 @@ TEST(MissionFsmTest, NonZeroLaunchAndObstacleDodgeAndGeofence)
   out = fsm.step(in);
   EXPECT_GT(out.vy_body, 0.5);
   EXPECT_STREQ(out.status_text, "AVOIDING_OBSTACLE");
+}
+
+TEST(MissionFsmTest, WindEstimatorGroundGateAndConvergence)
+{
+  mars_autonomy::core::WindEstimator est(1.0, 12.0);
+  // Ground contact (agl <= 0.8) must not corrupt wind estimate
+  est.update(1.5, 0.0, 0.0, 0.0, 0.0, 0.2, 0.05);
+  EXPECT_FALSE(est.hasEstimate());
+
+  // Airborne with true wind (2.0, -1.5) m/s: odom = cmd + wind
+  for (int i = 0; i < 80; ++i) {
+    est.update(1.0, 0.5, 3.0, -1.0, 0.02, 3.5, 0.05);
+  }
+  EXPECT_TRUE(est.hasEstimate());
+  EXPECT_NEAR(est.windVx(), 2.0, 0.10);
+  EXPECT_NEAR(est.windVy(), -1.5, 0.10);
+}
+
+TEST(MissionFsmTest, DropOnSightWeightSheddingAndCenterPrecision)
+{
+  mars_autonomy::core::MissionConfig cfg;
+  cfg.target_altitudes_ft = {10.0};
+  cfg.search_polygon_xy = {-15.0, -10.0, 15.0, -10.0, 15.0, 10.0, -15.0, 10.0};
+  cfg.visit_drop_ring = true;
+  cfg.drop_center_tol_m = 0.06;
+  cfg.drop_hold_sec = 0.5;
+
+  mars_autonomy::core::MissionControllerFsm fsm;
+  fsm.configure(cfg);
+
+  mars_autonomy::core::MissionInputs in;
+  in.home_z = 1.5;
+  in.odom_z = 1.5 + cfg.search_agl_m;
+  in.now_sec = 1.0;
+  fsm.step(in);  // TAKEOFF -> SEARCH_SWEEP
+
+  // Spot drop_ring while cones are still unsampled -> immediate detour to shed load!
+  mars_autonomy::core::MarkObservation ring{2, 6.0, -4.0, 0.95};
+  in.marks = &ring;
+  in.marks_count = 1;
+  in.now_sec = 1.05;
+  auto out = fsm.step(in);
+  EXPECT_EQ(out.phase, mars_autonomy::core::MissionPhase::CENTER_DROP_RING);
+  EXPECT_FALSE(out.payload_released);
+
+  // Off-center (0.20 m away, inside 0.30 m ring but outside 0.06 m center tol) must NOT release!
+  in.odom_x = 6.20;
+  in.odom_y = -4.0;
+  in.odom_z = 1.5 + cfg.drop_release_agl_m;
+  in.wind_vx_mps = 2.0;
+  in.wind_vy_mps = 0.0;
+  for (int i = 0; i < 20; ++i) {
+    in.now_sec += 0.05;
+    out = fsm.step(in);
+    EXPECT_FALSE(out.payload_released);
+  }
+
+  // Move to ballistic upwind-compensated aim point (ring_x - k_drag * wind_vx * t_fall)
+  const double t_fall = std::sqrt((2.0 * cfg.drop_release_agl_m) / 9.81);
+  in.odom_x = 6.0 - cfg.wind_drag_coeff * 2.0 * t_fall;
+  in.odom_y = -4.0;
+  in.vx_odom = 0.0;
+  in.vy_odom = 0.0;
+  for (int i = 0; i < 15; ++i) {
+    in.now_sec += 0.05;
+    out = fsm.step(in);
+  }
+  EXPECT_TRUE(out.payload_released);
+  EXPECT_EQ(out.saved_stills_count, 1U);
+  // Resumes SEARCH_SWEEP directly for remaining cones!
+  EXPECT_EQ(out.phase, mars_autonomy::core::MissionPhase::SEARCH_SWEEP);
+}
+
+TEST(MissionFsmTest, CenterDropTimeoutAbortsWithoutReleasingOffCenter)
+{
+  mars_autonomy::core::MissionConfig cfg;
+  cfg.target_altitudes_ft = {10.0};
+  cfg.search_polygon_xy = {-15.0, -10.0, 15.0, -10.0, 15.0, 10.0, -15.0, 10.0};
+  cfg.visit_drop_ring = true;
+
+  mars_autonomy::core::MissionControllerFsm fsm;
+  fsm.configure(cfg);
+
+  mars_autonomy::core::MissionInputs in;
+  in.home_z = 1.5;
+  in.odom_z = 1.5 + cfg.search_agl_m;
+  in.now_sec = 1.0;
+  fsm.step(in);
+
+  mars_autonomy::core::MarkObservation ring{2, 6.0, -4.0, 0.95};
+  in.marks = &ring;
+  in.marks_count = 1;
+  in.now_sec = 1.05;
+  fsm.step(in);  // -> CENTER_DROP_RING
+
+  // Lose ring and sit far away (> 8 s)
+  in.marks = nullptr;
+  in.marks_count = 0;
+  in.odom_x = 0.0;
+  in.odom_y = 0.0;
+  in.now_sec = 10.0;
+  auto out = fsm.step(in);
+  EXPECT_FALSE(out.payload_released);
+  EXPECT_EQ(out.phase, mars_autonomy::core::MissionPhase::SEARCH_SWEEP);
 }
 
 int main(int argc, char ** argv)

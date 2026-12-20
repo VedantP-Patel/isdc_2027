@@ -102,7 +102,8 @@ These headers have **zero ROS or Gazebo dependencies** and are all unit-tested o
 2. [`altitude_safety.hpp`](../ros2_ws/src/mars_autonomy/include/mars_autonomy/core/altitude_safety.hpp) — `HomeDatumEstimator` (non-zero `home_z`), `TouchdownDetector`, `23 ft` ceiling clamp, signed terrain `computeSafeTargetZ`.
 3. [`coverage_planner.hpp`](../ros2_ws/src/mars_autonomy/include/mars_autonomy/core/coverage_planner.hpp) — `PolygonSearchPlanner` (ray-casting `isInside()` + boustrophedon sweep) and `VisitedMarkMemory`.
 4. [`marker_tracker.hpp`](../ros2_ws/src/mars_autonomy/include/mars_autonomy/core/marker_tracker.hpp) — Fixed-size `WorldTrackTable<16>` temporal persistence filter.
-5. [`mission_fsm.hpp`](../ros2_ws/src/mars_autonomy/include/mars_autonomy/core/mission_fsm.hpp) — Complete ROS-free `MissionControllerFsm` (`TAKEOFF` → `SEARCH_SWEEP` → `APPROACH_MARK` → `CENTER_OVER_MARK` → `SAMPLE_ZONE` → `SEARCH_DROP_RING` → `CENTER_DROP_RING` → `RTL_HOME` → `LAND` → `DONE`).
+5. [`wind_estimator.hpp`](../ros2_ws/src/mars_autonomy/include/mars_autonomy/core/wind_estimator.hpp) — Lightweight velocity-residual wind estimator (fallback when Pixhawk 6C Mini `/mavros/wind_estimation` is absent).
+6. [`mission_fsm.hpp`](../ros2_ws/src/mars_autonomy/include/mars_autonomy/core/mission_fsm.hpp) — Complete ROS-free `MissionControllerFsm` (`TAKEOFF` → `SEARCH_SWEEP` with drop-on-sight early weight shedding & ballistic center release → `SAMPLE_ZONE` → `RTL_HOME` → `LAND` → `DONE`).
 
 ### Phase 4 — Vision & Optical Flow (`ros2_ws/src/mars_autonomy/include/mars_autonomy/vision/`)
 1. [`cv_compat.hpp`](../ros2_ws/src/mars_autonomy/include/mars_autonomy/vision/cv_compat.hpp) — Cross-distro `cv_bridge` compatibility (Ubuntu 22/24/26).
@@ -118,8 +119,9 @@ These headers have **zero ROS or Gazebo dependencies** and are all unit-tested o
 
 ### Phase 6 — Simulation Testbed (`ros2_ws/src/sim_testbed/`)
 1. [`scripts/generate_mars_world.py`](../ros2_ws/src/sim_testbed/scripts/generate_mars_world.py) — Procedural `.stl` organic terrain + tilted rocks + non-square polygon world generator.
-2. [`src/sim_twist_relay.cpp`](../ros2_ws/src/sim_testbed/src/sim_twist_relay.cpp) — Bridges `TwistStamped /cmd_vel` to Gazebo `Twist /gz_cmd_vel`.
-3. [`scripts/gcs_telemetry_bridge.py`](../ros2_ws/src/sim_testbed/scripts/gcs_telemetry_bridge.py) — Streams MAVLink v2 (`:14550`), chunked JPEG cameras (`:5600`, `:5601`), and triggers post-flight HTML/MD/JSON report export.
+2. [`src/sim_twist_relay.cpp`](../ros2_ws/src/sim_testbed/src/sim_twist_relay.cpp) — Bridges `TwistStamped /cmd_vel` to Gazebo `Twist /gz_cmd_vel` with configurable wind disturbance.
+3. [`scripts/sim_payload_dropper.py`](../ros2_ws/src/sim_testbed/scripts/sim_payload_dropper.py) — Spawns `aa_battery_payload` in Gazebo on `/science/deploy_payload` and publishes `/science/drop_error_m`.
+4. [`scripts/gcs_telemetry_bridge.py`](../ros2_ws/src/sim_testbed/scripts/gcs_telemetry_bridge.py) — Streams MAVLink v2 (`:14550`), chunked JPEG cameras (`:5600`, `:5601`), and triggers post-flight HTML/MD/JSON report export.
 
 ### Phase 7 — Ground Control Station (`gcs/`)
 1. `gcs/crates/gcs-protocol/src/lib.rs` — Wire structs (`NormalizedTelemetry`, `DetectionBoxSet`, `LoraInterlockFrame`, `PowerProfile`).

@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
+#include <string>
 
 #include "drone_interfaces/msg/detection.hpp"
 #include "drone_interfaces/msg/detections.hpp"
@@ -21,9 +23,11 @@
 #include "mars_autonomy/vision/obstacle_flow_ttc.hpp"
 #include "mars_autonomy/vision/terrain_flow_agl.hpp"
 #include "nav_msgs/msg/odometry.hpp"
+#include "opencv2/imgcodecs.hpp"
 #include "opencv2/imgproc.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/image.hpp"
+#include "std_msgs/msg/bool.hpp"
 #include "std_msgs/msg/u_int8.hpp"
 
 namespace
@@ -61,9 +65,11 @@ public:
     thresh_.max_ring_chroma = this->declare_parameter("max_ring_chroma", 68);
     tracks_.setMinHitsConfirm(this->declare_parameter("min_hits_confirm", 3));
     enable_front_cue_ = this->declare_parameter("enable_front_cue", true);
+    evidence_dir_ = this->declare_parameter("evidence_dir", std::string(""));
 
     down_gray_.create(kWorkH, kWorkW, CV_8UC1);
     down_mask_.create(kWorkH, kWorkW, CV_8UC1);
+    down_ring_mask_.create(kWorkH, kWorkW, CV_8UC1);
     front_mask_.create(kFrontRoiH, kWorkW, CV_8UC1);
     front_band_gray_.create(kFrontBandH, kWorkW, CV_8UC1);
     morph_kernel_ = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
@@ -79,6 +85,13 @@ public:
     mode_sub_ = this->create_subscription<std_msgs::msg::UInt8>(
       "/science/vision_mode", 10,
       [this](const std_msgs::msg::UInt8::SharedPtr msg) { vision_mode_ = msg->data; });
+    still_sub_ = this->create_subscription<std_msgs::msg::Bool>(
+      "/science/capture_still", 10,
+      [this](const std_msgs::msg::Bool::SharedPtr msg) {
+        if (msg->data) {
+          pending_still_ = true;
+        }
+      });
     down_sub_ = this->create_subscription<sensor_msgs::msg::Image>(
       "/camera/downward/image_raw", cam_qos,
       std::bind(&PerceptionNode::downwardCb, this, std::placeholders::_1));
@@ -173,6 +186,7 @@ private:
     const int r_i = is_rgb ? 0 : 2;
     const int b_i = is_rgb ? 2 : 0;
 
+    const bool search_dual = (vision_mode_ == VISION_SEARCH_CONE);
     MarkerKind target_kind = MarkerKind::Cone;
     if (vision_mode_ == VISION_SEARCH_RING) {
       target_kind = MarkerKind::DropRing;
@@ -180,10 +194,26 @@ private:
       target_kind = MarkerKind::HomePad;
     }
 
+    if (pending_still_ && !evidence_dir_.empty()) {
+      pending_still_ = false;
+      std::error_code ec;
+      std::filesystem::create_directories(evidence_dir_, ec);
+      cv::Mat bgr;
+      if (is_rgb) {
+        cv::cvtColor(src, bgr, cv::COLOR_RGB2BGR);
+      } else {
+        bgr = src;
+      }
+      const std::string path =
+        evidence_dir_ + "/still_" + std::to_string(++still_seq_) + ".jpg";
+      cv::imwrite(path, bgr);
+    }
+
     for (int y = 0; y < kWorkH; ++y) {
       const uint8_t * srow = src.ptr<uint8_t>(y * 2);
       uint8_t * grow = down_gray_.ptr<uint8_t>(y);
       uint8_t * mrow = down_mask_.ptr<uint8_t>(y);
+      uint8_t * rrow = down_ring_mask_.ptr<uint8_t>(y);
       for (int x = 0; x < kWorkW; ++x) {
         const uint8_t * px = srow + x * 6;
         const int r = px[r_i];
@@ -192,6 +222,8 @@ private:
         grow[x] = static_cast<uint8_t>((r * 77 + g * 150 + b * 29) >> 8);
         mrow[x] = (vision_mode_ != VISION_IDLE &&
                    mars_autonomy::vision::matchPixel(r, g, b, target_kind, thresh_)) ? 255 : 0;
+        rrow[x] = (search_dual &&
+                   mars_autonomy::vision::matchPixel(r, g, b, MarkerKind::DropRing, thresh_)) ? 255 : 0;
       }
     }
 
@@ -205,19 +237,31 @@ private:
       return;
     }
 
-    cv::morphologyEx(down_mask_, down_mask_, cv::MORPH_CLOSE, morph_kernel_);
-    const int n_cc = cv::connectedComponentsWithStats(down_mask_, cc_labels_, cc_stats_, cc_centroids_, 8, CV_32S);
-
     const double est_agl = std::max(0.45, home_datum_.relZ(odom_z_) - terrain_est_.terrainZ());
     const double fx320 = static_cast<double>(kWorkW) / (2.0 * std::tan(kHfovRad * 0.5));
-    const char * lbl_str = mars_autonomy::vision::markerLabel(target_kind);
-
     dets_msg_.detections.clear();
+    extractDownComponents(down_mask_, target_kind, est_agl, fx320, stamp, true);
+    if (search_dual) {
+      extractDownComponents(down_ring_mask_, MarkerKind::DropRing, est_agl, fx320, stamp, false);
+    }
+
+    dets_pub_->publish(dets_msg_);
+    publishWorldMarks(stamp);
+  }
+
+  void extractDownComponents(
+    cv::Mat & mask, MarkerKind kind, double est_agl, double fx320,
+    const rclcpp::Time & stamp, bool append_dets)
+  {
+    cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, morph_kernel_);
+    const int n_cc = cv::connectedComponentsWithStats(mask, cc_labels_, cc_stats_, cc_centroids_, 8, CV_32S);
+    const char * lbl_str = mars_autonomy::vision::markerLabel(kind);
+
     for (int i = 1; i < n_cc; ++i) {
       const int area = cc_stats_.at<int>(i, cv::CC_STAT_AREA);
       const int bw = cc_stats_.at<int>(i, cv::CC_STAT_WIDTH);
       const int bh = cc_stats_.at<int>(i, cv::CC_STAT_HEIGHT);
-      if (!mars_autonomy::vision::passesNadirMetricGate(area, bw, bh, est_agl, fx320, target_kind)) {
+      if (!mars_autonomy::vision::passesNadirMetricGate(area, bw, bh, est_agl, fx320, kind)) {
         continue;
       }
 
@@ -228,25 +272,24 @@ private:
             cx_320, cy_320, est_agl, yaw_rad_, kWorkW, kWorkH, kHfovRad, dx_e, dy_n))
       {
         tracks_.update(
-          static_cast<uint8_t>(target_kind), odom_x_ + dx_e, odom_y_ + dy_n, 0.95, stamp.seconds());
+          static_cast<uint8_t>(kind), odom_x_ + dx_e, odom_y_ + dy_n, 0.95, stamp.seconds());
       }
 
-      drone_interfaces::msg::Detection d;
-      d.id = i;
-      d.label = lbl_str;
-      d.confidence = 0.95F;
-      d.x = cc_stats_.at<int>(i, cv::CC_STAT_LEFT) * 2;
-      d.y = cc_stats_.at<int>(i, cv::CC_STAT_TOP) * 2;
-      d.width = bw * 2;
-      d.height = bh * 2;
-      d.center_x = static_cast<float>(cx_320 * 2.0);
-      d.center_y = static_cast<float>(cy_320 * 2.0);
-      d.stamp = stamp;
-      dets_msg_.detections.push_back(d);
+      if (append_dets) {
+        drone_interfaces::msg::Detection d;
+        d.id = i;
+        d.label = lbl_str;
+        d.confidence = 0.95F;
+        d.x = cc_stats_.at<int>(i, cv::CC_STAT_LEFT) * 2;
+        d.y = cc_stats_.at<int>(i, cv::CC_STAT_TOP) * 2;
+        d.width = bw * 2;
+        d.height = bh * 2;
+        d.center_x = static_cast<float>(cx_320 * 2.0);
+        d.center_y = static_cast<float>(cy_320 * 2.0);
+        d.stamp = stamp;
+        dets_msg_.detections.push_back(d);
+      }
     }
-
-    dets_pub_->publish(dets_msg_);
-    publishWorldMarks(stamp);
   }
 
   void frontCb(const sensor_msgs::msg::Image::SharedPtr msg)
@@ -334,6 +377,7 @@ private:
 
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp::Subscription<std_msgs::msg::UInt8>::SharedPtr mode_sub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr still_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr down_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr front_sub_;
   rclcpp::Publisher<drone_interfaces::msg::Detections>::SharedPtr dets_pub_;
@@ -343,6 +387,7 @@ private:
 
   cv::Mat down_gray_;
   cv::Mat down_mask_;
+  cv::Mat down_ring_mask_;
   cv::Mat front_mask_;
   cv::Mat front_band_gray_;
   cv::Mat morph_kernel_;
@@ -374,6 +419,9 @@ private:
   bool has_last_down_ = false;
   bool has_last_front_ = false;
   bool enable_front_cue_ = true;
+  bool pending_still_ = false;
+  uint32_t still_seq_ = 0;
+  std::string evidence_dir_{};
   uint8_t vision_mode_ = VISION_SEARCH_CONE;
   rclcpp::Time last_down_proc_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_front_proc_{0, 0, RCL_ROS_TIME};
