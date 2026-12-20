@@ -4,14 +4,16 @@ Hardware-first, stage-by-stage ROS 2 + Rust WGPU Ground Control Station + ESP32 
 
 ## Repository Layout
 
-- `configs/` — Mission & hardware configs (`isdc_science_mission.yaml`, `isdc_minecraft_mission.yaml`, `ardupilot_6c_mini.param`, `mavros_6c_mini.yaml`, `fastdds_pi4b_shm.xml`).
+- `configs/` — Mission & hardware configs (`isdc_organic_mission.yaml`, `isdc_minecraft_mission.yaml`, `ardupilot_6c_mini.param`, `mavros_6c_mini.yaml`, `fastdds_pi4b_shm.xml`).
 - `ros2_ws/src/` — Modular 3-package ROS 2 workspace (Ubuntu 22.04 Humble / 24.04 Jazzy / 26.04 Lyrical):
-  - `drone_interfaces/` — Custom ROS 2 messages (`Detections`, `WorldObjects`, `TerrainStatus`, `IsdcMissionStatus`, `FlowStatus`, `MonoScan`, `AtmosphereSample`, `MissionState`).
+  - `drone_interfaces/` — Custom ROS 2 messages (`Detections`, `WorldObjects`, `TerrainStatus`, `IsdcMissionStatus`, `FlowStatus`, `AtmosphereSample`).
   - `mars_autonomy/` — Headless flight & vision stack (`include/mars_autonomy/{core,vision}/`, `src/nodes/`, `config/`, `launch/`, `test/`). Zero Gazebo build dependencies so Raspberry Pi 4B / Pi 5 builds cleanly.
   - `sim_testbed/` — Gazebo Harmonic Sproscape worlds (`sproscape_organic.sdf` with non-square `.stl` terrain, `sproscape_minecraft.sdf`, `sproscape_mars.sdf`), procedural generator (`generate_mars_world.py`), `sim_twist_relay`, and `gcs_telemetry_bridge.py`.
 - `gcs/` — Native Windows Rust WGPU/egui Ground Control Station (`isdc-gcs.exe`, 1-pass direct live dual-cam HUD) + post-flight Science Report Exporter (`gcs/exporter/`).
 - `firmware/` — Anti-replay IN865 (`865.2 MHz`) ESP32-S3 SX1262 LoRa Spotter Kill Switch (`esp32-kill-tx`, `esp32-kill-rx`).
-- `docs/` — Hardware wiring & field setup guides (`docs/HARDWARE_SETUP.md`).
+- `docs/` — Developer onboarding, code map, and hardware wiring guides (`docs/ONBOARDING.md`, `docs/CODE_MAP.md`, `docs/HARDWARE_SETUP.md`).
+
+> **New to this repo?** Start with [`docs/ONBOARDING.md`](docs/ONBOARDING.md) for the full start-to-finish reading order and architecture graph.
 
 ## Quick Start
 

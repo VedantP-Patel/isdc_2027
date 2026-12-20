@@ -17,13 +17,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/Detection.msg"
   "msg/Detections.msg"
   "msg/FlowStatus.msg"
-  "msg/HeightMapGrid.msg"
   "msg/IsdcMissionStatus.msg"
-  "msg/MissionState.msg"
-  "msg/MonoScan.msg"
   "msg/TerrainStatus.msg"
-  "msg/TrackedObject.msg"
-  "msg/TrackedObjects.msg"
   "msg/WorldObject.msg"
   "msg/WorldObjects.msg"
   DEPENDENCIES builtin_interfaces geometry_msgs nav_msgs std_msgs

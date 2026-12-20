@@ -1,5 +1,0 @@
-string state
-uint32 current_waypoint_idx
-geometry_msgs/Point current_target
-float32 battery_percent
-bool failsafe_active
