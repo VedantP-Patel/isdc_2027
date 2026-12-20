@@ -1,6 +1,6 @@
 // Copyright 2026 Vedant Patel
 // SPDX-License-Identifier: Apache-2.0
-// Thin ROS 2 node wiring downward/front cameras to zero-alloc vision & track modules.
+// Thin ROS 2 perception node wiring downward/front cameras to marker, terrain AGL, and TTC modules.
 
 #include <algorithm>
 #include <cmath>
@@ -9,14 +9,17 @@
 
 #include "drone_interfaces/msg/detection.hpp"
 #include "drone_interfaces/msg/detections.hpp"
+#include "drone_interfaces/msg/flow_status.hpp"
 #include "drone_interfaces/msg/terrain_status.hpp"
 #include "drone_interfaces/msg/world_object.hpp"
 #include "drone_interfaces/msg/world_objects.hpp"
-#include "mars_autonomy/compat.hpp"
-#include "mars_autonomy/core/track_table.hpp"
-#include "mars_autonomy/cv_compat.hpp"
+#include "mars_autonomy/core/altitude_safety.hpp"
+#include "mars_autonomy/core/marker_tracker.hpp"
+#include "mars_autonomy/core/math_projection.hpp"
+#include "mars_autonomy/vision/cv_compat.hpp"
 #include "mars_autonomy/vision/marker_classifier.hpp"
-#include "mars_autonomy/vision/terrain_flow_estimator.hpp"
+#include "mars_autonomy/vision/obstacle_flow_ttc.hpp"
+#include "mars_autonomy/vision/terrain_flow_agl.hpp"
 #include "nav_msgs/msg/odometry.hpp"
 #include "opencv2/imgproc.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -29,6 +32,8 @@ constexpr int kWorkW = 320;
 constexpr int kWorkH = 240;
 constexpr int kFrontStartRowSrc = 192;
 constexpr int kFrontRoiH = (480 - kFrontStartRowSrc) / 2;  // 144 rows
+constexpr int kFrontBandStartSrc = 120;
+constexpr int kFrontBandH = 120;  // Center horizon band for front TTC
 constexpr double kHfovRad = 1.047;
 
 enum VisionMode : uint8_t
@@ -41,12 +46,13 @@ enum VisionMode : uint8_t
 };
 }  // namespace
 
-class MarkerDetectorNode : public rclcpp::Node
+class PerceptionNode : public rclcpp::Node
 {
 public:
-  MarkerDetectorNode()
-  : Node("marker_detector_node"),
-    flow_est_(kWorkW, kWorkH, kHfovRad)
+  PerceptionNode()
+  : Node("perception_node"),
+    terrain_est_(kWorkW, kWorkH, kHfovRad),
+    ttc_est_(kWorkW, kFrontBandH, 2.2)
   {
     thresh_.min_cone_r = this->declare_parameter("min_cone_r", 160);
     thresh_.min_cone_rg_diff = this->declare_parameter("min_cone_rg_diff", 60);
@@ -59,6 +65,7 @@ public:
     down_gray_.create(kWorkH, kWorkW, CV_8UC1);
     down_mask_.create(kWorkH, kWorkW, CV_8UC1);
     front_mask_.create(kFrontRoiH, kWorkW, CV_8UC1);
+    front_band_gray_.create(kFrontBandH, kWorkW, CV_8UC1);
     morph_kernel_ = cv::getStructuringElement(cv::MORPH_RECT, cv::Size(3, 3));
 
     dets_msg_.detections.reserve(16);
@@ -68,24 +75,25 @@ public:
     const auto cam_qos = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort();
     odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
       "/odom", rclcpp::QoS(rclcpp::KeepLast(5)).best_effort(),
-      std::bind(&MarkerDetectorNode::odomCb, this, std::placeholders::_1));
+      std::bind(&PerceptionNode::odomCb, this, std::placeholders::_1));
     mode_sub_ = this->create_subscription<std_msgs::msg::UInt8>(
       "/science/vision_mode", 10,
       [this](const std_msgs::msg::UInt8::SharedPtr msg) { vision_mode_ = msg->data; });
     down_sub_ = this->create_subscription<sensor_msgs::msg::Image>(
       "/camera/downward/image_raw", cam_qos,
-      std::bind(&MarkerDetectorNode::downwardCb, this, std::placeholders::_1));
+      std::bind(&PerceptionNode::downwardCb, this, std::placeholders::_1));
     front_sub_ = this->create_subscription<sensor_msgs::msg::Image>(
       "/camera/front/image_raw", cam_qos,
-      std::bind(&MarkerDetectorNode::frontCb, this, std::placeholders::_1));
+      std::bind(&PerceptionNode::frontCb, this, std::placeholders::_1));
 
     dets_pub_ = this->create_publisher<drone_interfaces::msg::Detections>("/science/detections", 10);
     marks_pub_ = this->create_publisher<drone_interfaces::msg::WorldObjects>("/science/discovered_marks", 10);
     terrain_pub_ = this->create_publisher<drone_interfaces::msg::TerrainStatus>("/terrain_status", 10);
+    flow_pub_ = this->create_publisher<drone_interfaces::msg::FlowStatus>("/science/flow_status", 10);
 
     RCLCPP_INFO(
       this->get_logger(),
-      "MarkerDetector ready (modular zero-alloc: 320x240 integer scan + 16-pt PyrLK terrain)");
+      "PerceptionNode ready (non-zero home_z, signed valley PyrLK, front 3-sector TTC)");
   }
 
 private:
@@ -95,10 +103,14 @@ private:
   {
     odom_x_ = msg->pose.pose.position.x;
     odom_y_ = msg->pose.pose.position.y;
-    odom_z_ = std::max(0.0, msg->pose.pose.position.z);
+    odom_z_ = msg->pose.pose.position.z;
+    if (!home_datum_.settled() && std::abs(msg->twist.twist.linear.z) < 0.15) {
+      home_datum_.update(odom_z_);
+    }
     const auto & q = msg->pose.pose.orientation;
-    mars_autonomy::quatToRpy(q.x, q.y, q.z, q.w, roll_rad_, pitch_rad_, yaw_rad_);
+    mars_autonomy::core::quatToRpy(q.x, q.y, q.z, q.w, roll_rad_, pitch_rad_, yaw_rad_);
     v_xy_ = std::hypot(msg->twist.twist.linear.x, msg->twist.twist.linear.y);
+    v_fwd_ = msg->twist.twist.linear.x;
     yaw_rate_ = std::abs(msg->twist.twist.angular.z);
     has_odom_ = true;
   }
@@ -125,21 +137,22 @@ private:
 
   void publishTerrainStatus(const rclcpp::Time & stamp)
   {
-    const double est_agl = std::max(0.0, odom_z_ - flow_est_.terrainZ());
+    const double rel_z = home_datum_.relZ(odom_z_);
+    const double est_agl = std::max(0.0, rel_z - terrain_est_.terrainZ());
     terrain_msg_.header.stamp = stamp;
     terrain_msg_.agl_m = static_cast<float>(est_agl);
-    terrain_msg_.terrain_z_m = static_cast<float>(flow_est_.terrainZ());
+    terrain_msg_.terrain_z_m = static_cast<float>(terrain_est_.terrainZ());
     terrain_msg_.slope_pitch_rad = static_cast<float>(pitch_rad_);
     terrain_msg_.slope_roll_rad = static_cast<float>(roll_rad_);
     terrain_msg_.under_belly_clearance_m = static_cast<float>(est_agl);
     terrain_msg_.safe_to_land = (est_agl < 8.0);
-    terrain_msg_.confidence = static_cast<float>(flow_est_.confidence());
+    terrain_msg_.confidence = static_cast<float>(terrain_est_.confidence());
     terrain_pub_->publish(terrain_msg_);
   }
 
   void downwardCb(const sensor_msgs::msg::Image::SharedPtr msg)
   {
-    if (!has_odom_) {
+    if (!has_odom_ || !home_datum_.locked()) {
       return;
     }
     const rclcpp::Time stamp = this->now();
@@ -182,8 +195,9 @@ private:
       }
     }
 
-    flow_est_.update(
-      down_gray_, stamp.seconds(), vision_mode_ != VISION_IDLE, odom_z_, v_xy_, yaw_rate_);
+    terrain_est_.update(
+      down_gray_, stamp.seconds(), vision_mode_ != VISION_IDLE,
+      home_datum_.homeZ(), odom_z_, v_xy_, yaw_rate_);
     publishTerrainStatus(stamp);
 
     if (vision_mode_ == VISION_IDLE) {
@@ -194,7 +208,7 @@ private:
     cv::morphologyEx(down_mask_, down_mask_, cv::MORPH_CLOSE, morph_kernel_);
     const int n_cc = cv::connectedComponentsWithStats(down_mask_, cc_labels_, cc_stats_, cc_centroids_, 8, CV_32S);
 
-    const double est_agl = std::max(0.45, odom_z_ - flow_est_.terrainZ());
+    const double est_agl = std::max(0.45, home_datum_.relZ(odom_z_) - terrain_est_.terrainZ());
     const double fx320 = static_cast<double>(kWorkW) / (2.0 * std::tan(kHfovRad * 0.5));
     const char * lbl_str = mars_autonomy::vision::markerLabel(target_kind);
 
@@ -210,7 +224,7 @@ private:
       const double cx_320 = cc_centroids_.at<double>(i, 0);
       const double cy_320 = cc_centroids_.at<double>(i, 1);
       double dx_e = 0.0, dy_n = 0.0;
-      if (mars_autonomy::downwardPixelToWorldOffset(
+      if (mars_autonomy::core::downwardPixelToWorldOffset(
             cx_320, cy_320, est_agl, yaw_rad_, kWorkW, kWorkH, kHfovRad, dx_e, dy_n))
       {
         tracks_.update(
@@ -237,13 +251,13 @@ private:
 
   void frontCb(const sensor_msgs::msg::Image::SharedPtr msg)
   {
-    if (!has_odom_ || !enable_front_cue_ ||
+    if (!has_odom_ || !home_datum_.locked() || !enable_front_cue_ ||
         (vision_mode_ != VISION_SEARCH_CONE && vision_mode_ != VISION_SEARCH_RING))
     {
       return;
     }
     const rclcpp::Time stamp = this->now();
-    if (has_last_front_ && (stamp - last_front_proc_).seconds() < 0.19) {
+    if (has_last_front_ && (stamp - last_front_proc_).seconds() < 0.16) {
       return;
     }
     last_front_proc_ = stamp;
@@ -258,9 +272,31 @@ private:
     const bool is_rgb = (msg->encoding == "rgb8" || msg->encoding == "RGB8");
     const int r_i = is_rgb ? 0 : 2;
     const int b_i = is_rgb ? 2 : 0;
+
+    // 1. Center horizon band grayscale for 3-sector TTC obstacle looming
+    for (int y = 0; y < kFrontBandH; ++y) {
+      const uint8_t * srow = src.ptr<uint8_t>(kFrontBandStartSrc + y * 2);
+      uint8_t * grow = front_band_gray_.ptr<uint8_t>(y);
+      for (int x = 0; x < kWorkW; ++x) {
+        const uint8_t * px = srow + x * 6;
+        grow[x] = static_cast<uint8_t>((px[r_i] * 77 + px[1] * 150 + px[b_i] * 29) >> 8);
+      }
+    }
+    const auto flow_out = ttc_est_.update(
+      front_band_gray_, stamp.seconds(), v_fwd_ >= 0.40, std::max(0.0, v_fwd_));
+    flow_msg_.left_ttc = static_cast<float>(flow_out.left_ttc);
+    flow_msg_.center_ttc = static_cast<float>(flow_out.center_ttc);
+    flow_msg_.right_ttc = static_cast<float>(flow_out.right_ttc);
+    flow_msg_.steer_bias = static_cast<float>(flow_out.steer_bias);
+    flow_msg_.center_distance_est = static_cast<float>(flow_out.center_distance_est);
+    flow_msg_.obstacle_looming = flow_out.obstacle_looming;
+    flow_msg_.texture_dropout = flow_out.texture_dropout;
+    flow_msg_.stamp = stamp;
+    flow_pub_->publish(flow_msg_);
+
+    // 2. Lower-half ROI scan for forward cone / drop-ring acquisition
     const MarkerKind target_kind =
       (vision_mode_ == VISION_SEARCH_RING) ? MarkerKind::DropRing : MarkerKind::Cone;
-
     for (int y = 0; y < kFrontRoiH; ++y) {
       const uint8_t * srow = src.ptr<uint8_t>(kFrontStartRowSrc + y * 2);
       uint8_t * mrow = front_mask_.ptr<uint8_t>(y);
@@ -272,7 +308,7 @@ private:
     }
 
     const int n_cc = cv::connectedComponentsWithStats(front_mask_, cc_labels_, cc_stats_, cc_centroids_, 8, CV_32S);
-    const double est_agl = std::max(0.60, odom_z_ - flow_est_.terrainZ());
+    const double est_agl = std::max(0.60, home_datum_.relZ(odom_z_) - terrain_est_.terrainZ());
     const int min_roi_row_240 = kFrontStartRowSrc / 2;
 
     for (int i = 1; i < n_cc; ++i) {
@@ -285,7 +321,7 @@ private:
       const double u_320 = cc_centroids_.at<double>(i, 0);
       const double v_240 = static_cast<double>(min_roi_row_240) + cc_centroids_.at<double>(i, 1);
       double dx_e = 0.0, dy_n = 0.0;
-      if (mars_autonomy::frontPixelToWorldFloor(
+      if (mars_autonomy::core::frontPixelToWorldFloor(
             u_320, v_240, est_agl, pitch_rad_, yaw_rad_,
             kWorkW, kWorkH, kHfovRad, 15.0, dx_e, dy_n))
       {
@@ -303,22 +339,27 @@ private:
   rclcpp::Publisher<drone_interfaces::msg::Detections>::SharedPtr dets_pub_;
   rclcpp::Publisher<drone_interfaces::msg::WorldObjects>::SharedPtr marks_pub_;
   rclcpp::Publisher<drone_interfaces::msg::TerrainStatus>::SharedPtr terrain_pub_;
+  rclcpp::Publisher<drone_interfaces::msg::FlowStatus>::SharedPtr flow_pub_;
 
   cv::Mat down_gray_;
   cv::Mat down_mask_;
   cv::Mat front_mask_;
+  cv::Mat front_band_gray_;
   cv::Mat morph_kernel_;
   cv::Mat cc_labels_;
   cv::Mat cc_stats_;
   cv::Mat cc_centroids_;
 
+  mars_autonomy::core::HomeDatumEstimator home_datum_{8};
   mars_autonomy::vision::ClassifierThresholds thresh_{};
-  mars_autonomy::vision::TerrainFlowEstimator flow_est_;
+  mars_autonomy::vision::TerrainFlowEstimator terrain_est_;
+  mars_autonomy::vision::ObstacleFlowTtcEstimator ttc_est_;
   mars_autonomy::core::WorldTrackTable<16> tracks_{3};
 
   drone_interfaces::msg::Detections dets_msg_{};
   drone_interfaces::msg::WorldObjects marks_msg_{};
   drone_interfaces::msg::TerrainStatus terrain_msg_{};
+  drone_interfaces::msg::FlowStatus flow_msg_{};
 
   double odom_x_ = 0.0;
   double odom_y_ = 0.0;
@@ -327,6 +368,7 @@ private:
   double pitch_rad_ = 0.0;
   double yaw_rad_ = 0.0;
   double v_xy_ = 0.0;
+  double v_fwd_ = 0.0;
   double yaw_rate_ = 0.0;
   bool has_odom_ = false;
   bool has_last_down_ = false;
@@ -340,7 +382,7 @@ private:
 int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
-  rclcpp::spin(std::make_shared<MarkerDetectorNode>());
+  rclcpp::spin(std::make_shared<PerceptionNode>());
   rclcpp::shutdown();
   return 0;
 }

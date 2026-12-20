@@ -1,0 +1,30 @@
+# Organic Non-Square Martian Sproscape Mission Profile (Non-Zero Home Z + Valley + Avoidance)
+perception_node:
+  ros__parameters:
+    min_cone_r: 160
+    min_cone_rg_diff: 60
+    min_cone_gb_diff: 35
+    min_ring_luma: 180
+    max_ring_chroma: 68
+    min_hits_confirm: 3
+    enable_front_cue: true
+
+mission_node:
+  ros__parameters:
+    auto_execute: false
+    search_agl_ft: 14.0
+    max_auto_agl_ft: 23.0
+    drop_ring_agl_ft: 6.5
+    min_belly_clearance_ft: 5.0
+    min_sample_agl_ft: 4.0
+    ceiling_is_local_agl: false
+    lane_spacing_m: 4.2
+    boundary_margin_m: 1.5
+    cruise_speed_mps: 2.2
+    avoid_lat_mps: 1.25
+    dedup_radius_m: 2.8
+    center_tol_m: 0.30
+    sample_hold_sec: 3.0
+    visit_drop_ring: true
+    # Asymmetric non-square pentagon arena (Home Pad sits off-center at (0, 0, 1.5m))
+    search_polygon_xy: [-18.0, -6.0, 18.0, -10.0, 21.0, 10.0, 2.0, 20.0, -19.0, 14.0]

@@ -32,47 +32,47 @@ function(link_ros_pkg target pkg)
   endif()
 endfunction()
 
-# --- Stage 1: Minimal Zero-Alloc Takeoff / Hover / Ceiling Guard ---
-add_executable(stage1_takeoff_hover src/stage1_takeoff_hover.cpp)
-target_include_directories(stage1_takeoff_hover PUBLIC
+# --- Node 1: Minimal Takeoff / Hover / Touchdown Sanity Node ---
+add_executable(hover_safety_node src/nodes/hover_safety_node.cpp)
+target_include_directories(hover_safety_node PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
 )
-link_ros_pkg(stage1_takeoff_hover rclcpp)
-link_ros_pkg(stage1_takeoff_hover geometry_msgs)
-link_ros_pkg(stage1_takeoff_hover nav_msgs)
+link_ros_pkg(hover_safety_node rclcpp)
+link_ros_pkg(hover_safety_node geometry_msgs)
+link_ros_pkg(hover_safety_node nav_msgs)
 
-# --- Stage 2A: Power-Optimized Dual-Cam Marker + Sparse PyrLK Terrain Node ---
-add_executable(marker_detector_node src/marker_detector_node.cpp)
-target_include_directories(marker_detector_node PUBLIC
+# --- Node 2: Zero-Alloc Dual-Cam Perception (Markers + Terrain AGL + Front TTC) ---
+add_executable(perception_node src/nodes/perception_node.cpp)
+target_include_directories(perception_node PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
   ${OpenCV_INCLUDE_DIRS}
 )
-link_ros_pkg(marker_detector_node rclcpp)
-link_ros_pkg(marker_detector_node cv_bridge)
-link_ros_pkg(marker_detector_node drone_interfaces)
-link_ros_pkg(marker_detector_node nav_msgs)
-link_ros_pkg(marker_detector_node sensor_msgs)
-link_ros_pkg(marker_detector_node std_msgs)
-target_link_libraries(marker_detector_node PUBLIC ${OpenCV_LIBRARIES})
+link_ros_pkg(perception_node rclcpp)
+link_ros_pkg(perception_node cv_bridge)
+link_ros_pkg(perception_node drone_interfaces)
+link_ros_pkg(perception_node nav_msgs)
+link_ros_pkg(perception_node sensor_msgs)
+link_ros_pkg(perception_node std_msgs)
+target_link_libraries(perception_node PUBLIC ${OpenCV_LIBRARIES})
 
-# --- Stage 2B: Comfortable-Altitude Autonomous Marker Finder + Multi-Altitude Sampler ---
-add_executable(stage2_autonomous_finder src/stage2_autonomous_finder.cpp)
-target_include_directories(stage2_autonomous_finder PUBLIC
+# --- Node 3: Autonomous Mission Navigator (Polygon Coverage + Non-Zero Datum + Avoidance) ---
+add_executable(mission_node src/nodes/mission_node.cpp)
+target_include_directories(mission_node PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>
 )
-link_ros_pkg(stage2_autonomous_finder rclcpp)
-link_ros_pkg(stage2_autonomous_finder drone_interfaces)
-link_ros_pkg(stage2_autonomous_finder geometry_msgs)
-link_ros_pkg(stage2_autonomous_finder nav_msgs)
-link_ros_pkg(stage2_autonomous_finder std_msgs)
+link_ros_pkg(mission_node rclcpp)
+link_ros_pkg(mission_node drone_interfaces)
+link_ros_pkg(mission_node geometry_msgs)
+link_ros_pkg(mission_node nav_msgs)
+link_ros_pkg(mission_node std_msgs)
 
 install(TARGETS
-  stage1_takeoff_hover
-  marker_detector_node
-  stage2_autonomous_finder
+  hover_safety_node
+  perception_node
+  mission_node
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -87,18 +87,22 @@ install(DIRECTORY config launch
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
 
-  ament_add_gtest(test_stage1 test/test_stage1.cpp)
-  target_include_directories(test_stage1 PRIVATE
+  ament_add_gtest(test_math_and_safety test/test_math_and_safety.cpp)
+  target_include_directories(test_math_and_safety PRIVATE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     ${OpenCV_INCLUDE_DIRS}
   )
-  target_link_libraries(test_stage1
-    cv_bridge::cv_bridge
-    ${OpenCV_LIBRARIES}
-  )
+  target_link_libraries(test_math_and_safety cv_bridge::cv_bridge ${OpenCV_LIBRARIES})
 
-  ament_add_gtest(test_vision_and_planner test/test_vision_and_planner.cpp)
-  target_include_directories(test_vision_and_planner PRIVATE
+  ament_add_gtest(test_planner_and_vision test/test_planner_and_vision.cpp)
+  target_include_directories(test_planner_and_vision PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    ${OpenCV_INCLUDE_DIRS}
+  )
+  target_link_libraries(test_planner_and_vision ${OpenCV_LIBRARIES})
+
+  ament_add_gtest(test_mission_fsm test/test_mission_fsm.cpp)
+  target_include_directories(test_mission_fsm PRIVATE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   )
 endif()

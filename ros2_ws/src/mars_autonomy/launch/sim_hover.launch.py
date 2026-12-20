@@ -1,4 +1,3 @@
-import ast
 import os
 
 from ament_index_python.packages import get_package_share_directory
@@ -10,39 +9,22 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 
-def _parse_altitudes(raw_str: str):
-    try:
-        parsed = ast.literal_eval(raw_str)
-        if isinstance(parsed, (int, float)):
-            return [float(parsed)]
-        if isinstance(parsed, (list, tuple)) and len(parsed) > 0:
-            return [float(v) for v in parsed]
-    except Exception:
-        pass
-    parts = [p.strip() for p in raw_str.strip("[] ").split(",") if p.strip()]
-    return [float(p) for p in parts] if parts else [10.0, 15.0, 20.0]
-
-
 def _launch_setup(context, *args, **kwargs):
     sim_share = get_package_share_directory("sim_testbed")
-    mars_share = get_package_share_directory("mars_autonomy")
-    params_yaml = os.path.join(mars_share, "config", "stage2_params.yaml")
     models_path = os.path.join(sim_share, "models")
     ros_gz_launch = os.path.join(
         get_package_share_directory("ros_gz_sim"), "launch", "gz_sim.launch.py"
     )
 
     world_type = LaunchConfiguration("world").perform(context).strip().lower()
-    world_file = "sproscape_minecraft.sdf" if world_type == "minecraft" else "sproscape_mars.sdf"
-    world_path = os.path.join(sim_share, "worlds", world_file)
-
+    world_map = {
+        "organic": "sproscape_organic.sdf",
+        "minecraft": "sproscape_minecraft.sdf",
+        "mars": "sproscape_mars.sdf",
+    }
+    world_path = os.path.join(sim_share, "worlds", world_map.get(world_type, "sproscape_organic.sdf"))
     gz_override = LaunchConfiguration("gz_args").perform(context).strip()
     gz_args_final = gz_override if gz_override else f"-r {world_path}"
-
-    alts_list = _parse_altitudes(LaunchConfiguration("target_altitudes_ft").perform(context))
-    auto_exec = LaunchConfiguration("auto_execute").perform(context).strip().lower() in ("1", "true", "yes")
-    ceiling_local = LaunchConfiguration("ceiling_is_local_agl").perform(context).strip().lower() in ("1", "true", "yes")
-    visit_ring = LaunchConfiguration("visit_drop_ring").perform(context).strip().lower() in ("1", "true", "yes")
 
     return [
         SetEnvironmentVariable(
@@ -74,30 +56,17 @@ def _launch_setup(context, *args, **kwargs):
         ),
         Node(
             package="sim_testbed",
-            executable="isdc_gcs_bridge.py",
+            executable="gcs_telemetry_bridge.py",
+            parameters=[{"use_sim_time": True, "auto_execute": True, "gcs_host": LaunchConfiguration("gcs_host")}],
+            output="screen",
+        ),
+        Node(
+            package="mars_autonomy",
+            executable="hover_safety_node",
             parameters=[{
                 "use_sim_time": True,
-                "auto_execute": auto_exec,
-                "gcs_host": LaunchConfiguration("gcs_host"),
-            }],
-            output="screen",
-        ),
-        Node(
-            package="mars_autonomy",
-            executable="marker_detector_node",
-            parameters=[params_yaml, {"use_sim_time": True}],
-            output="screen",
-        ),
-        Node(
-            package="mars_autonomy",
-            executable="stage2_autonomous_finder",
-            parameters=[params_yaml, {
-                "use_sim_time": True,
-                "auto_execute": auto_exec,
-                "target_altitudes_ft": alts_list,
-                "search_agl_ft": ParameterValue(LaunchConfiguration("search_agl_ft"), value_type=float),
-                "ceiling_is_local_agl": ceiling_local,
-                "visit_drop_ring": visit_ring,
+                "target_agl_ft": ParameterValue(LaunchConfiguration("target_agl_ft"), value_type=float),
+                "hover_sec": ParameterValue(LaunchConfiguration("hover_sec"), value_type=float),
             }],
             output="screen",
         ),
@@ -106,13 +75,10 @@ def _launch_setup(context, *args, **kwargs):
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument("world", default_value="minecraft", description="minecraft or mars"),
+        DeclareLaunchArgument("world", default_value="organic", description="organic, minecraft, or mars"),
         DeclareLaunchArgument("gcs_host", default_value="auto"),
-        DeclareLaunchArgument("target_altitudes_ft", default_value="[10.0, 15.0, 20.0]"),
-        DeclareLaunchArgument("search_agl_ft", default_value="14.0"),
-        DeclareLaunchArgument("auto_execute", default_value="true"),
-        DeclareLaunchArgument("ceiling_is_local_agl", default_value="false"),
-        DeclareLaunchArgument("visit_drop_ring", default_value="true"),
+        DeclareLaunchArgument("target_agl_ft", default_value="10.0"),
+        DeclareLaunchArgument("hover_sec", default_value="5.0"),
         DeclareLaunchArgument("gz_args", default_value=""),
         OpaqueFunction(function=_launch_setup),
     ])

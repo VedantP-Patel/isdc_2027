@@ -29,8 +29,8 @@ test-ros:
 
 test-py:
 	python3 -m pytest $(CURDIR)/gcs/exporter/test_exporter.py -v
-	python3 $(CURDIR)/ros2_ws/src/sim_testbed/scripts/generate_sproscape_world.py --seed $(SEED) --out-sdf /tmp/isdc_world_check.sdf --out-yaml /tmp/isdc_world_check.yaml
-	rm -f /tmp/isdc_world_check.sdf /tmp/isdc_world_check.yaml
+	python3 $(CURDIR)/ros2_ws/src/sim_testbed/scripts/generate_mars_world.py --seed $(SEED) --out-sdf /tmp/isdc_world_check.sdf --out-yaml /tmp/isdc_world_check.yaml
+	rm -f /tmp/isdc_world_check.sdf /tmp/isdc_world_check.yaml /tmp/meshes/sproscape_terrain.stl
 
 test-gcs:
 	cd "/mnt/c/D Folder/Projects/isdc_2027_win" && /mnt/c/Windows/System32/cmd.exe /c "set \"PATH=C:\toolchains\cargo\bin;C:\msys64\mingw64\bin;%PATH%\" & set \"CARGO_HOME=C:\toolchains\cargo\" & set \"RUSTUP_HOME=C:\toolchains\rustup\" & cargo test --workspace" < /dev/null
@@ -38,7 +38,7 @@ test-gcs:
 test: test-ros test-py
 
 world:
-	python3 $(WS_DIR)/src/sim_testbed/scripts/generate_sproscape_world.py --seed $(SEED)
+	python3 $(WS_DIR)/src/sim_testbed/scripts/generate_mars_world.py --seed $(SEED)
 
 fmt:
 	@command -v clang-format >/dev/null && find $(WS_DIR)/src/mars_autonomy -name '*.cpp' -o -name '*.hpp' | xargs clang-format -i || echo "clang-format not installed; skipping C++ format"

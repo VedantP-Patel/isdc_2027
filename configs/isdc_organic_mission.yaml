@@ -1,0 +1,41 @@
+# Synchronized organic Sproscape Mission (seed=42)
+/**:
+  ros__parameters:
+    auto_execute: false
+    require_offboard_confirmation: true
+    fence_limit_ft: 25.0
+    max_auto_agl_ft: 23.0
+    altitude_warn_ft: 22.0
+    home_lat_deg: 12.8231
+    home_lon_deg: 77.5102
+    zone_lats_deg:
+    - 12.8231853
+    - 12.8231674
+    - 12.8230686
+    zone_lons_deg:
+    - 77.5103059
+    - 77.5100848
+    - 77.5103198
+    zone_target_agl_ft:
+    - 10.0
+    - 15.0
+    - 20.0
+    deploy_lat_deg: 12.8230443
+    deploy_lon_deg: 77.5102599
+    deploy_hover_agl_ft: 6.5
+    search_polygon_xy:
+    - -18.0
+    - -6.0
+    - 18.0
+    - -10.0
+    - 21.0
+    - 10.0
+    - 2.0
+    - 20.0
+    - -19.0
+    - 14.0
+    gcs_host: auto
+    gcs_mavlink_port: 14550
+    gcs_cam1_port: 5600
+    gcs_cam2_port: 5601
+    evidence_dir: /home/vedan/isdc_2027/evidence_out

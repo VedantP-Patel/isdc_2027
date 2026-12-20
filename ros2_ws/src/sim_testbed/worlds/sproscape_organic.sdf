@@ -1,0 +1,469 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <!-- Organic Non-Square Martian Sproscape (seed=42, home_z=1.50m, 8192 tris) -->
+  <world name="sproscape_mars">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.002</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+    <plugin filename="gz-sim-air-pressure-system" name="gz::sim::systems::AirPressure"/>
+
+    <scene>
+      <ambient>0.74 0.52 0.40 1</ambient>
+      <background>0.78 0.50 0.36 1</background>
+      <shadows>false</shadows>
+    </scene>
+
+    <light type="directional" name="mars_sun">
+      <cast_shadows>false</cast_shadows>
+      <pose>0 0 28 0.32 -0.38 0</pose>
+      <diffuse>0.98 0.90 0.80 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.38 0.28 -0.88</direction>
+    </light>
+
+    <model name="organic_mars_terrain">
+      <static>true</static>
+      <link name="terrain_link">
+        <collision name="terrain_col">
+          <geometry><mesh><uri>meshes/sproscape_terrain.stl</uri></mesh></geometry>
+        </collision>
+        <visual name="terrain_vis">
+          <geometry><mesh><uri>meshes/sproscape_terrain.stl</uri></mesh></geometry>
+          <material>
+            <ambient>0.55 0.28 0.17 1</ambient>
+            <diffuse>0.64 0.33 0.20 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="tilted_mars_rocks">
+      <static>true</static>
+      <link name="rock_0">
+        <pose>8.78 8.92 1.90 -0.03 -0.18 2.80</pose>
+        <collision name="rc_0"><geometry><box><size>0.37 0.51 1.18</size></box></geometry></collision>
+        <visual name="rv_0"><geometry><box><size>0.37 0.51 1.18</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_1">
+        <pose>-16.07 -3.03 2.16 -0.12 0.02 2.04</pose>
+        
+        <visual name="rv_1"><geometry><box><size>0.79 0.96 0.26</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_3">
+        <pose>-5.09 -4.11 1.56 -0.18 -0.07 3.01</pose>
+        <collision name="rc_3"><geometry><box><size>0.42 0.99 1.37</size></box></geometry></collision>
+        <visual name="rv_3"><geometry><box><size>0.42 0.99 1.37</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_5">
+        <pose>1.77 16.33 3.15 0.14 0.02 1.19</pose>
+        <collision name="rc_5"><geometry><box><size>0.81 1.00 1.32</size></box></geometry></collision>
+        <visual name="rv_5"><geometry><box><size>0.81 1.00 1.32</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_7">
+        <pose>-9.02 -0.77 2.63 -0.18 -0.12 0.25</pose>
+        <collision name="rc_7"><geometry><box><size>0.56 0.83 0.92</size></box></geometry></collision>
+        <visual name="rv_7"><geometry><box><size>0.56 0.83 0.92</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_8">
+        <pose>-4.04 -2.76 1.93 0.07 0.19 0.84</pose>
+        <collision name="rc_8"><geometry><box><size>0.81 0.48 1.60</size></box></geometry></collision>
+        <visual name="rv_8"><geometry><box><size>0.81 0.48 1.60</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_9">
+        <pose>-11.28 1.49 3.03 0.03 0.06 3.11</pose>
+        <collision name="rc_9"><geometry><box><size>0.86 0.98 1.69</size></box></geometry></collision>
+        <visual name="rv_9"><geometry><box><size>0.86 0.98 1.69</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_10">
+        <pose>-8.98 -7.20 2.73 -0.13 -0.10 0.99</pose>
+        
+        <visual name="rv_10"><geometry><box><size>1.06 1.01 0.34</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_11">
+        <pose>5.94 1.89 1.34 -0.10 -0.02 2.87</pose>
+        
+        <visual name="rv_11"><geometry><box><size>0.53 0.77 0.33</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_12">
+        <pose>3.46 14.45 2.58 0.22 -0.12 1.25</pose>
+        
+        <visual name="rv_12"><geometry><box><size>0.73 0.42 0.26</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_14">
+        <pose>10.72 2.55 2.05 0.22 -0.05 0.20</pose>
+        
+        <visual name="rv_14"><geometry><box><size>0.75 1.08 0.51</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_15">
+        <pose>-16.60 10.02 0.98 -0.10 0.02 2.14</pose>
+        
+        <visual name="rv_15"><geometry><box><size>0.83 0.43 0.38</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_16">
+        <pose>-1.12 15.85 2.80 0.00 -0.10 2.75</pose>
+        
+        <visual name="rv_16"><geometry><box><size>0.48 1.03 0.51</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_17">
+        <pose>-6.55 7.97 3.36 0.12 -0.15 1.91</pose>
+        
+        <visual name="rv_17"><geometry><box><size>0.75 0.93 0.41</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_18">
+        <pose>-16.98 0.10 2.05 0.17 0.19 0.06</pose>
+        
+        <visual name="rv_18"><geometry><box><size>0.97 0.58 0.27</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_19">
+        <pose>13.73 15.67 2.68 -0.19 -0.01 0.27</pose>
+        
+        <visual name="rv_19"><geometry><box><size>0.92 0.92 0.29</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_20">
+        <pose>-0.37 5.75 1.96 -0.03 0.16 0.83</pose>
+        
+        <visual name="rv_20"><geometry><box><size>0.51 0.75 0.47</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_21">
+        <pose>-9.96 -0.21 2.78 -0.03 0.07 3.12</pose>
+        
+        <visual name="rv_21"><geometry><box><size>0.74 0.44 0.32</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_22">
+        <pose>-5.17 6.71 3.55 -0.19 -0.12 0.72</pose>
+        
+        <visual name="rv_22"><geometry><box><size>0.82 0.52 0.52</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_23">
+        <pose>13.09 -6.23 1.80 -0.13 0.07 0.75</pose>
+        
+        <visual name="rv_23"><geometry><box><size>0.45 1.05 0.42</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_24">
+        <pose>-0.46 11.62 2.44 -0.18 -0.14 2.54</pose>
+        
+        <visual name="rv_24"><geometry><box><size>0.67 0.67 0.39</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_25">
+        <pose>8.52 8.83 1.62 -0.04 -0.18 3.09</pose>
+        
+        <visual name="rv_25"><geometry><box><size>0.60 1.00 0.32</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_26">
+        <pose>-10.34 3.22 2.88 -0.11 -0.10 1.32</pose>
+        
+        <visual name="rv_26"><geometry><box><size>1.04 0.68 0.51</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_27">
+        <pose>2.26 -6.74 0.92 0.21 0.15 3.14</pose>
+        
+        <visual name="rv_27"><geometry><box><size>1.04 0.99 0.30</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_29">
+        <pose>-2.96 -6.53 0.51 -0.10 0.21 1.19</pose>
+        
+        <visual name="rv_29"><geometry><box><size>0.94 0.69 0.38</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_30">
+        <pose>16.51 16.89 2.67 -0.15 0.10 1.75</pose>
+        
+        <visual name="rv_30"><geometry><box><size>0.57 1.08 0.42</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_31">
+        <pose>1.98 10.70 2.31 0.00 0.04 0.18</pose>
+        
+        <visual name="rv_31"><geometry><box><size>0.99 0.47 0.54</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_32">
+        <pose>-14.20 -3.35 2.26 -0.12 0.08 1.87</pose>
+        
+        <visual name="rv_32"><geometry><box><size>0.44 1.02 0.32</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_33">
+        <pose>3.81 7.48 1.62 0.01 0.04 1.32</pose>
+        
+        <visual name="rv_33"><geometry><box><size>1.05 0.50 0.46</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_34">
+        <pose>-8.65 1.89 1.41 -0.08 -0.09 2.11</pose>
+        
+        <visual name="rv_34"><geometry><box><size>0.91 0.40 0.39</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_35">
+        <pose>17.95 16.90 2.59 -0.10 -0.13 0.23</pose>
+        
+        <visual name="rv_35"><geometry><box><size>1.05 1.01 0.51</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_36">
+        <pose>-4.07 -4.06 0.90 0.05 0.09 2.62</pose>
+        
+        <visual name="rv_36"><geometry><box><size>1.09 0.84 0.25</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_37">
+        <pose>11.60 -0.52 2.12 -0.16 0.19 2.08</pose>
+        
+        <visual name="rv_37"><geometry><box><size>0.44 0.43 0.42</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_38">
+        <pose>-7.47 7.12 3.47 0.06 -0.13 2.25</pose>
+        
+        <visual name="rv_38"><geometry><box><size>0.55 0.72 0.52</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_41">
+        <pose>-16.88 11.28 0.89 0.11 -0.10 2.00</pose>
+        
+        <visual name="rv_41"><geometry><box><size>0.76 0.67 0.25</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_42">
+        <pose>-14.37 14.08 1.46 0.15 0.02 2.84</pose>
+        
+        <visual name="rv_42"><geometry><box><size>0.79 0.46 0.29</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_43">
+        <pose>-6.21 14.47 2.12 0.18 0.16 2.50</pose>
+        
+        <visual name="rv_43"><geometry><box><size>0.51 0.54 0.28</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_44">
+        <pose>10.30 14.10 1.25 -0.15 0.05 1.28</pose>
+        
+        <visual name="rv_44"><geometry><box><size>1.05 1.00 0.54</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_45">
+        <pose>11.38 14.04 1.11 -0.07 0.10 0.08</pose>
+        
+        <visual name="rv_45"><geometry><box><size>1.05 0.95 0.51</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_46">
+        <pose>11.38 -1.33 2.18 0.16 -0.17 2.47</pose>
+        
+        <visual name="rv_46"><geometry><box><size>0.99 0.52 0.49</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_48">
+        <pose>10.84 -2.31 2.23 -0.08 -0.14 0.07</pose>
+        
+        <visual name="rv_48"><geometry><box><size>1.00 1.08 0.33</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_49">
+        <pose>5.45 1.99 1.59 0.19 0.02 3.08</pose>
+        
+        <visual name="rv_49"><geometry><box><size>0.44 1.08 0.30</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_50">
+        <pose>16.69 -1.36 2.37 0.10 -0.03 0.34</pose>
+        
+        <visual name="rv_50"><geometry><box><size>0.59 0.80 0.40</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_51">
+        <pose>-3.52 6.41 3.18 -0.22 0.09 0.80</pose>
+        
+        <visual name="rv_51"><geometry><box><size>1.04 0.75 0.47</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_52">
+        <pose>8.97 8.77 1.65 0.07 -0.19 1.14</pose>
+        
+        <visual name="rv_52"><geometry><box><size>0.60 0.59 0.50</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_53">
+        <pose>8.19 -0.49 0.54 -0.04 -0.04 0.97</pose>
+        
+        <visual name="rv_53"><geometry><box><size>0.57 0.45 0.38</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_54">
+        <pose>15.91 8.93 1.30 -0.09 0.05 2.83</pose>
+        
+        <visual name="rv_54"><geometry><box><size>0.76 0.35 0.34</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_55">
+        <pose>-1.95 6.50 2.46 -0.03 -0.02 2.06</pose>
+        
+        <visual name="rv_55"><geometry><box><size>0.51 0.70 0.52</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_57">
+        <pose>-14.03 4.89 1.72 0.14 -0.07 1.99</pose>
+        
+        <visual name="rv_57"><geometry><box><size>0.91 0.85 0.32</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_58">
+        <pose>-10.03 -7.39 2.89 0.15 -0.01 0.77</pose>
+        
+        <visual name="rv_58"><geometry><box><size>0.40 0.66 0.44</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_59">
+        <pose>-10.19 9.41 2.28 0.07 -0.11 1.55</pose>
+        
+        <visual name="rv_59"><geometry><box><size>0.35 0.91 0.48</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_60">
+        <pose>-13.27 2.63 2.13 0.01 0.20 0.55</pose>
+        
+        <visual name="rv_60"><geometry><box><size>0.39 0.54 0.50</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_61">
+        <pose>-1.02 12.04 2.50 0.04 0.21 2.10</pose>
+        
+        <visual name="rv_61"><geometry><box><size>1.06 1.02 0.43</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_62">
+        <pose>8.17 4.62 1.70 0.17 0.02 2.61</pose>
+        
+        <visual name="rv_62"><geometry><box><size>0.91 0.71 0.33</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_63">
+        <pose>-8.35 7.94 3.00 0.06 0.01 2.40</pose>
+        
+        <visual name="rv_63"><geometry><box><size>0.56 0.41 0.34</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_64">
+        <pose>-7.49 -0.01 0.93 -0.12 -0.16 1.70</pose>
+        
+        <visual name="rv_64"><geometry><box><size>0.87 0.88 0.27</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_65">
+        <pose>-2.73 5.57 2.93 -0.04 -0.13 1.31</pose>
+        
+        <visual name="rv_65"><geometry><box><size>1.03 0.79 0.46</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_67">
+        <pose>-3.69 -7.85 1.70 0.16 0.11 1.10</pose>
+        
+        <visual name="rv_67"><geometry><box><size>1.07 0.66 0.47</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_68">
+        <pose>2.11 7.08 1.67 -0.03 -0.12 0.69</pose>
+        
+        <visual name="rv_68"><geometry><box><size>0.37 0.60 0.45</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_69">
+        <pose>-2.85 -3.87 0.91 0.05 -0.16 1.47</pose>
+        
+        <visual name="rv_69"><geometry><box><size>0.37 0.65 0.42</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_70">
+        <pose>-16.05 8.07 1.16 -0.20 -0.02 0.43</pose>
+        
+        <visual name="rv_70"><geometry><box><size>0.63 0.51 0.35</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_71">
+        <pose>9.64 1.48 2.28 -0.11 0.15 2.36</pose>
+        
+        <visual name="rv_71"><geometry><box><size>0.41 0.36 0.41</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_72">
+        <pose>18.00 0.75 2.20 0.07 0.12 2.04</pose>
+        
+        <visual name="rv_72"><geometry><box><size>0.92 1.06 0.31</size></box></geometry><material><ambient>0.24 0.19 0.17 1</ambient><diffuse>0.28 0.22 0.20 1</diffuse></material></visual>
+      </link>
+      <link name="rock_73">
+        <pose>-16.29 -4.19 2.18 0.03 0.07 0.40</pose>
+        
+        <visual name="rv_73"><geometry><box><size>0.51 0.87 0.48</size></box></geometry><material><ambient>0.58 0.31 0.17 1</ambient><diffuse>0.68 0.36 0.20 1</diffuse></material></visual>
+      </link>
+    </model>
+
+    <model name="home_pad">
+      <static>true</static>
+      <pose>0 0 1.520 0 0 0</pose>
+      <link name="pad_link">
+        <collision name="pad_col">
+          <geometry><box><size>1.6 1.6 0.04</size></box></geometry>
+        </collision>
+        <visual name="pad_vis">
+          <geometry><box><size>1.4 1.4 0.04</size></box></geometry>
+          <material><ambient>0.18 0.20 0.22 1</ambient><diffuse>0.22 0.25 0.28 1</diffuse></material>
+        </visual>
+        <visual name="pad_h_cross">
+          <pose>0 0 0.022 0 0 0</pose>
+          <geometry><box><size>0.12 0.55 0.005</size></box></geometry>
+          <material><ambient>0.95 0.85 0.1 1</ambient><diffuse>0.95 0.85 0.1 1</diffuse></material>
+        </visual>
+        <visual name="pad_h_left">
+          <pose>0 0.24 0.022 0 0 0</pose>
+          <geometry><box><size>0.55 0.10 0.005</size></box></geometry>
+          <material><ambient>0.95 0.85 0.1 1</ambient><diffuse>0.95 0.85 0.1 1</diffuse></material>
+        </visual>
+        <visual name="pad_h_right">
+          <pose>0 -0.24 0.022 0 0 0</pose>
+          <geometry><box><size>0.55 0.10 0.005</size></box></geometry>
+          <material><ambient>0.95 0.85 0.1 1</ambient><diffuse>0.95 0.85 0.1 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="zone1_orange_cone">
+      <static>true</static>
+      <pose>11.50 9.50 1.284 0 0 0</pose>
+      <link name="cone_link">
+        <visual name="base">
+          <pose>0 0 -0.10 0 0 0</pose>
+          <geometry><box><size>0.28 0.28 0.03</size></box></geometry>
+          <material><ambient>0.95 0.38 0.02 1</ambient><diffuse>0.98 0.42 0.04 1</diffuse></material>
+        </visual>
+        <visual name="cone_body">
+          <geometry><cylinder><radius>0.095</radius><length>0.23</length></cylinder></geometry>
+          <material><ambient>0.98 0.38 0.02 1</ambient><diffuse>1.0 0.45 0.05 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="zone2_orange_cone">
+      <static>true</static>
+      <pose>-12.50 7.50 1.681 0 0 0</pose>
+      <link name="cone_link">
+        <visual name="base">
+          <pose>0 0 -0.10 0 0 0</pose>
+          <geometry><box><size>0.28 0.28 0.03</size></box></geometry>
+          <material><ambient>0.95 0.38 0.02 1</ambient><diffuse>0.98 0.42 0.04 1</diffuse></material>
+        </visual>
+        <visual name="cone_body">
+          <geometry><cylinder><radius>0.095</radius><length>0.23</length></cylinder></geometry>
+          <material><ambient>0.98 0.38 0.02 1</ambient><diffuse>1.0 0.45 0.05 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+    <model name="zone3_orange_cone">
+      <static>true</static>
+      <pose>13.00 -3.50 1.896 0 0 0</pose>
+      <link name="cone_link">
+        <visual name="base">
+          <pose>0 0 -0.10 0 0 0</pose>
+          <geometry><box><size>0.28 0.28 0.03</size></box></geometry>
+          <material><ambient>0.95 0.38 0.02 1</ambient><diffuse>0.98 0.42 0.04 1</diffuse></material>
+        </visual>
+        <visual name="cone_body">
+          <geometry><cylinder><radius>0.095</radius><length>0.23</length></cylinder></geometry>
+          <material><ambient>0.98 0.38 0.02 1</ambient><diffuse>1.0 0.45 0.05 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="site4_drop_ring">
+      <static>true</static>
+      <pose>6.50 -6.20 2.214 0 0 0</pose>
+      <link name="ring_link">
+        <visual name="outer_ring">
+          <geometry><cylinder><radius>0.30</radius><length>0.03</length></cylinder></geometry>
+          <material><ambient>0.95 0.96 0.98 1</ambient><diffuse>0.98 0.98 1.0 1</diffuse></material>
+        </visual>
+        <visual name="inner_crater">
+          <pose>0 0 0.005 0 0 0</pose>
+          <geometry><cylinder><radius>0.15</radius><length>0.032</length></cylinder></geometry>
+          <material><ambient>0.25 0.14 0.10 1</ambient><diffuse>0.30 0.16 0.12 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <include>
+      <uri>model://isdc_drone</uri>
+      <pose>0 0 1.680 0 0 0</pose>
+    </include>
+  </world>
+</sdf>

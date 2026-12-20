@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Fixed-capacity world-frame temporal persistence tracker for field markers.
 
-#ifndef MARS_AUTONOMY__CORE__TRACK_TABLE_HPP_
-#define MARS_AUTONOMY__CORE__TRACK_TABLE_HPP_
+#ifndef MARS_AUTONOMY__CORE__MARKER_TRACKER_HPP_
+#define MARS_AUTONOMY__CORE__MARKER_TRACKER_HPP_
 
 #include <algorithm>
 #include <array>
@@ -111,4 +111,4 @@ private:
 
 }  // namespace mars_autonomy::core
 
-#endif  // MARS_AUTONOMY__CORE__TRACK_TABLE_HPP_
+#endif  // MARS_AUTONOMY__CORE__MARKER_TRACKER_HPP_

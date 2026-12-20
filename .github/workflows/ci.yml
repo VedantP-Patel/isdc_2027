@@ -40,7 +40,7 @@ jobs:
       - name: Run Python Exporter & World Generator Checks
         run: |
           python3 -m pytest gcs/exporter/test_exporter.py -v
-          python3 ros2_ws/src/sim_testbed/scripts/generate_sproscape_world.py \
+          python3 ros2_ws/src/sim_testbed/scripts/generate_mars_world.py \
             --seed 42 --out-sdf /tmp/ci_world.sdf --out-yaml /tmp/ci_world.yaml
 
   gcs-rust:

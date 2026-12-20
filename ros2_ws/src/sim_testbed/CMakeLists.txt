@@ -19,8 +19,8 @@ endif()
 install(TARGETS sim_twist_relay DESTINATION lib/${PROJECT_NAME})
 
 install(PROGRAMS
-  scripts/generate_sproscape_world.py
-  scripts/isdc_gcs_bridge.py
+  scripts/generate_mars_world.py
+  scripts/gcs_telemetry_bridge.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

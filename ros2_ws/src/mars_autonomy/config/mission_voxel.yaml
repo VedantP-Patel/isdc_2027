@@ -1,5 +1,5 @@
-# Stage 2 Autonomous Marker Finder & Vision Parameters (Pi 4B / Pi 5 + Gazebo)
-marker_detector_node:
+# Voxel Martian Sproscape Mission Profile (Pi 4B / Pi 5 + Gazebo)
+perception_node:
   ros__parameters:
     min_cone_r: 160
     min_cone_rg_diff: 60
@@ -9,7 +9,7 @@ marker_detector_node:
     min_hits_confirm: 3
     enable_front_cue: true
 
-stage2_autonomous_finder:
+mission_node:
   ros__parameters:
     auto_execute: false
     search_agl_ft: 14.0
@@ -18,10 +18,12 @@ stage2_autonomous_finder:
     min_belly_clearance_ft: 5.0
     min_sample_agl_ft: 4.0
     ceiling_is_local_agl: false
-    search_half_span_m: 21.0
     lane_spacing_m: 4.2
+    boundary_margin_m: 1.5
     cruise_speed_mps: 2.2
+    avoid_lat_mps: 1.25
     dedup_radius_m: 2.8
     center_tol_m: 0.30
     sample_hold_sec: 3.0
     visit_drop_ring: true
+    search_polygon_xy: [-21.0, -21.0, 21.0, -21.0, 21.0, 21.0, -21.0, 21.0]

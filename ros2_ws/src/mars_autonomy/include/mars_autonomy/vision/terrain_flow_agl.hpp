@@ -1,9 +1,10 @@
 // Copyright 2026 Vedant Patel
 // SPDX-License-Identifier: Apache-2.0
-// Zero-allocation 16-point sparse PyrLK optical-flow terrain elevation & true-AGL estimator.
+// Signed 16-point downward PyrLK optical-flow terrain elevation & true-AGL estimator.
+// Supports non-zero home_z and negative valleys below takeoff elevation.
 
-#ifndef MARS_AUTONOMY__VISION__TERRAIN_FLOW_ESTIMATOR_HPP_
-#define MARS_AUTONOMY__VISION__TERRAIN_FLOW_ESTIMATOR_HPP_
+#ifndef MARS_AUTONOMY__VISION__TERRAIN_FLOW_AGL_HPP_
+#define MARS_AUTONOMY__VISION__TERRAIN_FLOW_AGL_HPP_
 
 #include <algorithm>
 #include <cmath>
@@ -17,7 +18,7 @@
 namespace mars_autonomy::vision
 {
 
-/// Tracks local terrain elevation (terrain_z_m) without LiDAR using a 4x4 downward PyrLK grid.
+/// Tracks signed terrain elevation relative to home_z using a 4x4 downward PyrLK grid.
 class TerrainFlowEstimator
 {
 public:
@@ -42,12 +43,14 @@ public:
     cv::Mat & curr_gray,
     double stamp_sec,
     bool active_flight,
+    double home_z_m,
     double odom_z_m,
     double v_xy_mps,
     double yaw_rate_rps)
   {
+    const double rel_z = odom_z_m - home_z_m;
     const double fx = static_cast<double>(work_w_) / (2.0 * std::tan(hfov_rad_ * 0.5));
-    if (has_prev_ && active_flight && odom_z_m > 0.8 && v_xy_mps >= 0.40 && yaw_rate_rps < 0.35) {
+    if (has_prev_ && active_flight && v_xy_mps >= 0.40 && yaw_rate_rps < 0.35) {
       const double dt = stamp_sec - prev_stamp_sec_;
       if (dt > 0.03 && dt < 0.35) {
         cv::buildOpticalFlowPyramid(curr_gray, pyr_curr_, cv::Size(15, 15), 2, false);
@@ -65,9 +68,9 @@ public:
           const double med_px = std::hypot(medianVal(flow_du_), medianVal(flow_dv_));
           if (med_px > 0.8 && med_px < 45.0) {
             const double h_flow = (fx * v_xy_mps * dt) / med_px;
-            if (h_flow > 0.45 && h_flow < 10.0) {
-              const double z_meas = std::clamp(
-                odom_z_m - h_flow, 0.0, std::max(0.0, odom_z_m - 0.35));
+            if (h_flow > 0.45 && h_flow < 12.0) {
+              // Signed terrain elevation relative to home_z (negative in valleys below launchpad)
+              const double z_meas = std::clamp(rel_z - h_flow, -8.0, rel_z - 0.35);
               terrain_z_m_ = terrain_z_m_ * 0.72 + z_meas * 0.28;
               confidence_ = std::min(
                 1.0, confidence_ * 0.7 + 0.3 * (static_cast<double>(flow_du_.size()) / 12.0));
@@ -127,4 +130,4 @@ private:
 
 }  // namespace mars_autonomy::vision
 
-#endif  // MARS_AUTONOMY__VISION__TERRAIN_FLOW_ESTIMATOR_HPP_
+#endif  // MARS_AUTONOMY__VISION__TERRAIN_FLOW_AGL_HPP_
