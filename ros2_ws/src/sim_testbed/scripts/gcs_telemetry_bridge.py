@@ -116,12 +116,14 @@ class IsdcGcsBridge(Node):
 
         raw_host = str(self.get_parameter("gcs_host").value).strip()
         if raw_host.lower() in ("auto", ""):
-            self.gcs_targets = ["127.0.0.1"]
             wsl_host = detect_wsl_windows_host()
+            self.gcs_targets = ["127.0.0.1"]
             if wsl_host and wsl_host not in self.gcs_targets:
                 self.gcs_targets.append(wsl_host)
+            self.cam_targets = [wsl_host] if wsl_host else ["127.0.0.1"]
         else:
             self.gcs_targets = [raw_host]
+            self.cam_targets = [raw_host]
         self.mav_port = int(self.get_parameter("gcs_mavlink_port").value)
         self.cam1_port = int(self.get_parameter("gcs_cam1_port").value)
         self.cam2_port = int(self.get_parameter("gcs_cam2_port").value)
@@ -133,6 +135,7 @@ class IsdcGcsBridge(Node):
         self.mav_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.mav_sock.setblocking(False)
         self.cam_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.cam_sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1024 * 1024)
 
         self.t0 = time.monotonic()
         self.mav_seq = 0
@@ -338,21 +341,23 @@ class IsdcGcsBridge(Node):
             bgr = arr.reshape(h, w, 3)
         else:
             return
-        ok, jpg = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 58])
+        ok, jpg = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 55])
         if not ok:
             return
         raw = jpg.tobytes()
         seq = self.cam_seqs[cam_id] = (self.cam_seqs[cam_id] + 1) & 0xFFFFFFFF
-        chunk_sz = 1180
+        chunk_sz = 1380
         total = max(1, (len(raw) + chunk_sz - 1) // chunk_sz)
         for idx in range(total):
             part = raw[idx * chunk_sz:(idx + 1) * chunk_sz]
             pkt = struct.pack("<4sIHH", b"ISDC", seq, idx, total) + part
-            for host in self.gcs_targets:
+            for host in self.cam_targets:
                 try:
                     self.cam_sock.sendto(pkt, (host, port))
                 except OSError:
                     break
+            if (idx & 7) == 7:
+                time.sleep(0.00015)
 
     def _front_img_cb(self, msg: Image) -> None:
         self._stream_image(msg, 0, self.cam1_port)
