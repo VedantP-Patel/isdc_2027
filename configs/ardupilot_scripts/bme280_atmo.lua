@@ -1,17 +1,20 @@
 -- ArduPilot Humidity-Only Coexistence Lua Driver for Bosch BME280 (External I2C)
 -- Keeps native Barometer 1 (#29) and Barometer 2 (#137 via BARO_PROBE_EXT=2) active in ArduPilot
--- for Pressure and Temperature, while Lua reads only Humidity + t_fine and broadcasts
--- hum_pct and bme_chip (0x60=BME280, 0x58=BMP280 -> 100%, 0=not found) via NAMED_VALUE_FLOAT (#251).
+-- for Pressure and Temperature, while Lua reads Humidity + t_fine and broadcasts:
+--   1) Native MAVLink HYGROMETER_SENSOR (#12920, id=0 -> Mission Planner hygrohumi1/hygrotemp1)
+--   2) NAMED_VALUE_FLOAT hum_pct & bme_chip (0x60=BME280, 0x58=BMP280 -> 100%, 0=not found)
 -- Uses 1 cached I2C handle per bus (<= 4 total, respecting SCRIPTING_MAX_NUM_I2C_DEVICE=4) + set_address().
 
 local POLL_MS = 1000
 local SCAN_BUSES = { 0, 1, 2, 3 }
 local SCAN_ADDRS = { 0x76, 0x77 }
+local MSG_HYGROMETER_SENSOR = 12920
 
 local bus_handles = {}
 local dev = nil
 local chip_id = 0
 local cal = {}
+local mav_inited = false
 
 local function to_s8(v)
     return (v >= 128) and (v - 256) or v
@@ -85,6 +88,27 @@ local function ensure_humidity_enabled()
     end
 end
 
+local function send_hygrometer(temp_c, hum_pct)
+    if not (mavlink and mavlink.send_chan and string and string.pack) then
+        return
+    end
+    if not mav_inited then
+        mav_inited = true
+        if mavlink.init then
+            pcall(mavlink.init, mavlink, 1, 1)
+        end
+    end
+    local t_cdeg = math.floor(temp_c * 100.0 + 0.5)
+    local h_cper = math.floor(hum_pct * 100.0 + 0.5)
+    if t_cdeg < -32768 then t_cdeg = -32768 elseif t_cdeg > 32767 then t_cdeg = 32767 end
+    if h_cper < 0 then h_cper = 0 elseif h_cper > 10000 then h_cper = 10000 end
+    -- HYGROMETER_SENSOR (#12920): int16 temperature(cdegC), uint16 humidity(c%), uint8 id
+    local payload = string.pack("<i2I2B", t_cdeg, h_cper, 0)
+    for ch = 0, 3 do
+        pcall(mavlink.send_chan, mavlink, ch, MSG_HYGROMETER_SENSOR, payload)
+    end
+end
+
 local function get_cached_bus_dev(bus)
     if bus_handles[bus] == false then
         return nil
@@ -118,9 +142,9 @@ local function probe_bme280()
                         ensure_humidity_enabled()
                         gcs:send_named_float("bme_chip", chip_id)
                         if chip_id == 0x60 then
-                            gcs:send_text(6, string.format("BME280 (0x60) RH active on bus %d 0x%02X (Baro2 intact)", bus, addr))
+                            gcs:send_text(6, string.format("BME280 (0x60) RH + #12920 active bus %d 0x%02X", bus, addr))
                         else
-                            gcs:send_text(4, string.format("BMP280 (0x58) on bus %d 0x%02X - NO RH hardware, sending 100%%", bus, addr))
+                            gcs:send_text(4, string.format("BMP280 (0x58) bus %d 0x%02X - NO RH hardware, sending 100%%", bus, addr))
                         end
                         return true
                     end
@@ -145,7 +169,9 @@ local function update()
     gcs:send_named_float("bme_chip", chip_id)
     if chip_id ~= 0x60 then
         -- BMP280 (0x58) has no humidity sensor silicon: publish 100% sentinel
+        local bt = (baro and baro.get_temperature) and (baro:get_temperature(1) or baro:get_temperature(0) or 25.0) or 25.0
         gcs:send_named_float("hum_pct", 100.0)
+        send_hygrometer(bt, 100.0)
         return update, POLL_MS
     end
 
@@ -164,6 +190,7 @@ local function update()
     local var1 = (adc_T / 16384.0 - cal.T1 / 1024.0) * cal.T2
     local d_t = (adc_T / 131072.0 - cal.T1 / 8192.0)
     local t_fine = var1 + (d_t * d_t) * cal.T3
+    local temp_c = t_fine / 5120.0
 
     local adc_H = h_msb * 256 + h_lsb
     local h = t_fine - 76800.0
@@ -172,7 +199,9 @@ local function update()
     h = h * (1.0 - cal.H1 * h / 524288.0)
     if h < 0.0 then h = 0.0 end
     if h > 99.9 then h = 99.9 end
+
     gcs:send_named_float("hum_pct", h)
+    send_hygrometer(temp_c, h)
 
     return update, POLL_MS
 end

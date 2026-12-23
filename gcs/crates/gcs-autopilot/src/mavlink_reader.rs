@@ -485,6 +485,7 @@ pub struct MavlinkUdpReader {
     pub baro1_press_temp: Option<(f32, f32)>,
     pub baro2_press_temp: Option<(f32, f32)>,
     pub bme_chip_id: Option<u8>,
+    pub hygrometer_rx_count: u64,
     pub rangefinder_m: f32,
     pub r_int_ohm: f32,
     pub link_latency_ms: f32,
@@ -656,6 +657,7 @@ impl MavlinkUdpReader {
             baro1_press_temp: None,
             baro2_press_temp: None,
             bme_chip_id: None,
+            hygrometer_rx_count: 0,
             rangefinder_m: 0.0,
             r_int_ohm: 0.025,
             link_latency_ms: 0.0,
@@ -1613,6 +1615,7 @@ impl MavlinkUdpReader {
                 );
             }
             MavMessage::HYGROMETER_SENSOR(hs) => {
+                self.hygrometer_rx_count += 1;
                 let temp_c = hs.temperature as f32 * 0.01;
                 let hum_pct = hs.humidity as f32 * 0.01;
                 let now = Instant::now();
