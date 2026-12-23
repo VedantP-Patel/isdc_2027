@@ -498,7 +498,8 @@ pub struct MavlinkUdpReader {
     last_stream_rx_at: Option<Instant>,
     last_named_agl_at: Option<Instant>,
     last_ext_atmo_at: Option<Instant>,
-    last_ext_hygro_at: Option<Instant>,
+    last_ext_temp_at: Option<Instant>,
+    last_ext_hum_at: Option<Instant>,
     last_rangefinder_at: Option<Instant>,
     last_rel_alt_at: Option<Instant>,
     last_gps_vel_at: Option<Instant>,
@@ -668,7 +669,8 @@ impl MavlinkUdpReader {
             last_stream_rx_at: None,
             last_named_agl_at: None,
             last_ext_atmo_at: None,
-            last_ext_hygro_at: None,
+            last_ext_temp_at: None,
+            last_ext_hum_at: None,
             last_rangefinder_at: None,
             last_rel_alt_at: None,
             last_gps_vel_at: None,
@@ -1558,14 +1560,18 @@ impl MavlinkUdpReader {
                     self.baro2_press_temp = Some((sp.press_abs, temp_c));
                     self.last_ext_atmo_at = Some(Instant::now());
                     telem.esp_pressure_hpa = Some(sp.press_abs);
-                    let hygro_fresh = self
-                        .last_ext_hygro_at
+                    let ext_temp_fresh = self
+                        .last_ext_temp_at
                         .map(|t| t.elapsed() < Duration::from_secs(5))
                         .unwrap_or(false);
-                    if !hygro_fresh {
-                        if (-60.0..=100.0).contains(&temp_c) {
-                            telem.esp_temp_c = Some(temp_c);
-                        }
+                    if !ext_temp_fresh && (-60.0..=100.0).contains(&temp_c) {
+                        telem.esp_temp_c = Some(temp_c);
+                    }
+                    let ext_hum_fresh = self
+                        .last_ext_hum_at
+                        .map(|t| t.elapsed() < Duration::from_secs(5))
+                        .unwrap_or(false);
+                    if !ext_hum_fresh {
                         // Native AP_Baro_BMP280 lacks humidity sensor registers: publish 100% sentinel
                         telem.esp_humidity_pct = Some(100.0);
                     }
@@ -1584,14 +1590,18 @@ impl MavlinkUdpReader {
                     self.baro2_press_temp = Some((sp.press_abs, temp_c));
                     self.last_ext_atmo_at = Some(Instant::now());
                     telem.esp_pressure_hpa = Some(sp.press_abs);
-                    let hygro_fresh = self
-                        .last_ext_hygro_at
+                    let ext_temp_fresh = self
+                        .last_ext_temp_at
                         .map(|t| t.elapsed() < Duration::from_secs(5))
                         .unwrap_or(false);
-                    if !hygro_fresh {
-                        if (-60.0..=100.0).contains(&temp_c) {
-                            telem.esp_temp_c = Some(temp_c);
-                        }
+                    if !ext_temp_fresh && (-60.0..=100.0).contains(&temp_c) {
+                        telem.esp_temp_c = Some(temp_c);
+                    }
+                    let ext_hum_fresh = self
+                        .last_ext_hum_at
+                        .map(|t| t.elapsed() < Duration::from_secs(5))
+                        .unwrap_or(false);
+                    if !ext_hum_fresh {
                         telem.esp_humidity_pct = Some(100.0);
                     }
                 }
@@ -1609,12 +1619,12 @@ impl MavlinkUdpReader {
                 if hs.temperature != i16::MAX && (-60.0..=100.0).contains(&temp_c) {
                     telem.esp_temp_c = Some(temp_c);
                     self.last_ext_atmo_at = Some(now);
-                    self.last_ext_hygro_at = Some(now);
+                    self.last_ext_temp_at = Some(now);
                 }
                 if hs.humidity != u16::MAX && (0.0..=100.0).contains(&hum_pct) {
                     telem.esp_humidity_pct = Some(hum_pct);
                     self.last_ext_atmo_at = Some(now);
-                    self.last_ext_hygro_at = Some(now);
+                    self.last_ext_hum_at = Some(now);
                 }
                 self.record_msg_stat(
                     "HYGROMETER_SENSOR",
@@ -1637,18 +1647,16 @@ impl MavlinkUdpReader {
                 match key.as_str() {
                     "bme_chip" if nv.value.is_finite() => {
                         self.bme_chip_id = Some(nv.value.round().clamp(0.0, 255.0) as u8);
-                        self.last_ext_atmo_at = Some(now);
-                        self.last_ext_hygro_at = Some(now);
                     }
                     "temp_c" if nv.value.is_finite() => {
                         telem.esp_temp_c = Some(nv.value);
                         self.last_ext_atmo_at = Some(now);
-                        self.last_ext_hygro_at = Some(now);
+                        self.last_ext_temp_at = Some(now);
                     }
                     "hum_pct" if nv.value.is_finite() => {
                         telem.esp_humidity_pct = Some(nv.value.clamp(0.0, 100.0));
                         self.last_ext_atmo_at = Some(now);
-                        self.last_ext_hygro_at = Some(now);
+                        self.last_ext_hum_at = Some(now);
                     }
                     "press_hpa" if nv.value.is_finite() => {
                         telem.esp_pressure_hpa = Some(nv.value);
@@ -2743,15 +2751,15 @@ impl MavlinkUdpReader {
                     );
                     return;
                 }
-                // Atomic commit: enable Lua scripting & disable C++ BMP280 only after 100% file verification
+                // Atomic commit: keep native Baro2 active (BARO_PROBE_EXT=2) + enable Lua humidity script
                 let mode = self.ftp_mode;
                 let _ = self.send_param_set(mode, "SCR_ENABLE", 1.0);
-                let _ = self.send_param_set(mode, "BARO_PROBE_EXT", 0.0);
+                let _ = self.send_param_set(mode, "BARO_PROBE_EXT", 2.0);
                 self.ftp_stage = MavFtpStage::Idle;
                 self.ftp_status.active = false;
                 self.ftp_status.completed = true;
                 self.ftp_status.stage = format!(
-                    "Uploaded {} B -> APM/scripts/bme280_atmo.lua & set SCR_ENABLE=1, BARO_PROBE_EXT=0. Reboot FC!",
+                    "Uploaded {} B -> APM/scripts/bme280_atmo.lua & set SCR_ENABLE=1, BARO_PROBE_EXT=2. Reboot FC!",
                     self.ftp_payload_bytes.len()
                 );
             }
@@ -3287,10 +3295,55 @@ mod tests {
         assert!((telem.esp_temp_c.unwrap() - 24.90).abs() < 1e-3);
         assert_eq!(reader.baro1_press_temp, Some((909.00, 39.0)));
 
-        // 4. Native SCALED_PRESSURE2 without HYGROMETER defaults humidity to 100% sentinel
+        // 4. Native Baro2 (#137) + Lua Humidity coexistence: Baro2 supplies P & T while Lua adds hum_pct + bme_chip!
         let mut r2 = MavlinkUdpReader::bind(0);
         let mut t2 = NormalizedTelemetry::default();
+        let make_nv = |key_bytes: &[u8], val: f32| {
+            let mut key = [0u8; 10];
+            for (i, &b) in key_bytes.iter().enumerate().take(10) {
+                key[i] = b;
+            }
+            MavMessage::NAMED_VALUE_FLOAT(mavlink::ardupilotmega::NAMED_VALUE_FLOAT_DATA {
+                time_boot_ms: 50,
+                value: val,
+                name: key,
+            })
+        };
         r2.handle_decoded_msg(
+            2,
+            hdr,
+            make_nv(b"bme_chip", 96.0),
+            ActiveReplyPath::Serial,
+            &mut t2,
+        );
+        r2.handle_decoded_msg(
+            2,
+            hdr,
+            make_nv(b"hum_pct", 55.2),
+            ActiveReplyPath::Serial,
+            &mut t2,
+        );
+        r2.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::SCALED_PRESSURE2(mavlink::ardupilotmega::SCALED_PRESSURE2_DATA {
+                time_boot_ms: 60,
+                press_abs: 1013.7,
+                press_diff: 0.0,
+                temperature: 2600,
+            }),
+            ActiveReplyPath::Serial,
+            &mut t2,
+        );
+        assert_eq!(r2.bme_chip_id, Some(0x60));
+        assert!((t2.esp_pressure_hpa.unwrap() - 1013.7).abs() < 1e-3);
+        assert!((t2.esp_temp_c.unwrap() - 26.0).abs() < 1e-3);
+        assert!((t2.esp_humidity_pct.unwrap() - 55.2).abs() < 1e-3);
+
+        // Native Baro2 WITHOUT Lua defaults humidity to 100% sentinel
+        let mut r3 = MavlinkUdpReader::bind(0);
+        let mut t3 = NormalizedTelemetry::default();
+        r3.handle_decoded_msg(
             2,
             hdr,
             MavMessage::SCALED_PRESSURE2(mavlink::ardupilotmega::SCALED_PRESSURE2_DATA {
@@ -3300,9 +3353,9 @@ mod tests {
                 temperature: 2600,
             }),
             ActiveReplyPath::Serial,
-            &mut t2,
+            &mut t3,
         );
-        assert_eq!(t2.esp_humidity_pct, Some(100.0));
+        assert_eq!(t3.esp_humidity_pct, Some(100.0));
     }
 
     #[test]

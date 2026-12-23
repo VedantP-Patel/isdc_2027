@@ -200,7 +200,9 @@ fn run_headless_bme280_deploy(cli: &Cli) -> i32 {
                 }
             }
             if mav2.bme_chip_id.is_some()
-                && (t2.esp_temp_c.is_some() || t2.esp_pressure_hpa.is_some())
+                && mav2.baro1_press_temp.is_some()
+                && mav2.baro2_press_temp.is_some()
+                && t2.esp_humidity_pct.is_some()
                 && listen.elapsed() > Duration::from_secs(3)
             {
                 break;
@@ -208,8 +210,10 @@ fn run_headless_bme280_deploy(cli: &Cli) -> i32 {
             std::thread::sleep(Duration::from_millis(20));
         }
         println!(
-            "[LIVE] bme_chip=0x{:02X} temp_c={:?} press_hpa={:?} hum_pct={:?}",
+            "[LIVE] bme_chip=0x{:02X} baro1={:?} baro2={:?} temp_c={:?} press_hpa={:?} hum_pct={:?}",
             mav2.bme_chip_id.unwrap_or(0),
+            mav2.baro1_press_temp,
+            mav2.baro2_press_temp,
             t2.esp_temp_c,
             t2.esp_pressure_hpa,
             t2.esp_humidity_pct
