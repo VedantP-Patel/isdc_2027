@@ -6,5 +6,6 @@ edition.workspace = true
 [dependencies]
 gcs-protocol = { path = "../gcs-protocol" }
 mavlink = { version = "0.13", default-features = false, features = ["ardupilotmega", "common", "std"] }
+serialport.workspace = true
 serde.workspace = true
 thiserror.workspace = true

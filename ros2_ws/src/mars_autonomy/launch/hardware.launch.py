@@ -1,10 +1,125 @@
+import glob
 import os
+import select
+import socket
+import termios
+import time
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction, SetEnvironmentVariable
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+
+_PROBE_BAUDS = [
+    (921600, getattr(termios, "B921600", termios.B115200)),
+    (115200, termios.B115200),
+    (57600, termios.B57600),
+    (460800, getattr(termios, "B460800", termios.B115200)),
+    (230400, getattr(termios, "B230400", termios.B115200)),
+    (38400, termios.B38400),
+    (19200, termios.B19200),
+    (9600, termios.B9600),
+]
+
+
+def _sniff_mavlink(dev_path: str, baud_const: int, wait_s: float = 0.35) -> bool:
+    """Return True if raw MAVLink v1 (0xFE) or v2 (0xFD) bytes arrive on dev_path."""
+    fd = None
+    try:
+        fd = os.open(dev_path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        attrs = termios.tcgetattr(fd)
+        attrs[0] = 0
+        attrs[1] = 0
+        attrs[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+        attrs[3] = 0
+        attrs[4] = baud_const
+        attrs[5] = baud_const
+        termios.tcsetattr(fd, termios.TCSANOW, attrs)
+        termios.tcflush(fd, termios.TCIFLUSH)
+        deadline = time.monotonic() + wait_s
+        while time.monotonic() < deadline:
+            r, _, _ = select.select([fd], [], [], max(0.02, deadline - time.monotonic()))
+            if fd in r:
+                chunk = os.read(fd, 256)
+                if b"\xfd" in chunk or b"\xfe" in chunk:
+                    return True
+    except OSError:
+        return False
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+    return False
+
+
+def _candidate_devices() -> list:
+    seen = set()
+    devs = []
+    for pattern in (
+        "/dev/serial/by-id/*",
+        "/dev/ttyACM*",
+        "/dev/ttyUSB*",
+        "/dev/serial0",
+        "/dev/ttyAMA*",
+        "/dev/ttyS0",
+    ):
+        for p in sorted(glob.glob(pattern)):
+            real = os.path.realpath(p)
+            if real not in seen and os.path.exists(real):
+                seen.add(real)
+                devs.append(p)
+    return devs
+
+
+def _default_baud_for_dev(dev: str) -> int:
+    low = dev.lower()
+    if "ttyacm" in low or "ardupilot" in low or "pixhawk" in low or "cube" in low:
+        return 115200
+    if "ttyusb" in low:
+        return 57600
+    return 921600
+
+
+def _resolve_fcu_url(raw_url: str, raw_baud: str) -> str:
+    url = raw_url.strip()
+    baud_req = raw_baud.strip().lower()
+    if url and url.lower() != "auto":
+        if "://" not in url and ":" not in url:
+            b = int(baud_req) if baud_req.isdigit() else _default_baud_for_dev(url)
+            return f"{url}:{b}"
+        return url
+
+    devs = _candidate_devices()
+    if baud_req.isdigit():
+        target_b = int(baud_req)
+        matching_pair = [p for p in _PROBE_BAUDS if p[0] == target_b]
+        if matching_pair:
+            for d in devs:
+                if _sniff_mavlink(d, matching_pair[0][1]):
+                    return f"{d}:{target_b}"
+        if devs:
+            return f"{devs[0]}:{target_b}"
+        return "/dev/serial0:921600"
+
+    # Auto-baud probe across detected Pi USB-C ACM / SiK USB / GPIO UARTs
+    for d in devs:
+        for baud_val, baud_const in _PROBE_BAUDS[:5]:
+            if _sniff_mavlink(d, baud_const):
+                return f"{d}:{baud_val}"
+
+    # Check local mavlink-router TCP port (:5760) if running on the Pi
+    try:
+        with socket.create_connection(("127.0.0.1", 5760), timeout=0.2):
+            return "tcp://127.0.0.1:5760"
+    except OSError:
+        pass
+
+    if devs:
+        return f"{devs[0]}:{_default_baud_for_dev(devs[0])}"
+    return "/dev/serial0:921600"
 
 
 def _launch_setup(context, *args, **kwargs):
@@ -19,12 +134,27 @@ def _launch_setup(context, *args, **kwargs):
     with_gcs_bridge = LaunchConfiguration("with_gcs_bridge").perform(context).strip().lower() in ("1", "true", "yes")
     use_servo = LaunchConfiguration("use_mavros_servo").perform(context).strip().lower() in ("1", "true", "yes")
 
+    fcu_url = _resolve_fcu_url(
+        LaunchConfiguration("fcu_url").perform(context),
+        LaunchConfiguration("fcu_baud").perform(context),
+    )
+    fcu_protocol = LaunchConfiguration("fcu_protocol").perform(context).strip() or "v2.0"
+    gcs_url = LaunchConfiguration("gcs_url").perform(context).strip()
+    telemetry_hz = float(LaunchConfiguration("telemetry_hz").perform(context) or 10.0)
+    cam_fps = float(LaunchConfiguration("cam_fps").perform(context) or 15.0)
+    jpeg_quality = int(LaunchConfiguration("jpeg_quality").perform(context) or 55)
+
     actions = []
     if os.path.isfile(fastdds_xml):
         actions.append(SetEnvironmentVariable(name="FASTRTPS_DEFAULT_PROFILES_FILE", value=fastdds_xml))
 
     if with_mavros:
         mav_params = [mavros_yaml] if os.path.isfile(mavros_yaml) else []
+        mav_params.append({
+            "fcu_url": fcu_url,
+            "gcs_url": gcs_url,
+            "fcu_protocol": fcu_protocol,
+        })
         actions.append(
             Node(
                 package="mavros",
@@ -33,6 +163,7 @@ def _launch_setup(context, *args, **kwargs):
                 remappings=[
                     ("/mavros/local_position/odom", "/odom"),
                     ("/mavros/battery", "/battery"),
+                    ("/mavros/global_position/global", "/drone/gps_wgs84"),
                     ("/mavros/setpoint_velocity/cmd_vel", "/cmd_vel"),
                 ],
                 output="screen",
@@ -64,6 +195,9 @@ def _launch_setup(context, *args, **kwargs):
                 parameters=[{
                     "auto_execute": auto_exec,
                     "gcs_host": LaunchConfiguration("gcs_host"),
+                    "telemetry_hz": telemetry_hz,
+                    "cam_fps": cam_fps,
+                    "jpeg_quality": jpeg_quality,
                 }],
                 output="screen",
             )
@@ -77,6 +211,13 @@ def generate_launch_description():
         DeclareLaunchArgument("with_mavros", default_value="true", description="Launch mavros_node for Pixhawk 6C Mini"),
         DeclareLaunchArgument("with_gcs_bridge", default_value="true", description="Stream MAVLink & dual cameras to GCS"),
         DeclareLaunchArgument("use_mavros_servo", default_value="false", description="Trigger MAV_CMD_DO_SET_SERVO on drop"),
-        DeclareLaunchArgument("gcs_host", default_value="auto"),
+        DeclareLaunchArgument("fcu_url", default_value="auto", description="FCU URL (auto, /dev/ttyACM0:115200, /dev/ttyUSB0:57600, /dev/serial0:921600, udp://, tcp://)"),
+        DeclareLaunchArgument("fcu_baud", default_value="auto", description="FCU baud rate override (auto, 57600, 115200, 921600, etc.)"),
+        DeclareLaunchArgument("fcu_protocol", default_value="v2.0", description="MAVLink protocol version (v2.0 or v1.0)"),
+        DeclareLaunchArgument("gcs_url", default_value="", description="Optional native MAVROS gcs_url (e.g. udp://@192.168.4.2:14550)"),
+        DeclareLaunchArgument("gcs_host", default_value="auto", description="GCS IP/comma list, or auto for LAN/WSL discovery"),
+        DeclareLaunchArgument("telemetry_hz", default_value="10.0", description="GCS telemetry stream rate (Hz)"),
+        DeclareLaunchArgument("cam_fps", default_value="15.0", description="GCS video stream rate cap (FPS)"),
+        DeclareLaunchArgument("jpeg_quality", default_value="55", description="GCS JPEG compression quality (20..90)"),
         OpaqueFunction(function=_launch_setup),
     ])

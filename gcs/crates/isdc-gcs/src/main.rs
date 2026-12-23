@@ -3,8 +3,8 @@
 use clap::{Parser, ValueEnum};
 use eframe::egui;
 use gcs_autopilot::{
-    load_installed_mp_metadata, MavlinkUdpReader, MultiSourcePositions, OperatingMode, ParamMetaItem,
-    WindState,
+    is_valid_baud, load_installed_mp_metadata, LinkMode, MavlinkUdpReader, MultiSourcePositions,
+    OperatingMode, ParamMetaItem, RadioLinkHealth, StreamRateProfile, WindState,
 };
 use gcs_protocol::{
     DetectionBoxSet, GpuTier, LoraInterlockFrame, NodeCapabilityBeacon, NormalizedTelemetry,
@@ -36,6 +36,24 @@ struct Cli {
     bench_mode: bool,
     #[arg(long, value_enum, default_value = "max")]
     power_profile: CliPowerProfile,
+    #[arg(long, default_value = "auto")]
+    link_mode: String,
+    #[arg(long)]
+    serial: Option<String>,
+    #[arg(long, default_value = "auto")]
+    baud: String,
+    #[arg(long)]
+    tcp: Option<String>,
+    #[arg(long, default_value_t = 14550)]
+    udp_port: u16,
+    #[arg(long, default_value = "auto")]
+    remote_host: String,
+    #[arg(long, default_value_t = 5600)]
+    cam1_port: u16,
+    #[arg(long, default_value_t = 5601)]
+    cam2_port: u16,
+    #[arg(long, default_value = "auto")]
+    stream_rate: String,
 }
 
 fn main() -> eframe::Result<()> {
@@ -115,6 +133,14 @@ fn main() -> eframe::Result<()> {
             mp_param_meta: None,
             cam1_fps: 0.0,
             cam2_fps: 0.0,
+            active_link_label: "AUTO".to_string(),
+            link_error: None,
+            detected_ports: Vec::new(),
+            radio_health: RadioLinkHealth::default(),
+            rate_profile: StreamRateProfile::AutoRate,
+            udp_packets_rx: 0,
+            stream_packets_rx: 0,
+            active_serial_baud: None,
         }
     };
 
@@ -123,14 +149,18 @@ fn main() -> eframe::Result<()> {
     let (swap_tx, swap_rx) = std::sync::mpsc::channel::<bool>();
     let (bench_tx, bench_rx) = std::sync::mpsc::channel::<BenchCommand>();
 
-    let mut edge_front = EdgeRpiLink::spawn(5600, 0);
-    let mut edge_nadir = EdgeRpiLink::spawn(5601, 1);
+    let cam1_port = cli.cam1_port;
+    let cam2_port = cli.cam2_port;
+    let mut edge_front = EdgeRpiLink::spawn(cam1_port, 0);
+    let mut edge_nadir = EdgeRpiLink::spawn(cam2_port, 1);
 
     let hud_active = Arc::new(AtomicBool::new(true));
     let gpu_info_slot: Arc<Mutex<(String, GpuTier)>> =
         Arc::new(Mutex::new(("WGPU".to_string(), GpuTier::DirectML)));
+    let mav_claimed_ports: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let lora_claimed_port: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
-    // Dedicated 0.5 Hz LoRa USB COM poller (never block or spam Windows PnP on the video loop!)
+    // Dedicated 0.5 Hz LoRa USB COM poller (skips MAVLink COM ports to avoid Windows contention!)
     let latest_lora: Arc<Mutex<(LoraInterlockFrame, Option<Instant>)>> =
         Arc::new(Mutex::new((LoraInterlockFrame::default(), None)));
     let mp_meta_slot: Arc<Mutex<Option<Arc<Vec<ParamMetaItem>>>>> = Arc::new(Mutex::new(None));
@@ -148,24 +178,71 @@ fn main() -> eframe::Result<()> {
     }
     {
         let lora_slot = Arc::clone(&latest_lora);
+        let skip_ref = Arc::clone(&mav_claimed_ports);
+        let lora_port_ref = Arc::clone(&lora_claimed_port);
         std::thread::Builder::new()
             .name("gcs-lora-poller".to_string())
-            .spawn(move || loop {
-                if let Some(frame) = gcs_lora_bridge::probe_and_read_once(local_node_id) {
-                    if let Ok(mut g) = lora_slot.lock() {
-                        *g = (frame, Some(Instant::now()));
+            .spawn(move || {
+                let mut cached_port: Option<String> = None;
+                loop {
+                    let skip = skip_ref.lock().map(|g| g.clone()).unwrap_or_default();
+                    if let Some(frame) =
+                        gcs_lora_bridge::probe_and_read_with_cache(local_node_id, &skip, &mut cached_port)
+                    {
+                        if let Ok(mut lp) = lora_port_ref.lock() {
+                            *lp = cached_port.clone();
+                        }
+                        if let Ok(mut g) = lora_slot.lock() {
+                            *g = (frame, Some(Instant::now()));
+                        }
                     }
+                    std::thread::sleep(Duration::from_millis(2000));
                 }
-                std::thread::sleep(Duration::from_millis(2000));
             })
             .ok();
     }
 
     let gpu_slot_worker = Arc::clone(&gpu_info_slot);
+    let mav_claims_worker = Arc::clone(&mav_claimed_ports);
+    let lora_port_worker = Arc::clone(&lora_claimed_port);
+    let cli_link_mode = cli.link_mode.clone();
+    let cli_serial = cli.serial.clone();
+    let cli_baud = cli.baud.clone();
+    let cli_tcp = cli.tcp.clone();
+    let cli_udp_port = cli.udp_port;
+    let cli_remote_host = cli.remote_host.clone();
+    let cli_stream_rate = cli.stream_rate.clone();
     std::thread::Builder::new()
         .name("gcs-telemetry-loop".to_string())
         .spawn(move || {
-            let mut mav_udp = MavlinkUdpReader::bind(14550);
+            let mut mav_udp = MavlinkUdpReader::bind(cli_udp_port);
+            mav_udp.set_rate_profile(StreamRateProfile::from_str_arg(&cli_stream_rate));
+            let mut rpi_discovery_host = cli_remote_host.clone();
+            if !cli_remote_host.eq_ignore_ascii_case("auto") && !cli_remote_host.trim().is_empty() {
+                mav_udp.set_udp_config(cli_udp_port, Some(cli_remote_host));
+            }
+            let parsed_baud = cli_baud
+                .trim()
+                .parse::<u32>()
+                .ok()
+                .filter(|&b| is_valid_baud(b));
+            if let Some(ref p) = cli_serial {
+                mav_udp.set_link_mode(LinkMode::Serial {
+                    port: p.clone(),
+                    baud: parsed_baud,
+                });
+            } else if let Some(ref t) = cli_tcp {
+                mav_udp.set_link_mode(LinkMode::Tcp { addr: t.clone() });
+            } else {
+                match cli_link_mode.trim().to_ascii_lowercase().as_str() {
+                    "udp" => mav_udp.set_link_mode(LinkMode::UdpOnly),
+                    "tcp" => mav_udp.set_link_mode(LinkMode::Tcp {
+                        addr: "raspberrypi.local:5760".to_string(),
+                    }),
+                    _ => mav_udp.set_link_mode(LinkMode::Auto),
+                }
+            }
+            let mut last_hello_tx = Instant::now() - Duration::from_secs(5);
             let mut power_profile = initial_power;
             let mut swapped = false;
             let mut edge_mode_b = false;
@@ -225,6 +302,47 @@ fn main() -> eframe::Result<()> {
                         BenchCommand::RebootFc => {
                             let _ = mav_udp.send_reboot_fc(mode);
                         }
+                        BenchCommand::SetLinkMode(lm) => {
+                            mav_udp.set_link_mode(lm);
+                        }
+                        BenchCommand::SetRateProfile(rp) => {
+                            mav_udp.set_rate_profile(rp);
+                        }
+                        BenchCommand::SetUdpRemote(port, rem) => {
+                            rpi_discovery_host = rem.clone().unwrap_or_else(|| "auto".to_string());
+                            mav_udp.set_udp_config(port, rem);
+                            last_hello_tx = Instant::now() - Duration::from_secs(5);
+                        }
+                        BenchCommand::RefreshSerialPorts => {
+                            mav_udp.refresh_ports();
+                        }
+                    }
+                }
+                if last_hello_tx.elapsed() >= Duration::from_secs(2) {
+                    last_hello_tx = Instant::now();
+                    if rpi_discovery_host.eq_ignore_ascii_case("auto") {
+                        edge_front.send_hello("255.255.255.255", cam1_port);
+                        edge_nadir.send_hello("255.255.255.255", cam2_port);
+                    } else if !rpi_discovery_host.trim().is_empty() {
+                        edge_front.send_hello(&rpi_discovery_host, cam1_port);
+                        edge_nadir.send_hello(&rpi_discovery_host, cam2_port);
+                    }
+                }
+                if let Ok(lp) = lora_port_worker.lock() {
+                    if let Some(ref p) = *lp {
+                        mav_udp.set_excluded_lora_ports(vec![p.clone()]);
+                    }
+                }
+                {
+                    let mut claimed = Vec::new();
+                    if let Some(ref p) = mav_udp.active_serial_port {
+                        claimed.push(p.clone());
+                    }
+                    if let Some(ref p) = mav_udp.probing_serial_port {
+                        claimed.push(p.clone());
+                    }
+                    if let Ok(mut cg) = mav_claims_worker.lock() {
+                        *cg = claimed;
                     }
                 }
                 if last_sys_poll.elapsed() >= Duration::from_secs(2) {
@@ -250,8 +368,14 @@ fn main() -> eframe::Result<()> {
                     .unwrap_or_else(|_| ("WGPU".to_string(), GpuTier::DirectML));
 
                 let mut active_links = Vec::new();
-                if mav_udp.packets_rx > 0 {
-                    active_links.push("MAVLink UDP :14550".to_string());
+                if mav_udp.udp_packets_rx > 0 {
+                    active_links.push(format!("MAVLink UDP :{}", mav_udp.udp_bind_port));
+                }
+                if let Some(ref sp) = mav_udp.active_serial_port {
+                    let b = mav_udp.active_serial_baud.unwrap_or(57_600);
+                    active_links.push(format!("MAVLink {} @ {}", sp, b));
+                } else if matches!(mav_udp.link_mode, LinkMode::Tcp { .. }) && mav_udp.stream_packets_rx > 0 {
+                    active_links.push(mav_udp.active_link_label.clone());
                 }
                 if edge_front.packets_rx.load(std::sync::atomic::Ordering::Relaxed) > 0 {
                     active_links.push("Front Cam :5600".to_string());
@@ -390,6 +514,14 @@ fn main() -> eframe::Result<()> {
                     mp_param_meta: mp_meta_slot.lock().ok().and_then(|g| g.clone()),
                     cam1_fps,
                     cam2_fps,
+                    active_link_label: mav_udp.active_link_label.clone(),
+                    link_error: mav_udp.link_error.clone(),
+                    detected_ports: mav_udp.detected_ports.clone(),
+                    radio_health: mav_udp.radio_health,
+                    rate_profile: mav_udp.rate_profile,
+                    udp_packets_rx: mav_udp.udp_packets_rx,
+                    stream_packets_rx: mav_udp.stream_packets_rx,
+                    active_serial_baud: mav_udp.active_serial_baud,
                 });
                 frame_id += 1;
                 std::thread::sleep(Duration::from_millis(8));

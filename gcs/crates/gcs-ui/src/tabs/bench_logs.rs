@@ -61,14 +61,20 @@ impl GcsApp {
                             }
                         });
                         if fc_connected {
+                            let radio_str = if snap.radio_health.rx_count > 0 {
+                                format!(" | SiK RSSI:{}/{} TxBuf:{}%", snap.radio_health.rssi, snap.radio_health.remrssi, snap.radio_health.txbuf_pct)
+                            } else {
+                                String::new()
+                            };
                             ui.colored_label(
                                 theme::SEMANTIC_SAFE,
-                                format!("FC LINKED (MAVLink UDP:{} • {} packets) | Mode: {:?}", self.mavlink_port, snap.mavlink_packets, snap.mode),
+                                format!("FC LINKED ({} • {} packets{}) | Mode: {:?}", snap.active_link_label, snap.mavlink_packets, radio_str, snap.mode),
                             );
                         } else {
+                            let detail = snap.link_error.as_deref().unwrap_or("Plug SiK USB / Pixhawk USB / start RPi bridge");
                             ui.colored_label(
                                 theme::SEMANTIC_WARN,
-                                format!("NO FLIGHT CONTROLLER CONNECTED (0 MAVLink packets on UDP:{}) — 3D PREVIEW / SIMULATION ONLY", self.mavlink_port),
+                                format!("NO FLIGHT CONTROLLER CONNECTED [{} • {}] — 3D PREVIEW / SIMULATION ONLY", snap.active_link_label, detail),
                             );
                         }
                         ui.add_space(6.0);

@@ -16,9 +16,9 @@ use anim::{compute_drop_reticle_offset_m, SpringF32};
 use calibration_3d::Calibration3DState;
 use eframe::egui;
 use gcs_autopilot::{
-    core_param_metadata, AdsbTarget, MavlinkMsgStat,
-    MissionAssistantState, MultiSourcePositions, OperatingMode, ParamMetaEntry, ParamMetaItem,
-    TelemetrySample, WindState,
+    core_param_metadata, AdsbTarget, DetectedSerialPort, LinkMode,
+    MavlinkMsgStat, MissionAssistantState, MultiSourcePositions, OperatingMode, ParamMetaEntry,
+    ParamMetaItem, RadioLinkHealth, StreamRateProfile, TelemetrySample, WindState,
 };
 use std::collections::{HashMap, VecDeque};
 use gcs_protocol::{
@@ -92,6 +92,10 @@ pub enum BenchCommand {
     SetEdgeModeB(bool),
     UploadMission(Vec<(f64, f64, f32)>),
     RebootFc,
+    SetLinkMode(LinkMode),
+    SetRateProfile(StreamRateProfile),
+    SetUdpRemote(u16, Option<String>),
+    RefreshSerialPorts,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -190,6 +194,14 @@ pub struct HudSnapshot {
     pub mp_param_meta: Option<Arc<Vec<ParamMetaItem>>>,
     pub cam1_fps: f32,
     pub cam2_fps: f32,
+    pub active_link_label: String,
+    pub link_error: Option<String>,
+    pub detected_ports: Vec<DetectedSerialPort>,
+    pub radio_health: RadioLinkHealth,
+    pub rate_profile: StreamRateProfile,
+    pub udp_packets_rx: u64,
+    pub stream_packets_rx: u64,
+    pub active_serial_baud: Option<u32>,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq)]
@@ -310,6 +322,12 @@ pub struct GcsApp {
     pub(crate) last_srt_sec: u64,
     pub(crate) snap_toast: Option<(String, Instant)>,
     pub(crate) last_cam1_seq: u64,
+    pub(crate) link_selected_port: String,
+    pub(crate) link_baud_idx: usize,
+    pub(crate) link_custom_baud_buf: String,
+    pub(crate) link_tcp_addr_buf: String,
+    pub(crate) link_rpi_host_buf: String,
+    pub(crate) link_udp_port_buf: String,
 }
 
 impl GcsApp {
@@ -425,6 +443,12 @@ impl GcsApp {
             last_srt_sec: u64::MAX,
             snap_toast: None,
             last_cam1_seq: 0,
+            link_selected_port: String::new(),
+            link_baud_idx: 0,
+            link_custom_baud_buf: String::new(),
+            link_tcp_addr_buf: "raspberrypi.local:5760".to_string(),
+            link_rpi_host_buf: "auto".to_string(),
+            link_udp_port_buf: "14550".to_string(),
         }
     }
 }

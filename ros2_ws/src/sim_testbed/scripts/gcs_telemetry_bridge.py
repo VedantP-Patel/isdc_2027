@@ -110,38 +110,64 @@ class IsdcGcsBridge(Node):
         self.declare_parameter("gcs_mavlink_port", 14550)
         self.declare_parameter("gcs_cam1_port", 5600)
         self.declare_parameter("gcs_cam2_port", 5601)
+        self.declare_parameter("telemetry_hz", 10.0)
+        self.declare_parameter("cam_fps", 0.0)
+        self.declare_parameter("jpeg_quality", 55)
         self.declare_parameter("home_lat_deg", 12.8231000)
         self.declare_parameter("home_lon_deg", 77.5102000)
         self.declare_parameter("evidence_dir", "/home/vedan/isdc_2027/evidence_out")
         self.declare_parameter("auto_execute", False)
 
         raw_host = str(self.get_parameter("gcs_host").value).strip()
-        if raw_host.lower() in ("auto", ""):
+        self.auto_discover_gcs = raw_host.lower() in ("auto", "")
+        if self.auto_discover_gcs:
             wsl_host = detect_wsl_windows_host()
             self.gcs_targets = ["127.0.0.1"]
             if wsl_host and wsl_host not in self.gcs_targets:
                 self.gcs_targets.append(wsl_host)
             self.cam_targets = [wsl_host] if wsl_host else ["127.0.0.1"]
         else:
-            self.gcs_targets = [raw_host]
-            self.cam_targets = [raw_host]
+            hosts = [h.strip() for h in raw_host.split(",") if h.strip()]
+            self.gcs_targets = hosts or ["127.0.0.1"]
+            self.cam_targets = list(self.gcs_targets)
         self.mav_port = int(self.get_parameter("gcs_mavlink_port").value)
         self.cam1_port = int(self.get_parameter("gcs_cam1_port").value)
         self.cam2_port = int(self.get_parameter("gcs_cam2_port").value)
+        self.telemetry_hz = max(1.0, min(30.0, float(self.get_parameter("telemetry_hz").value)))
+        self.cam_fps = max(0.0, float(self.get_parameter("cam_fps").value))
+        self.jpeg_quality = max(20, min(95, int(self.get_parameter("jpeg_quality").value)))
         self.home_lat = float(self.get_parameter("home_lat_deg").value)
         self.home_lon = float(self.get_parameter("home_lon_deg").value)
         self.evidence_dir = str(self.get_parameter("evidence_dir").value)
         self.auto_execute = bool(self.get_parameter("auto_execute").value)
 
         self.mav_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.mav_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.mav_sock.setblocking(False)
+        try:
+            self.mav_sock.bind(("0.0.0.0", self.mav_port))
+        except OSError:
+            pass
         self.cam_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.cam_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.cam_sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1024 * 1024)
+        self.cam_sock.setblocking(False)
+        self.cam_hello_sock: Optional[socket.socket] = None
+        if self.auto_discover_gcs and detect_wsl_windows_host() is None:
+            try:
+                hs = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                hs.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                hs.setblocking(False)
+                hs.bind(("0.0.0.0", self.cam1_port))
+                self.cam_hello_sock = hs
+            except OSError:
+                self.cam_hello_sock = None
 
         self.t0 = time.monotonic()
         self.mav_seq = 0
         seq_seed = ((int(time.time() * 100.0) & 0xFFFF) * 100) & 0xFFFFFFFF
         self.cam_seqs = {0: seq_seed, 1: seq_seed}
+        self.last_cam_tx = {0: 0.0, 1: 0.0}
         self.total_frames = 0
         self.max_alt_ft = 0.0
         self.bookmarks: List[Dict[str, Any]] = []
@@ -192,9 +218,9 @@ class IsdcGcsBridge(Node):
         self.create_subscription(Image, "/camera/downward/image_raw", self._nadir_img_cb, cam_qos)
         self.poly_pub = self.create_publisher(Polygon, "/gcs/uploaded_polygon", 10)
 
-        self.create_timer(0.10, self._mav_tx_and_rx_tick)
+        self.create_timer(1.0 / self.telemetry_hz, self._mav_tx_and_rx_tick)
         self.get_logger().info(
-            f"ISDC GCS Bridge streaming MAVLink -> {self.gcs_targets}:{self.mav_port}, "
+            f"ISDC GCS Bridge streaming MAVLink ({self.telemetry_hz:.0f}Hz) -> {self.gcs_targets}:{self.mav_port}, "
             f"Front :{self.cam1_port}, Nadir :{self.cam2_port}"
         )
 
@@ -333,6 +359,11 @@ class IsdcGcsBridge(Node):
             })
 
     def _stream_image(self, msg: Image, cam_id: int, port: int) -> None:
+        if self.cam_fps > 0.0:
+            now_mono = time.monotonic()
+            if (now_mono - self.last_cam_tx.get(cam_id, 0.0)) < (1.0 / self.cam_fps):
+                return
+            self.last_cam_tx[cam_id] = now_mono
         self.total_frames += 1
         h, w = int(msg.height), int(msg.width)
         if h <= 0 or w <= 0:
@@ -345,7 +376,7 @@ class IsdcGcsBridge(Node):
             bgr = arr.reshape(h, w, 3)
         else:
             return
-        ok, jpg = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 55])
+        ok, jpg = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), self.jpeg_quality])
         if not ok:
             return
         raw = jpg.tobytes()
@@ -369,7 +400,28 @@ class IsdcGcsBridge(Node):
     def _nadir_img_cb(self, msg: Image) -> None:
         self._stream_image(msg, 1, self.cam2_port)
 
+    def _register_discovered_gcs(self, peer_ip: str) -> None:
+        if not self.auto_discover_gcs or peer_ip.startswith("127."):
+            return
+        added = False
+        if peer_ip not in self.gcs_targets:
+            self.gcs_targets.append(peer_ip)
+            added = True
+        if peer_ip not in self.cam_targets:
+            self.cam_targets.append(peer_ip)
+            added = True
+        if added:
+            self.get_logger().info(f"Auto-discovered GCS laptop peer -> {peer_ip}")
+
     def _poll_gcs_rx(self) -> None:
+        if self.cam_hello_sock is not None:
+            while True:
+                try:
+                    data, addr = self.cam_hello_sock.recvfrom(256)
+                    if data.startswith(b"ISDC_HELLO"):
+                        self._register_discovered_gcs(addr[0])
+                except (BlockingIOError, OSError):
+                    break
         while True:
             try:
                 data, addr = self.mav_sock.recvfrom(512)
@@ -377,6 +429,11 @@ class IsdcGcsBridge(Node):
                 break
             except OSError:
                 break
+            if data.startswith(b"ISDC_HELLO"):
+                self._register_discovered_gcs(addr[0])
+                continue
+            if len(data) >= 8 and data[0] in (0xFD, 0xFE):
+                self._register_discovered_gcs(addr[0])
             if len(data) < 12 or data[0] != 0xFD:
                 continue
             plen = data[1]

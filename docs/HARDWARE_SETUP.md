@@ -1,19 +1,48 @@
-# Hardware Setup Guide (Pi 4B/5 + Pixhawk 6C Mini + ESP32 Kill Switch)
+# Hardware Setup & Multi-Link Guide (GCS + Pi 4B/5 + Pixhawk 6C Mini + SiK)
 
-## Airborne Stack
-- **Companion Computer**: Raspberry Pi 4B or Pi 5 (8 GB RAM, Ubuntu 22.04/24.04 Server 64-bit).
-- **Flight Controller**: Pixhawk 6C Mini running ArduCopter (`configs/ardupilot_6c_mini.param`) over `TELEM2` UART (`/dev/serial0:921600`, configured in `configs/mavros_6c_mini.yaml`).
-- **FastDDS Profile**: Export `FASTRTPS_DEFAULT_PROFILES_FILE=/home/vedan/isdc_2027/configs/fastdds_pi4b_shm.xml` on the Pi to enable shared-memory transport.
-- **Cameras (Zero LiDAR)**:
-  - Forward RGB camera (`/camera/front/image_raw`)
-  - Downward nadir RGB camera (`/camera/downward/image_raw`, mounted `0.155 m` below CG to clear airframe)
+## Supported Drone Connection Paths (`AUTO` Enabled by Default)
 
-## Build on Raspberry Pi (Headless, No Gazebo)
-```bash
-make build-pi
-```
+`isdc-gcs.exe` runs in **`AUTO` mode** by default (`--link-mode auto`) and simultaneously monitors all transports, OR lets you override port, baud (`1200`–`3,000,000`), TCP host, UDP port, and stream rates in **Settings -> Drone Telemetry & RPi Link**:
+
+| Topology | Air Wiring / Device | Laptop GCS Setting (`isdc-gcs.exe`) | Typical Rate / Baud |
+| :--- | :--- | :--- | :--- |
+| **1. SiK Dongle -> Pixhawk `TELEM1/2/3`** | Air SiK on `TELEM1` (`SERIAL1_BAUD=57`), Ground SiK in laptop USB | **`AUTO`** or `Serial COMx @ 57600` (or `115200` / `230400`) | `57600` (`SiK 5Hz` stream) |
+| **2. Direct USB-C -> Pixhawk** | USB-C cable from Pixhawk 6C Mini to Windows laptop | **`AUTO`** or `Serial COMx @ 115200` (supports up to `1500000`) | `115200` (`Full 15Hz` stream) |
+| **3. Pixhawk `TELEM2` -> Pi -> Wi-Fi/LAN** | Pi `/dev/serial0` or `/dev/ttyAMA0` (`921600`) + `hardware.launch.py` | **`AUTO`** (LAN `"ISDC_HELLO"` discovery) or `UDP :14550` / `TCP <pi_ip>:5760` | `921600` FC / `15Hz` LAN |
+| **4. Direct USB-C -> Pi -> Wi-Fi/LAN** | USB-C from Pixhawk to Pi (`/dev/ttyACM0`) + `fcu_url:=auto` | **`AUTO`** or `RPi Host = <pi_ip>` (`14550` + `:5600/:5601`) | `115200` ACM / `15Hz` LAN |
+| **5. Dual Failover (SiK + Pi Wi-Fi)** | Both SiK Dongle (`COMx`) AND RPi Wi-Fi active | Keep `AUTO` or `Serial + UDP :14550` listening together | Auto-selects active link |
+| **6. WSL2 Ubuntu ROS 2 + Dongle** | Pass Windows USB into WSL2 via `usbipd attach --wsl --busid <ID>` | Inside WSL2: `fcu_url:=auto` or `scripts/diagnose_drone_link.py` | Auto-probes `57.6k..921.6k` |
+
+---
+
+## Troubleshooting SiK Dongle Not Connecting
+1. **Close Mission Planner / QGroundControl:** Windows locks each `COMx` exclusively to one app. If another GCS is open, **Settings** and **Bench & Logs** display `COMx busy (Access Denied)`.
+2. **Check Ground & Air SiK LEDs:**
+   - **Solid green** = RF link paired; if still 0 telemetry packets, check **`TELEM1` TX->RX crossover** and `SERIAL1_BAUD` (`57` = `57600`, `115` = `115200`) in [`configs/ardupilot_6c_mini.param`](file:///home/vedan/isdc_2027/configs/ardupilot_6c_mini.param).
+   - **Blinking green/red** = Air and Ground SiK radios are not paired (`NETID`, `MIN_FREQ`, `MAX_FREQ`, `AIR_SPEED` mismatch) or air Pixhawk isn't powering `TELEM1`. If `RADIO_STATUS` arrives in GCS, the banner reports `SiK Ground USB OK — waiting for Air Radio / Pixhawk HEARTBEAT`.
+3. **MAVLink v1 vs v2 & Stream Rates:** `isdc-gcs` accepts both MAVLink `v1` (`0xFE`) and `v2` (`0xFD`) frames and automatically sends passive `1 Hz` GCS `HEARTBEAT` + `REQUEST_DATA_STREAM` (toggleable via **Silent RX**).
+4. **Run CLI Diagnostics (Linux / Pi / WSL2):**
+   ```bash
+   python3 /home/vedan/isdc_2027/scripts/diagnose_drone_link.py
+   ```
+
+---
+
+## Companion Computer Launch (`Raspberry Pi 4B / 5`, Headless)
+- **Auto-detect FCU port, baud (`57.6k..921.6k`), and Laptop GCS IP:**
+  ```bash
+  export FASTRTPS_DEFAULT_PROFILES_FILE=/home/vedan/isdc_2027/configs/fastdds_pi4b_shm.xml
+  ros2 launch mars_autonomy hardware.launch.py
+  ```
+- **Explicit Overrides (Any Port / Rate / Bandwidth):**
+  ```bash
+  ros2 launch mars_autonomy hardware.launch.py \
+    fcu_url:=/dev/ttyUSB0 fcu_baud:=57600 fcu_protocol:=v2.0 \
+    gcs_host:=192.168.4.2 telemetry_hz:=5.0 cam_fps:=8.0 jpeg_quality:=40
+  ```
+- **Build Pi Packages:** `make build-pi`
 
 ## Spotter Kill Switch (`firmware/`)
-- Flash `firmware/esp32-kill-tx` to the ground Spotter ESP32-S3 SX1262 (connected via USB CDC to the GCS laptop).
+- Flash `firmware/esp32-kill-tx` to the ground Spotter ESP32-S3 SX1262 (USB CDC; skipped automatically by the MAVLink serial prober).
 - Flash `firmware/esp32-kill-rx` to the airborne ESP32-S3 SX1262 (GPIO5 connected to relay / flight-termination cut).
 - Operates on **IN865 (`865.2 MHz`)** with anti-replay `boot_epoch` + monotonic `seq_nonce` and `1500 ms` dead-man failsafe.

@@ -48,28 +48,70 @@ pub fn parse_esp_line(line: &str, local_node_id: u64) -> Option<LoraInterlockFra
     })
 }
 
-/// Probe attached USB-CDC serial ports for an active `esp32-kill-tx` dongle.
-pub fn probe_and_read_once(local_node_id: u64) -> Option<LoraInterlockFrame> {
+pub fn is_port_excluded(port_name: &str, excluded_ports: &[String]) -> bool {
+    excluded_ports
+        .iter()
+        .any(|ex| ex.eq_ignore_ascii_case(port_name))
+}
+
+fn try_read_esp_port(port_name: &str, local_node_id: u64) -> Option<LoraInterlockFrame> {
+    let port = serialport::new(port_name, 115_200)
+        .timeout(Duration::from_millis(80))
+        .open()
+        .ok()?;
+    let mut reader = BufReader::new(port);
+    let mut line = String::new();
+    if reader.read_line(&mut line).is_ok() {
+        return parse_esp_line(&line, local_node_id);
+    }
+    None
+}
+
+/// Probe attached USB-CDC serial ports for an active `esp32-kill-tx` dongle,
+/// reusing the cached port first and skipping any COM ports owned or probed by MAVLink telemetry.
+pub fn probe_and_read_with_cache(
+    local_node_id: u64,
+    excluded_ports: &[String],
+    cached_port: &mut Option<String>,
+) -> Option<LoraInterlockFrame> {
+    if let Some(ref prev) = cached_port.clone() {
+        if !is_port_excluded(prev, excluded_ports) {
+            if let Some(frame) = try_read_esp_port(prev, local_node_id) {
+                return Some(frame);
+            }
+        }
+        *cached_port = None;
+    }
     let ports = serialport::available_ports().ok()?;
     for p in ports {
+        if is_port_excluded(&p.port_name, excluded_ports) {
+            continue;
+        }
         let name_lower = p.port_name.to_lowercase();
         if !name_lower.contains("com") && !name_lower.contains("ttyusb") && !name_lower.contains("ttyacm") {
             continue;
         }
-        if let Ok(port) = serialport::new(&p.port_name, 115_200)
-            .timeout(Duration::from_millis(80))
-            .open()
-        {
-            let mut reader = BufReader::new(port);
-            let mut line = String::new();
-            if reader.read_line(&mut line).is_ok() {
-                if let Some(frame) = parse_esp_line(&line, local_node_id) {
-                    return Some(frame);
-                }
-            }
+        if let Some(frame) = try_read_esp_port(&p.port_name, local_node_id) {
+            *cached_port = Some(p.port_name);
+            return Some(frame);
         }
     }
     None
+}
+
+/// Probe attached USB-CDC serial ports for an active `esp32-kill-tx` dongle,
+/// skipping any COM ports currently owned or probed by MAVLink telemetry.
+pub fn probe_and_read_once_excluding(
+    local_node_id: u64,
+    excluded_ports: &[String],
+) -> Option<LoraInterlockFrame> {
+    let mut dummy = None;
+    probe_and_read_with_cache(local_node_id, excluded_ports, &mut dummy)
+}
+
+/// Probe attached USB-CDC serial ports for an active `esp32-kill-tx` dongle.
+pub fn probe_and_read_once(local_node_id: u64) -> Option<LoraInterlockFrame> {
+    probe_and_read_once_excluding(local_node_id, &[])
 }
 
 #[cfg(test)]
@@ -90,5 +132,13 @@ mod tests {
         let bad_band = r#"{"lora_rssi":-62,"lora_snr":9.5,"freq_mhz":915.0,"kill_switch_state":"ARMED_OK"}"#;
         let blocked = parse_esp_line(bad_band, 1).unwrap();
         assert!(!blocked.link_healthy);
+    }
+
+    #[test]
+    fn excludes_active_mavlink_ports_case_insensitively() {
+        let excluded = vec!["COM5".to_string(), "/dev/ttyUSB0".to_string()];
+        assert!(is_port_excluded("com5", &excluded));
+        assert!(is_port_excluded("COM5", &excluded));
+        assert!(!is_port_excluded("COM7", &excluded));
     }
 }

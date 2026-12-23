@@ -4,7 +4,7 @@
 use crate::LiveFrame;
 use gcs_protocol::{DetectionBox, DetectionBoxSet, VideoChunkHeader, VIDEO_CHUNK_HEADER_LEN};
 use serde::Deserialize;
-use std::net::{SocketAddr, UdpSocket};
+use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -112,6 +112,7 @@ impl EdgeRpiLink {
 
         if let Some(s) = sock {
             let _ = s.set_nonblocking(true);
+            let _ = s.set_broadcast(true);
             std::thread::Builder::new()
                 .name(format!("isdc-edge-cam{cam_id}-{bind_port}"))
                 .spawn(move || {
@@ -190,6 +191,16 @@ impl EdgeRpiLink {
             packets_rx,
             mode_b_active: false,
             ctrl_sock,
+        }
+    }
+
+    pub fn send_hello(&self, host_or_broadcast: &str, target_port: u16) {
+        let Some(ref s) = self.ctrl_sock else { return };
+        let target = format!("{}:{}", host_or_broadcast.trim(), target_port);
+        if let Ok(mut addrs) = target.to_socket_addrs() {
+            if let Some(addr) = addrs.next() {
+                let _ = s.send_to(b"ISDC_HELLO", addr);
+            }
         }
     }
 
