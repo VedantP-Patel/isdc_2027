@@ -486,6 +486,10 @@ pub struct MavlinkUdpReader {
     pub baro2_press_temp: Option<(f32, f32)>,
     pub bme_chip_id: Option<u8>,
     pub hygrometer_rx_count: u64,
+    pub rpi_temp_c: Option<f32>,
+    pub rpi_throttled: Option<u32>,
+    pub last_rpi_rx_at: Option<Instant>,
+    pub fc_alert_history: VecDeque<(u8, String)>,
     pub rangefinder_m: f32,
     pub r_int_ohm: f32,
     pub link_latency_ms: f32,
@@ -658,6 +662,10 @@ impl MavlinkUdpReader {
             baro2_press_temp: None,
             bme_chip_id: None,
             hygrometer_rx_count: 0,
+            rpi_temp_c: None,
+            rpi_throttled: None,
+            last_rpi_rx_at: None,
+            fc_alert_history: VecDeque::with_capacity(32),
             rangefinder_m: 0.0,
             r_int_ohm: 0.025,
             link_latency_ms: 0.0,
@@ -1192,7 +1200,20 @@ impl MavlinkUdpReader {
 
         match msg {
             MavMessage::HEARTBEAT(hb) => {
-                if hb.mavtype != MavType::MAV_TYPE_GCS {
+                let is_companion = hdr.component_id == 191
+                    || matches!(
+                        hb.mavtype,
+                        MavType::MAV_TYPE_ONBOARD_CONTROLLER | MavType::MAV_TYPE_CAMERA
+                    );
+                if is_companion {
+                    self.last_rpi_rx_at = Some(Instant::now());
+                    self.record_msg_stat(
+                        "HEARTBEAT_COMP",
+                        hdr.system_id,
+                        hdr.component_id,
+                        format!("companion {:?} v{}", hb.mavtype, mav_ver),
+                    );
+                } else if hb.mavtype != MavType::MAV_TYPE_GCS {
                     self.last_fc_hb_at = Some(Instant::now());
                     telem.autopilot = detect_autopilot_from_mav_type(hb.autopilot as u8);
                     telem.armed = (hb.base_mode.bits() & 128) != 0;
@@ -1461,6 +1482,26 @@ impl MavlinkUdpReader {
                     }
                     self.sync_fc_kill_telemetry(telem);
                     self.last_statustext = Some(txt.clone());
+                    let sev = st.severity as u8;
+                    if sev <= 4
+                        || low.contains("prearm")
+                        || low.contains("fail")
+                        || low.contains("error")
+                        || low.contains("warn")
+                        || low.contains("undervolt")
+                    {
+                        let dup = self
+                            .fc_alert_history
+                            .back()
+                            .map(|(_, prev)| prev == &txt)
+                            .unwrap_or(false);
+                        if !dup {
+                            if self.fc_alert_history.len() >= 32 {
+                                self.fc_alert_history.pop_front();
+                            }
+                            self.fc_alert_history.push_back((sev, txt.clone()));
+                        }
+                    }
                     self.record_msg_stat("STATUSTEXT", hdr.system_id, hdr.component_id, txt);
                 }
             }
@@ -1668,6 +1709,14 @@ impl MavlinkUdpReader {
                     "agl_ft" if nv.value.is_finite() => {
                         self.last_named_agl_at = Some(Instant::now());
                         telem.agl_ft = nv.value.max(0.0);
+                    }
+                    "rpi_temp_c" if nv.value.is_finite() => {
+                        self.rpi_temp_c = Some(nv.value);
+                        self.last_rpi_rx_at = Some(now);
+                    }
+                    "rpi_thrott" if nv.value.is_finite() => {
+                        self.rpi_throttled = Some(nv.value.round().max(0.0) as u32);
+                        self.last_rpi_rx_at = Some(now);
                     }
                     "lora_rssi" | "lora_snr" | "lora_freq" | "lora_kill"
                         if nv.value.is_finite() =>
@@ -3464,5 +3513,45 @@ mod tests {
         assert!(reader.ftp_status.completed);
         assert_eq!(reader.ftp_status.bytes_written, BME280_LUA_SCRIPT.len());
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn companion_comp191_heartbeat_does_not_overwrite_fc_armed_state() {
+        let mut reader = MavlinkUdpReader::bind(0);
+        let mut telem = NormalizedTelemetry::default();
+        let fc_hdr = mavlink::MavHeader {
+            system_id: 1,
+            component_id: 1,
+            sequence: 1,
+        };
+        let fc_hb = MavMessage::HEARTBEAT(mavlink::ardupilotmega::HEARTBEAT_DATA {
+            custom_mode: 4,
+            mavtype: MavType::MAV_TYPE_QUADROTOR,
+            autopilot: mavlink::ardupilotmega::MavAutopilot::MAV_AUTOPILOT_ARDUPILOTMEGA,
+            base_mode: mavlink::ardupilotmega::MavModeFlag::from_bits_truncate(128),
+            system_status: MavState::MAV_STATE_ACTIVE,
+            mavlink_version: 3,
+        });
+        reader.handle_decoded_msg(2, fc_hdr, fc_hb, ActiveReplyPath::Serial, &mut telem);
+        assert!(telem.armed);
+        assert_eq!(telem.autopilot, gcs_protocol::AutopilotKind::ArduPilot);
+
+        let comp_hdr = mavlink::MavHeader {
+            system_id: 1,
+            component_id: 191,
+            sequence: 2,
+        };
+        let comp_hb = MavMessage::HEARTBEAT(mavlink::ardupilotmega::HEARTBEAT_DATA {
+            custom_mode: 0,
+            mavtype: MavType::MAV_TYPE_ONBOARD_CONTROLLER,
+            autopilot: mavlink::ardupilotmega::MavAutopilot::MAV_AUTOPILOT_INVALID,
+            base_mode: mavlink::ardupilotmega::MavModeFlag::empty(),
+            system_status: MavState::MAV_STATE_ACTIVE,
+            mavlink_version: 3,
+        });
+        reader.handle_decoded_msg(2, comp_hdr, comp_hb, ActiveReplyPath::Udp, &mut telem);
+        assert!(telem.armed);
+        assert_eq!(telem.autopilot, gcs_protocol::AutopilotKind::ArduPilot);
+        assert!(reader.last_rpi_rx_at.is_some());
     }
 }

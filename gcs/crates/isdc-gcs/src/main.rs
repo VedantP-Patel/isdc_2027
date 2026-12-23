@@ -23,9 +23,13 @@ use triple_buffer::TripleBuffer;
 #[global_allocator]
 static GLOBAL: MiMalloc = MiMalloc;
 
-fn read_cached_rpi_ip() -> Option<String> {
+fn cached_rpi_json_path() -> Option<std::path::PathBuf> {
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
-    let path = std::path::PathBuf::from(home).join(".isdc_rpi5_display.json");
+    Some(std::path::PathBuf::from(home).join(".isdc_rpi5_display.json"))
+}
+
+fn read_cached_rpi_ip() -> Option<String> {
+    let path = cached_rpi_json_path()?;
     let raw = std::fs::read_to_string(path).ok()?;
     let idx = raw.find("host_ip")?;
     let after_colon = raw[idx..].split_once(':')?.1;
@@ -36,6 +40,204 @@ fn read_cached_rpi_ip() -> Option<String> {
     cand.parse::<std::net::Ipv4Addr>()
         .ok()
         .map(|a| a.to_string())
+}
+
+fn write_cached_rpi_ip(ip: &str) {
+    if ip.parse::<std::net::Ipv4Addr>().is_err() || ip.starts_with("127.") {
+        return;
+    }
+    let Some(path) = cached_rpi_json_path() else {
+        return;
+    };
+    let json = format!("{{\n    \"user\":  \"pi\",\n    \"host_ip\":  \"{ip}\"\n}}\n");
+    let _ = std::fs::write(path, json);
+}
+
+/// Enumerate all non-virtual local IPv4 directed broadcast addresses (`IP | !Mask`)
+/// so Windows never drops limited broadcasts (`255.255.255.255`) into `vEthernet (WSL)`.
+fn local_ipv4_subnets_and_bcasts() -> (Vec<String>, Vec<std::net::Ipv4Addr>) {
+    let mut bcasts = Vec::new();
+    let mut self_ips = Vec::new();
+    #[cfg(windows)]
+    {
+        use std::net::Ipv4Addr;
+        use windows_sys::Win32::NetworkManagement::IpHelper::{GetIpAddrTable, MIB_IPADDRTABLE};
+        let mut sz: u32 = 0;
+        unsafe {
+            let _ = GetIpAddrTable(std::ptr::null_mut(), &mut sz, 0);
+            if sz > 0 {
+                let mut buf = vec![0u8; sz as usize];
+                let tbl = buf.as_mut_ptr().cast::<MIB_IPADDRTABLE>();
+                if GetIpAddrTable(tbl, &mut sz, 0) == 0 {
+                    let count = (*tbl).dwNumEntries as usize;
+                    let rows = std::slice::from_raw_parts((*tbl).table.as_ptr(), count);
+                    for row in rows {
+                        let ip = Ipv4Addr::from(u32::from_be(row.dwAddr));
+                        let mask = Ipv4Addr::from(u32::from_be(row.dwMask));
+                        let oct = ip.octets();
+                        // Skip loopback, APIPA link-local without mask, and virtual WSL/Docker 172.16-31.x bridges
+                        if ip.is_loopback()
+                            || row.dwMask == 0
+                            || (oct[0] == 169 && oct[1] == 254)
+                            || (oct[0] == 172 && (16..=31).contains(&oct[1]))
+                        {
+                            continue;
+                        }
+                        self_ips.push(ip);
+                        let ip_u = u32::from(ip);
+                        let mask_u = u32::from(mask);
+                        let bcast = Ipv4Addr::from(ip_u | !mask_u).to_string();
+                        if !bcasts.contains(&bcast) {
+                            bcasts.push(bcast);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (bcasts, self_ips)
+}
+
+fn spawn_lan_rpi_scan(
+    mdns_slot: Arc<Mutex<Option<String>>>,
+    scan_results: Arc<Mutex<(Vec<String>, Option<String>)>>,
+    cam1_port: u16,
+    cam2_port: u16,
+) {
+    let edge_sock = std::net::UdpSocket::bind("0.0.0.0:0").ok();
+    std::thread::Builder::new()
+        .name("isdc-lan-scan".to_string())
+        .spawn(move || {
+            use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+            if let Ok(mut g) = scan_results.lock() {
+                g.1 = Some("Scanning LAN / Hotspot / mDNS / USB-C OTG...".to_string());
+            }
+            let (bcasts, self_ips) = local_ipv4_subnets_and_bcasts();
+            let mut candidates: Vec<std::net::Ipv4Addr> = Vec::new();
+            for host in ["raspberrypi.local:22", "rpi5.local:22"] {
+                if let Ok(addrs) = host.to_socket_addrs() {
+                    for a in addrs {
+                        if let SocketAddr::V4(v4) = a {
+                            if let Ok(mut mg) = mdns_slot.lock() {
+                                *mg = Some(v4.ip().to_string());
+                            }
+                            if !candidates.contains(v4.ip()) {
+                                candidates.push(*v4.ip());
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(cached) = read_cached_rpi_ip().and_then(|s| s.parse().ok()) {
+                if !candidates.contains(&cached) {
+                    candidates.push(cached);
+                }
+            }
+            for otg in ["10.55.0.1", "192.168.7.2"] {
+                if let Ok(ip) = otg.parse() {
+                    if !candidates.contains(&ip) {
+                        candidates.push(ip);
+                    }
+                }
+            }
+            // Also wake UDP camera port across every subnet broadcast before TCP sweep
+            if let Some(ref s) = edge_sock {
+                let _ = s.set_broadcast(true);
+                for b in &bcasts {
+                    if let Ok(addr) = format!("{b}:{cam1_port}").parse::<SocketAddr>() {
+                        let _ = s.send_to(b"ISDC_HELLO", addr);
+                    }
+                    if let Ok(addr) = format!("{b}:{cam2_port}").parse::<SocketAddr>() {
+                        let _ = s.send_to(b"ISDC_HELLO", addr);
+                    }
+                }
+            }
+            // Probe /24 of each non-virtual Windows interface in parallel chunks (32 threads x 140ms)
+            let mut all_ips: Vec<std::net::Ipv4Addr> = candidates.clone();
+            for sip in &self_ips {
+                let o = sip.octets();
+                for last in 1u8..=254 {
+                    let ip = std::net::Ipv4Addr::new(o[0], o[1], o[2], last);
+                    if &ip != sip && !all_ips.contains(&ip) {
+                        all_ips.push(ip);
+                    }
+                }
+            }
+            let found = Arc::new(Mutex::new(Vec::<String>::new()));
+            let mut workers = Vec::new();
+            let chunk_size = (all_ips.len() / 16).max(1);
+            for chunk in all_ips.chunks(chunk_size) {
+                let sub = chunk.to_vec();
+                let found_c = Arc::clone(&found);
+                workers.push(std::thread::spawn(move || {
+                    for ip in sub {
+                        let addr = SocketAddr::from((ip, 22));
+                        if TcpStream::connect_timeout(&addr, Duration::from_millis(140)).is_ok() {
+                            if let Ok(mut fg) = found_c.lock() {
+                                let label = format!("{ip} [SSH:22]");
+                                if !fg.contains(&label) {
+                                    fg.push(label);
+                                }
+                            }
+                        }
+                    }
+                }));
+            }
+            for w in workers {
+                let _ = w.join();
+            }
+            let list = found.lock().map(|g| g.clone()).unwrap_or_default();
+            if let Some(first_ip) = list.first().and_then(|s| s.split_whitespace().next()) {
+                write_cached_rpi_ip(first_ip);
+                if let Ok(mut mg) = mdns_slot.lock() {
+                    *mg = Some(first_ip.to_string());
+                }
+            }
+            if let Ok(mut g) = scan_results.lock() {
+                g.1 = Some(if list.is_empty() {
+                    "LAN scan finished: no SSH:22 Raspberry Pi host found on active subnets"
+                        .to_string()
+                } else {
+                    format!("LAN scan found {} host(s)", list.len())
+                });
+                g.0 = list;
+            }
+        })
+        .ok();
+}
+
+fn dispatch_cam_hellos(
+    edge_front: &EdgeRpiLink,
+    edge_nadir: &EdgeRpiLink,
+    cam1_port: u16,
+    cam2_port: u16,
+    rpi_discovery_host: &str,
+    cached_mdns_ip: Option<&str>,
+) {
+    if rpi_discovery_host.eq_ignore_ascii_case("auto") {
+        let (bcasts, _) = local_ipv4_subnets_and_bcasts();
+        edge_front.send_hello("255.255.255.255", cam1_port);
+        edge_nadir.send_hello("255.255.255.255", cam2_port);
+        for b in &bcasts {
+            edge_front.send_hello(b, cam1_port);
+            edge_nadir.send_hello(b, cam2_port);
+        }
+        if let Some(ip) = read_cached_rpi_ip() {
+            edge_front.send_hello(&ip, cam1_port);
+            edge_nadir.send_hello(&ip, cam2_port);
+        }
+        if let Some(ip) = cached_mdns_ip {
+            edge_front.send_hello(ip, cam1_port);
+            edge_nadir.send_hello(ip, cam2_port);
+        }
+        for otg in ["10.55.0.1", "192.168.7.2"] {
+            edge_front.send_hello(otg, cam1_port);
+            edge_nadir.send_hello(otg, cam2_port);
+        }
+    } else if !rpi_discovery_host.trim().is_empty() {
+        edge_front.send_hello(rpi_discovery_host, cam1_port);
+        edge_nadir.send_hello(rpi_discovery_host, cam2_port);
+    }
 }
 
 #[derive(Copy, Clone, ValueEnum)]
@@ -74,6 +276,10 @@ struct Cli {
     deploy_bme280: bool,
     #[arg(long)]
     reboot: bool,
+    #[arg(long)]
+    verify_cam: bool,
+    #[arg(long)]
+    set_cam: Option<String>,
 }
 
 fn build_cli_mav_reader(cli: &Cli) -> MavlinkUdpReader {
@@ -211,17 +417,116 @@ fn run_headless_bme280_deploy(cli: &Cli) -> i32 {
             std::thread::sleep(Duration::from_millis(20));
         }
         println!(
-            "[LIVE] bme_chip=0x{:02X} hygro_pkts={} baro1={:?} baro2={:?} temp_c={:?} press_hpa={:?} hum_pct={:?}",
-            mav2.bme_chip_id.unwrap_or(0),
-            mav2.hygrometer_rx_count,
-            mav2.baro1_press_temp,
-            mav2.baro2_press_temp,
-            t2.esp_temp_c,
-            t2.esp_pressure_hpa,
-            t2.esp_humidity_pct
-        );
+        "[LIVE] bme_chip=0x{:02X} hygro_pkts={} baro1={:?} baro2={:?} temp_c={:?} press_hpa={:?} hum_pct={:?}",
+        mav2.bme_chip_id.unwrap_or(0),
+        mav2.hygrometer_rx_count,
+        mav2.baro1_press_temp,
+        mav2.baro2_press_temp,
+        t2.esp_temp_c,
+        t2.esp_pressure_hpa,
+        t2.esp_humidity_pct
+    );
     }
     0
+}
+
+fn parse_set_cam_spec(spec: &str) -> Option<(u32, u32, f32)> {
+    let (res, fps_s) = spec.split_once('@').unwrap_or((spec, "15"));
+    let (ws, hs) = res.split_once('x').or_else(|| res.split_once('X'))?;
+    let w: u32 = ws.trim().parse().ok()?;
+    let h: u32 = hs.trim().parse().ok()?;
+    let fps: f32 = fps_s.trim().parse().unwrap_or(15.0);
+    Some((w, h, fps.clamp(1.0, 30.0)))
+}
+
+fn run_headless_verify_cam(cli: &Cli) -> i32 {
+    println!(
+        "=== ISDC Live Camera Stream Verifier (Front :{}, Nadir :{}, Host={}) ===",
+        cli.cam1_port, cli.cam2_port, cli.remote_host
+    );
+    let edge_front = EdgeRpiLink::spawn(cli.cam1_port, 0);
+    let edge_nadir = EdgeRpiLink::spawn(cli.cam2_port, 1);
+    let mut mav_udp = build_cli_mav_reader(cli);
+    let mut telem = NormalizedTelemetry::default();
+    let start = Instant::now();
+    let mut last_hello = Instant::now() - Duration::from_secs(5);
+    while start.elapsed() < Duration::from_secs(12) {
+        if last_hello.elapsed() >= Duration::from_secs(1) {
+            last_hello = Instant::now();
+            dispatch_cam_hellos(
+                &edge_front,
+                &edge_nadir,
+                cli.cam1_port,
+                cli.cam2_port,
+                &cli.remote_host,
+                None,
+            );
+        }
+        mav_udp.poll_into(&mut telem);
+        let has_frame = edge_front.latest_frame.lock().ok().and_then(|g| g.clone());
+        if let Some(frame) = has_frame {
+            if frame.seq >= 3 || start.elapsed() > Duration::from_secs(2) {
+                let peer = edge_front
+                    .last_peer
+                    .lock()
+                    .ok()
+                    .and_then(|g| *g)
+                    .map(|a| a.to_string())
+                    .unwrap_or_else(|| "unknown".to_string());
+                let pkts = edge_front
+                    .packets_rx
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                let caps = edge_front.latest_caps.lock().ok().and_then(|g| g.clone());
+                println!(
+                    "[CAM1 LIVE] {}x{} pkts={} peer={} caps={}",
+                    frame.width,
+                    frame.height,
+                    pkts,
+                    peer,
+                    caps.as_ref()
+                        .map(|c| format!("{} ({} modes)", c.name, c.modes.len()))
+                        .unwrap_or_else(|| "none".to_string())
+                );
+                if let Some(ref spec) = cli.set_cam {
+                    if let Some((tw, th, tfps)) = parse_set_cam_spec(spec) {
+                        println!(
+                            "[CAM1 SWITCH] Requesting {}x{}@{:.0}fps live...",
+                            tw, th, tfps
+                        );
+                        let init_seq = frame.seq;
+                        edge_front.set_cam_config(tw, th, tfps, 55);
+                        let sw_t = Instant::now();
+                        while sw_t.elapsed() < Duration::from_secs(6) {
+                            if let Some(nf) =
+                                edge_front.latest_frame.lock().ok().and_then(|g| g.clone())
+                            {
+                                if nf.seq > init_seq && nf.width == tw && nf.height == th {
+                                    println!(
+                                        "[CAM1 SWITCHED] {}x{} verified live (seq={} -> {})",
+                                        nf.width, nf.height, init_seq, nf.seq
+                                    );
+                                    return 0;
+                                }
+                            }
+                            std::thread::sleep(Duration::from_millis(50));
+                        }
+                        eprintln!("[ERR] Timed out waiting for {}x{} switch frame", tw, th);
+                        return 3;
+                    }
+                }
+                return 0;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    eprintln!(
+        "[ERR] No decoded frames on Front UDP :{} after 12s (pkts_rx={})",
+        cli.cam1_port,
+        edge_front
+            .packets_rx
+            .load(std::sync::atomic::Ordering::Relaxed)
+    );
+    2
 }
 
 fn main() -> eframe::Result<()> {
@@ -229,6 +534,9 @@ fn main() -> eframe::Result<()> {
     let cli = Cli::parse();
     if cli.deploy_bme280 {
         std::process::exit(run_headless_bme280_deploy(&cli));
+    }
+    if cli.verify_cam {
+        std::process::exit(run_headless_verify_cam(&cli));
     }
 
     let mut mode = if cli.bench_mode {
@@ -327,6 +635,14 @@ fn main() -> eframe::Result<()> {
             log_dl_status: FcLogDownloadStatus::default(),
             mag_cal: MagCalFeedback::default(),
             pid_history: Vec::new(),
+            fc_alerts: Vec::new(),
+            rpi_temp_c: None,
+            rpi_throttled: None,
+            rpi_peer_ip: read_cached_rpi_ip(),
+            cam1_caps: None,
+            cam2_caps: None,
+            lan_candidates: Vec::new(),
+            lan_scan_status: None,
         }
     };
 
@@ -425,12 +741,22 @@ fn main() -> eframe::Result<()> {
     let mav_claims_worker = Arc::clone(&mav_claimed_ports);
     let lora_port_worker = Arc::clone(&lora_claimed_ports);
     let cli_ref = cli.clone();
+    let mdns_ip_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let lan_scan_results: Arc<Mutex<(Vec<String>, Option<String>)>> =
+        Arc::new(Mutex::new((Vec::new(), None)));
+    spawn_lan_rpi_scan(
+        Arc::clone(&mdns_ip_slot),
+        Arc::clone(&lan_scan_results),
+        cam1_port,
+        cam2_port,
+    );
     std::thread::Builder::new()
         .name("gcs-telemetry-loop".to_string())
         .spawn(move || {
             let mut mav_udp = build_cli_mav_reader(&cli_ref);
             let mut rpi_discovery_host = cli_ref.remote_host.clone();
             let mut last_hello_tx = Instant::now() - Duration::from_secs(5);
+            let mut last_persisted_ip = read_cached_rpi_ip();
             let mut auto_pid_requested = false;
             let mut power_profile = initial_power;
             let mut swapped = false;
@@ -502,6 +828,28 @@ fn main() -> eframe::Result<()> {
                             edge_mode_b = b;
                             edge_front.set_rf_mode(b);
                             edge_nadir.set_rf_mode(b);
+                        }
+                        BenchCommand::SetCamConfig {
+                            cam_id,
+                            width,
+                            height,
+                            fps,
+                            quality,
+                        } => {
+                            if cam_id == 1 {
+                                edge_nadir.set_cam_config(width, height, fps, quality);
+                            } else {
+                                edge_front.set_cam_config(width, height, fps, quality);
+                            }
+                        }
+                        BenchCommand::ScanRpiLan => {
+                            spawn_lan_rpi_scan(
+                                Arc::clone(&mdns_ip_slot),
+                                Arc::clone(&lan_scan_results),
+                                cam1_port,
+                                cam2_port,
+                            );
+                            last_hello_tx = Instant::now() - Duration::from_secs(5);
                         }
                         BenchCommand::UploadMission(wps) => {
                             let _ = mav_udp.send_mission_upload(mode, &wps);
@@ -617,21 +965,15 @@ fn main() -> eframe::Result<()> {
                 }
                 if last_hello_tx.elapsed() >= Duration::from_secs(2) {
                     last_hello_tx = Instant::now();
-                    if rpi_discovery_host.eq_ignore_ascii_case("auto") {
-                        edge_front.send_hello("255.255.255.255", cam1_port);
-                        edge_nadir.send_hello("255.255.255.255", cam2_port);
-                        if let Some(ip) = read_cached_rpi_ip() {
-                            edge_front.send_hello(&ip, cam1_port);
-                            edge_nadir.send_hello(&ip, cam2_port);
-                        }
-                        for otg in ["10.55.0.1", "192.168.7.2"] {
-                            edge_front.send_hello(otg, cam1_port);
-                            edge_nadir.send_hello(otg, cam2_port);
-                        }
-                    } else if !rpi_discovery_host.trim().is_empty() {
-                        edge_front.send_hello(&rpi_discovery_host, cam1_port);
-                        edge_nadir.send_hello(&rpi_discovery_host, cam2_port);
-                    }
+                    let mdns_ip = mdns_ip_slot.lock().ok().and_then(|g| g.clone());
+                    dispatch_cam_hellos(
+                        &edge_front,
+                        &edge_nadir,
+                        cam1_port,
+                        cam2_port,
+                        &rpi_discovery_host,
+                        mdns_ip.as_deref(),
+                    );
                 }
                 if let Ok(lp) = lora_port_worker.lock() {
                     mav_udp.set_excluded_lora_ports(lp.clone());
@@ -912,6 +1254,32 @@ fn main() -> eframe::Result<()> {
                     log_dl_status: mav_udp.log_dl_status.clone(),
                     mag_cal: mav_udp.mag_cal.clone(),
                     pid_history: mav_udp.pid_history.iter().copied().collect(),
+                    fc_alerts: mav_udp.fc_alert_history.iter().cloned().collect(),
+                    rpi_temp_c: mav_udp.rpi_temp_c,
+                    rpi_throttled: mav_udp.rpi_throttled,
+                    rpi_peer_ip: {
+                        let peer_ip = edge_front
+                            .last_peer
+                            .lock()
+                            .ok()
+                            .and_then(|g| *g)
+                            .map(|a| a.ip().to_string())
+                            .or_else(|| mdns_ip_slot.lock().ok().and_then(|g| g.clone()));
+                        if let Some(ref ip) = peer_ip {
+                            if last_persisted_ip.as_deref() != Some(ip.as_str()) {
+                                write_cached_rpi_ip(ip);
+                                last_persisted_ip = Some(ip.clone());
+                            }
+                        }
+                        peer_ip
+                    },
+                    cam1_caps: edge_front.latest_caps.lock().ok().and_then(|g| g.clone()),
+                    cam2_caps: edge_nadir.latest_caps.lock().ok().and_then(|g| g.clone()),
+                    lan_candidates: lan_scan_results
+                        .lock()
+                        .map(|g| g.0.clone())
+                        .unwrap_or_default(),
+                    lan_scan_status: lan_scan_results.lock().ok().and_then(|g| g.1.clone()),
                 });
                 frame_id += 1;
                 std::thread::sleep(Duration::from_millis(8));

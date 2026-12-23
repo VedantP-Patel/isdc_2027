@@ -77,8 +77,17 @@ if [[ "${1:-}" == "--usb-gadget" ]]; then
   echo "[ISDC RPi5] Enabling USB-C OTG Ethernet Gadget (usb0 = 10.55.0.1/24)..."
   CFG_TXT="/boot/firmware/config.txt"
   [ -f "$CFG_TXT" ] || CFG_TXT="/boot/config.txt"
-  if [ -f "$CFG_TXT" ] && ! grep -q "dtoverlay=dwc2" "$CFG_TXT"; then
-    echo "dtoverlay=dwc2,dr_mode=peripheral" | sudo tee -a "$CFG_TXT" >/dev/null
+  if [ -f "$CFG_TXT" ]; then
+    if grep -qE '^dtoverlay=dwc2' "$CFG_TXT"; then
+      sudo sed -i 's/^dtoverlay=dwc2.*/dtoverlay=dwc2,dr_mode=peripheral/' "$CFG_TXT"
+    else
+      echo "dtoverlay=dwc2,dr_mode=peripheral" | sudo tee -a "$CFG_TXT" >/dev/null
+    fi
+  fi
+  CMDLINE="/boot/firmware/cmdline.txt"
+  [ -f "$CMDLINE" ] || CMDLINE="/boot/cmdline.txt"
+  if [ -f "$CMDLINE" ] && ! grep -q "modules-load=.*g_ether" "$CMDLINE"; then
+    sudo sed -i 's/rootwait/rootwait modules-load=dwc2,g_ether/' "$CMDLINE"
   fi
   if ! grep -q "g_ether" /etc/modules 2>/dev/null; then
     echo "g_ether" | sudo tee -a /etc/modules >/dev/null

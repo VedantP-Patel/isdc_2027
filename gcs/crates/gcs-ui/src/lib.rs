@@ -22,8 +22,9 @@ use gcs_autopilot::{
     PidTuningSample, RadioLinkHealth, StreamRateProfile, TelemetrySample, WindState,
 };
 use gcs_protocol::{
-    DetectionBoxSet, KillSwitchState, LoraDeviceSummary, LoraInterlockFrame, NodeCapabilityBeacon,
-    NormalizedTelemetry, PowerProfile, RfEmitterHit,
+    CamModeOption, CameraViewMode, DetectionBoxSet, KillSwitchState, LoraDeviceSummary,
+    LoraInterlockFrame, NodeCapabilityBeacon, NormalizedTelemetry, PowerProfile, RemoteCamCaps,
+    RfEmitterHit,
 };
 use gcs_scheduler::AssignmentTable;
 use gcs_vision::recorder::{format_srt_cue, BookmarkRecord, FlightRecorder};
@@ -102,6 +103,14 @@ pub enum BenchCommand {
         pwm_us: u16,
     },
     SetEdgeModeB(bool),
+    SetCamConfig {
+        cam_id: u8,
+        width: u32,
+        height: u32,
+        fps: f32,
+        quality: u8,
+    },
+    ScanRpiLan,
     UploadMission(Vec<(f64, f64, f32)>),
     RebootFc,
     SetLinkMode(LinkMode),
@@ -243,6 +252,155 @@ pub struct HudSnapshot {
     pub log_dl_status: FcLogDownloadStatus,
     pub mag_cal: MagCalFeedback,
     pub pid_history: Vec<PidTuningSample>,
+    pub fc_alerts: Vec<(u8, String)>,
+    pub rpi_temp_c: Option<f32>,
+    pub rpi_throttled: Option<u32>,
+    pub rpi_peer_ip: Option<String>,
+    pub cam1_caps: Option<RemoteCamCaps>,
+    pub cam2_caps: Option<RemoteCamCaps>,
+    pub lan_candidates: Vec<String>,
+    pub lan_scan_status: Option<String>,
+}
+
+/// Collect all active fault conditions across telemetry, links, cameras, RPi 5, and FC STATUSTEXT.
+pub fn collect_active_errors(
+    snap: &HudSnapshot,
+    cam_view_mode: CameraViewMode,
+) -> Vec<(bool, String)> {
+    let mut out: Vec<(bool, String)> = Vec::new();
+    let mut push = |crit: bool, msg: String| {
+        if !msg.is_empty() && !out.iter().any(|(_, m)| m == &msg) {
+            out.push((crit, msg));
+        }
+    };
+
+    if snap.telemetry.fc_kill_active {
+        push(
+            true,
+            format!(
+                "FC KILL ACTIVE: {}",
+                snap.telemetry
+                    .fc_kill_reason
+                    .as_deref()
+                    .unwrap_or("Emergency Stop")
+            ),
+        );
+    }
+    if let Some(ref err) = snap.link_error {
+        push(true, format!("Link: {err}"));
+    }
+    if snap.mavlink_packets == 0 {
+        push(
+            false,
+            format!("No FC MAVLink packets ({})", snap.active_link_label),
+        );
+    } else {
+        if !snap.telemetry.telemetry_live {
+            push(true, "MAVLink telemetry link timed out (>1.5s)".to_string());
+        }
+        if snap.ekf_vel_var >= 1.0 || snap.ekf_pos_var >= 1.0 {
+            push(
+                true,
+                format!(
+                    "EKF unhealthy (pos={:.2}, vel={:.2})",
+                    snap.ekf_pos_var, snap.ekf_vel_var
+                ),
+            );
+        }
+        if snap.vibe_xyz.iter().any(|&v| v >= 15.0) {
+            push(
+                false,
+                format!(
+                    "High IMU vibe ({:.1}/{:.1}/{:.1})",
+                    snap.vibe_xyz[0], snap.vibe_xyz[1], snap.vibe_xyz[2]
+                ),
+            );
+        }
+        if snap.telemetry.gps_sats < 6 {
+            push(
+                false,
+                format!("GPS no 3D lock ({} sats)", snap.telemetry.gps_sats),
+            );
+        }
+        if snap.telemetry.battery_remaining_pct <= 20 && snap.telemetry.battery_v > 2.0 {
+            push(
+                true,
+                format!(
+                    "Low battery: {}% ({:.1}V)",
+                    snap.telemetry.battery_remaining_pct, snap.telemetry.battery_v
+                ),
+            );
+        }
+    }
+    if snap.cam1_frame.is_none() {
+        push(
+            false,
+            "Cam 1 offline (UDP :5600 — check RPi5 / LAN / firewall)".to_string(),
+        );
+    }
+    if cam_view_mode == CameraViewMode::DualAlways && snap.cam2_frame.is_none() {
+        push(false, "Cam 2 offline (UDP :5601)".to_string());
+    }
+    if let Some(th) = snap.rpi_throttled {
+        if (th & 0x1) != 0 {
+            push(
+                true,
+                format!("RPi 5 ACTIVE UNDERVOLTAGE (0x{th:X}) — use 5V 3A-5A supply!"),
+            );
+        } else if (th & 0xF) != 0 {
+            push(true, format!("RPi 5 ACTIVE THROTTLING (0x{th:X})"));
+        } else if (th & 0x50000) != 0 {
+            push(
+                false,
+                format!("RPi 5 prior undervolt/temp event (0x{th:X})"),
+            );
+        }
+    }
+    if let Some(tc) = snap.rpi_temp_c {
+        if tc >= 80.0 {
+            push(true, format!("RPi 5 high temp: {tc:.1}°C"));
+        }
+    }
+    if snap.lora_usb_connected && !snap.lora.link_healthy {
+        push(
+            snap.lora.state == KillSwitchState::Triggered,
+            format!("LoRa {:.1}MHz: {:?}", snap.lora.freq_mhz, snap.lora.state),
+        );
+    }
+    for (sev, txt) in snap.fc_alerts.iter().rev().take(8) {
+        push(*sev <= 3, format!("FC: {txt}"));
+    }
+    out
+}
+
+pub fn default_cam_modes() -> Vec<CamModeOption> {
+    vec![
+        CamModeOption {
+            width: 320,
+            height: 240,
+            max_fps: 30.0,
+        },
+        CamModeOption {
+            width: 640,
+            height: 480,
+            max_fps: 30.0,
+        },
+        CamModeOption {
+            width: 800,
+            height: 600,
+            max_fps: 30.0,
+        },
+        CamModeOption {
+            width: 1280,
+            height: 720,
+            max_fps: 30.0,
+        },
+        CamModeOption {
+            width: 1920,
+            height: 1080,
+            max_fps: 30.0,
+        },
+    ]
 }
 
 #[derive(Copy, Clone, PartialEq, Eq)]
@@ -374,6 +532,12 @@ pub struct GcsApp {
     pub(crate) last_param_sync_rev: u64,
     pub(crate) fltmodes: [u8; 6],
     pub(crate) confirm_erase_logs: bool,
+    pub(crate) cam_view_mode: CameraViewMode,
+    pub(crate) cam_ctrl_open: bool,
+    pub(crate) cam_req_width: u32,
+    pub(crate) cam_req_height: u32,
+    pub(crate) cam_req_fps: f32,
+    pub(crate) cam_req_quality: u8,
 }
 
 impl GcsApp {
@@ -500,6 +664,12 @@ impl GcsApp {
             last_param_sync_rev: 0,
             fltmodes: [0, 2, 5, 6, 4, 9],
             confirm_erase_logs: false,
+            cam_view_mode: CameraViewMode::AutoHideAbsent,
+            cam_ctrl_open: false,
+            cam_req_width: 640,
+            cam_req_height: 480,
+            cam_req_fps: 15.0,
+            cam_req_quality: 55,
         }
     }
 }
@@ -883,5 +1053,91 @@ mod tests {
         assert!(compute_gsd_cm_px(25.0) > 0.5);
         let fp = compute_camera_footprint(12.8231, 77.5102, 20.0, 0.0);
         assert_ne!(fp[0], fp[2]);
+    }
+
+    #[test]
+    fn collect_active_errors_surfaces_rpi_cam_link_and_fc_alerts() {
+        let mut s = HudSnapshot {
+            telemetry: NormalizedTelemetry::default(),
+            detections: DetectionBoxSet {
+                frame_id: 0,
+                inference_ms: 0.0,
+                boxes: Vec::new(),
+            },
+            lora: LoraInterlockFrame::default(),
+            lora_usb_connected: false,
+            lora_devices: Vec::new(),
+            rf_hits: Vec::new(),
+            nodes: Vec::new(),
+            assignments: gcs_scheduler::compute_assignments(&[], 1),
+            mode: OperatingMode::BenchAndPitStop,
+            local_power_profile: PowerProfile::Auto,
+            panel_hz: 60,
+            peer_lost_banner: None,
+            cam1_label: "OFFLINE".to_string(),
+            cam2_label: "OFFLINE".to_string(),
+            cam1_frame: None,
+            cam2_frame: None,
+            rc_channels: [1500; 8],
+            mavlink_packets: 0,
+            fc_params: HashMap::new(),
+            fc_statustext: None,
+            servo_outputs: [1500; 8],
+            vibe_xyz: [0.0; 3],
+            vibe_clipping: [0; 3],
+            ekf_pos_var: 0.0,
+            ekf_vel_var: 0.0,
+            ekf_compass_var: 0.0,
+            mav_msg_stats: Vec::new(),
+            telem_history: Vec::new(),
+            edge_mode_b: false,
+            wind: WindState::default(),
+            baro1_press_temp: None,
+            baro2_press_temp: None,
+            bme_chip_id: None,
+            mavftp_status: MavFtpUploadStatus::default(),
+            r_int_ohm: 0.02,
+            link_latency_ms: 0.0,
+            rangefinder_m: 0.0,
+            multi_pos: MultiSourcePositions::default(),
+            adsb_targets: Vec::new(),
+            mp_param_meta: None,
+            cam1_fps: 0.0,
+            cam2_fps: 0.0,
+            active_link_label: "AUTO".to_string(),
+            link_error: Some("COM19 busy".to_string()),
+            detected_ports: Vec::new(),
+            radio_health: RadioLinkHealth::default(),
+            rate_profile: StreamRateProfile::AutoRate,
+            udp_packets_rx: 0,
+            stream_packets_rx: 0,
+            active_serial_baud: None,
+            param_total_count: 0,
+            param_sync_rev: 0,
+            param_sync_in_progress: false,
+            last_command_ack: None,
+            fc_logs: Vec::new(),
+            log_dl_status: FcLogDownloadStatus::default(),
+            mag_cal: MagCalFeedback::default(),
+            pid_history: Vec::new(),
+            fc_alerts: vec![(3, "PreArm: Compass not calibrated".to_string())],
+            rpi_temp_c: Some(82.5),
+            rpi_throttled: Some(0x1),
+            rpi_peer_ip: Some("10.32.108.97".to_string()),
+            cam1_caps: None,
+            cam2_caps: None,
+            lan_candidates: Vec::new(),
+            lan_scan_status: None,
+        };
+        let errs = collect_active_errors(&s, CameraViewMode::AutoHideAbsent);
+        assert!(errs.iter().any(|(c, m)| *c && m.contains("COM19 busy")));
+        assert!(errs.iter().any(|(c, m)| *c && m.contains("UNDERVOLTAGE")));
+        assert!(errs.iter().any(|(c, m)| *c && m.contains("82.5")));
+        assert!(errs.iter().any(|(c, m)| *c && m.contains("PreArm")));
+        assert!(!errs.iter().any(|(_, m)| m.contains("Cam 2 offline")));
+
+        let errs_dual = collect_active_errors(&s, CameraViewMode::DualAlways);
+        assert!(errs_dual.iter().any(|(_, m)| m.contains("Cam 2 offline")));
+        s.link_error = None;
     }
 }

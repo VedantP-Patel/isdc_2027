@@ -7,8 +7,10 @@ import json
 import math
 import os
 import select
+import shutil
 import socket
 import struct
+import subprocess
 import sys
 import termios
 import time
@@ -170,6 +172,7 @@ class IsdcGcsBridge(Node):
 
         self.mav_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.mav_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.mav_sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4 * 1024 * 1024)
         self.mav_sock.setblocking(False)
         try:
             self.mav_sock.bind(("0.0.0.0", self.mav_port))
@@ -177,18 +180,20 @@ class IsdcGcsBridge(Node):
             pass
         self.cam_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.cam_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.cam_sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1024 * 1024)
+        self.cam_sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4 * 1024 * 1024)
         self.cam_sock.setblocking(False)
-        self.cam_hello_sock: Optional[socket.socket] = None
-        if self.auto_discover_gcs and detect_wsl_windows_host() is None:
-            try:
-                hs = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                hs.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                hs.setblocking(False)
-                hs.bind(("0.0.0.0", self.cam1_port))
-                self.cam_hello_sock = hs
-            except OSError:
-                self.cam_hello_sock = None
+
+        self.cam1_sock = self._bind_cam_sock(self.cam1_port)
+        self.cam2_sock = self._bind_cam_sock(self.cam2_port)
+        self.cam_hello_sock = self.cam1_sock
+        self.peer_ttl_s = 12.0
+        self.gcs_peer_last_seen: Dict[str, float] = {}
+        self.cached_cam_caps: Dict[int, bytes] = {}
+        self.last_caps_tx = 0.0
+        self.last_rpi_health_poll = 0.0
+        self.last_rpi_undervolt_warn = 0.0
+        self.rpi_temp_c: Optional[float] = None
+        self.rpi_throttled: Optional[int] = None
 
         self.t0 = time.monotonic()
         self.mav_seq = 0
@@ -262,6 +267,8 @@ class IsdcGcsBridge(Node):
         cam_qos = QoSProfile(reliability=ReliabilityPolicy.BEST_EFFORT, depth=1)
         self.create_subscription(Image, "/camera/front/image_raw", self._front_img_cb, cam_qos)
         self.create_subscription(Image, "/camera/downward/image_raw", self._nadir_img_cb, cam_qos)
+        self.create_subscription(String, "/camera/capabilities", self._cam_caps_cb, 10)
+        self.cam_ctrl_pub = self.create_publisher(String, "/camera/control", 10)
         self.poly_pub = self.create_publisher(Polygon, "/gcs/uploaded_polygon", 10)
 
         self.create_timer(1.0 / self.telemetry_hz, self._mav_tx_and_rx_tick)
@@ -269,6 +276,41 @@ class IsdcGcsBridge(Node):
             f"ISDC GCS Bridge streaming MAVLink ({self.telemetry_hz:.0f}Hz) -> {self.gcs_targets}:{self.mav_port}, "
             f"Front :{self.cam1_port}, Nadir :{self.cam2_port}"
         )
+
+    @staticmethod
+    def _bind_cam_sock(port: int) -> Optional[socket.socket]:
+        if detect_wsl_windows_host() is not None:
+            return None
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4 * 1024 * 1024)
+            s.setblocking(False)
+            s.bind(("0.0.0.0", port))
+            return s
+        except OSError:
+            return None
+
+    def _send_mav_comp(self, msg_id: int, payload: bytes, comp_id: int) -> None:
+        pkt = pack_mavlink_v2(msg_id, payload, self.mav_seq, sys_id=1, comp_id=comp_id)
+        self.mav_seq = (self.mav_seq + 1) & 0xFF
+        for host in self.gcs_targets:
+            try:
+                self.mav_sock.sendto(pkt, (host, self.mav_port))
+            except OSError:
+                pass
+
+    def _cam_caps_cb(self, msg: String) -> None:
+        try:
+            obj = json.loads(msg.data)
+            cid = int(obj.get("cam_id", 0))
+            obj.setdefault("active", [640, 480, 15, self.jpeg_quality])
+            if len(obj["active"]) >= 4:
+                obj["active"][2] = round(self.cam_fps if self.cam_fps > 0.0 else float(obj["active"][2]), 1)
+                obj["active"][3] = int(self.jpeg_quality)
+            self.cached_cam_caps[cid] = json.dumps(obj, separators=(",", ":")).encode("utf-8")
+        except Exception:
+            pass
 
     def _boot_ms(self) -> int:
         return int((time.monotonic() - self.t0) * 1000.0) & 0xFFFFFFFF
@@ -614,20 +656,23 @@ class IsdcGcsBridge(Node):
         ok, jpg = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), self.jpeg_quality])
         if not ok:
             return
+        tx_sock = self.cam1_sock if cam_id == 0 else self.cam2_sock
+        if tx_sock is None:
+            tx_sock = self.cam_sock
         raw = jpg.tobytes()
         seq = self.cam_seqs[cam_id] = (self.cam_seqs[cam_id] + 1) & 0xFFFFFFFF
-        chunk_sz = 1380
+        chunk_sz = 1280
         total = max(1, (len(raw) + chunk_sz - 1) // chunk_sz)
         for idx in range(total):
             part = raw[idx * chunk_sz:(idx + 1) * chunk_sz]
             pkt = struct.pack("<4sIHH", b"ISDC", seq, idx, total) + part
             for host in self.cam_targets:
                 try:
-                    self.cam_sock.sendto(pkt, (host, port))
+                    tx_sock.sendto(pkt, (host, port))
                 except OSError:
                     break
-            if (idx & 7) == 7:
-                time.sleep(0.00015)
+            if total > 20 and (idx % 6) == 5:
+                time.sleep(0.0002)
 
     def _front_img_cb(self, msg: Image) -> None:
         self._stream_image(msg, 0, self.cam1_port)
@@ -638,23 +683,68 @@ class IsdcGcsBridge(Node):
     def _register_discovered_gcs(self, peer_ip: str) -> None:
         if not self.auto_discover_gcs or peer_ip.startswith("127."):
             return
-        added = False
-        if peer_ip not in self.gcs_targets:
-            self.gcs_targets.append(peer_ip)
-            added = True
-        if peer_ip not in self.cam_targets:
-            self.cam_targets.append(peer_ip)
-            added = True
-        if added:
+        now = time.monotonic()
+        is_new = peer_ip not in self.gcs_peer_last_seen
+        self.gcs_peer_last_seen[peer_ip] = now
+        self._sync_active_peers(now)
+        if is_new:
             self.get_logger().info(f"Auto-discovered GCS laptop peer -> {peer_ip}")
 
+    def _sync_active_peers(self, now: Optional[float] = None) -> None:
+        if not self.auto_discover_gcs:
+            return
+        t = now if now is not None else time.monotonic()
+        stale = [ip for ip, seen in self.gcs_peer_last_seen.items() if (t - seen) > self.peer_ttl_s]
+        for ip in stale:
+            del self.gcs_peer_last_seen[ip]
+        live = [ip for ip, _seen in sorted(self.gcs_peer_last_seen.items(), key=lambda kv: kv[1], reverse=True)]
+        if live:
+            self.gcs_targets = live
+            self.cam_targets = live
+        else:
+            wsl_host = detect_wsl_windows_host()
+            self.gcs_targets = [wsl_host] if wsl_host else ["127.0.0.1"]
+            self.cam_targets = list(self.gcs_targets)
+
+    def _handle_cam_ctrl_datagram(self, data: bytes, sender_ip: str, cam_id: int) -> None:
+        if data.startswith(b"ISDC_HELLO"):
+            self._register_discovered_gcs(sender_ip)
+            caps = self.cached_cam_caps.get(cam_id)
+            if caps:
+                sock = (self.cam1_sock if cam_id == 0 else self.cam2_sock) or self.cam_sock
+                port = self.cam1_port if cam_id == 0 else self.cam2_port
+                try:
+                    sock.sendto(caps, (sender_ip, port))
+                except OSError:
+                    pass
+        elif data.startswith(b"{"):
+            try:
+                cmd = json.loads(data.decode("utf-8", errors="ignore"))
+            except ValueError:
+                return
+            if cmd.get("cmd") == "SET_CAM_CFG":
+                self._register_discovered_gcs(sender_ip)
+                if "quality" in cmd:
+                    self.jpeg_quality = max(20, min(95, int(cmd["quality"])))
+                if "fps" in cmd:
+                    self.cam_fps = max(1.0, min(30.0, float(cmd["fps"])))
+                fwd = String()
+                fwd.data = json.dumps({
+                    "cam_id": int(cmd.get("cam_id", cam_id)),
+                    "width": int(cmd.get("width", 640)),
+                    "height": int(cmd.get("height", 480)),
+                    "fps": float(cmd.get("fps", 15.0)),
+                })
+                self.cam_ctrl_pub.publish(fwd)
+
     def _poll_gcs_rx(self) -> None:
-        if self.cam_hello_sock is not None:
+        for cid, sock in ((0, self.cam1_sock), (1, self.cam2_sock)):
+            if sock is None:
+                continue
             while True:
                 try:
-                    data, addr = self.cam_hello_sock.recvfrom(256)
-                    if data.startswith(b"ISDC_HELLO"):
-                        self._register_discovered_gcs(addr[0])
+                    data, addr = sock.recvfrom(1024)
+                    self._handle_cam_ctrl_datagram(data, addr[0], cid)
                 except (BlockingIOError, OSError):
                     break
         while True:
@@ -706,11 +796,51 @@ class IsdcGcsBridge(Node):
                         self.poly_pub.publish(poly_msg)
                     self.get_logger().info(f"Received {len(self.incoming_waypoints)} waypoints from GCS Mission Upload")
 
+    def _poll_and_send_rpi_health(self, t_ms: int) -> None:
+        now = time.monotonic()
+        if (now - self.last_rpi_health_poll) >= 2.0:
+            self.last_rpi_health_poll = now
+            try:
+                with open("/sys/class/thermal/thermal_zone0/temp", "r", encoding="utf-8") as tf:
+                    self.rpi_temp_c = float(tf.read().strip()) / 1000.0
+            except OSError:
+                pass
+            vc = shutil.which("vcgencmd")
+            if vc:
+                try:
+                    out = subprocess.check_output([vc, "get_throttled"], stderr=subprocess.DEVNULL, timeout=1.0, text=True)
+                    if "0x" in out:
+                        self.rpi_throttled = int(out.split("0x", 1)[1].strip(), 16)
+                except (subprocess.SubprocessError, OSError, ValueError):
+                    pass
+            # Companion heartbeat on MAV_COMP_ID_ONBOARD_COMPUTER (191), never colliding with FC comp_id=1
+            self._send_mav_comp(0, struct.pack("<IBBBBB", 0, 18, 8, 0, 4, 3), comp_id=191)
+            if self.rpi_temp_c is not None:
+                self._send_mav_comp(251, struct.pack("<If10s", t_ms, self.rpi_temp_c, b"rpi_temp_c"), comp_id=191)
+            if self.rpi_throttled is not None:
+                self._send_mav_comp(251, struct.pack("<If10s", t_ms, float(self.rpi_throttled), b"rpi_thrott"), comp_id=191)
+                if (self.rpi_throttled & 0x1) and (now - self.last_rpi_undervolt_warn) >= 10.0:
+                    self.last_rpi_undervolt_warn = now
+                    msg_b = f"RPi5 UNDERVOLTAGE 0x{self.rpi_throttled:X}"[:50].encode("ascii", errors="ignore")
+                    self._send_mav_comp(253, struct.pack("<B50s", 3, msg_b.ljust(50, b"\x00")), comp_id=191)
+        if (now - self.last_caps_tx) >= 2.0 and self.cached_cam_caps:
+            self.last_caps_tx = now
+            for cid, caps in self.cached_cam_caps.items():
+                sock = (self.cam1_sock if cid == 0 else self.cam2_sock) or self.cam_sock
+                port = self.cam1_port if cid == 0 else self.cam2_port
+                for host in self.cam_targets:
+                    try:
+                        sock.sendto(caps, (host, port))
+                    except OSError:
+                        pass
+
     def _mav_tx_and_rx_tick(self) -> None:
+        self._sync_active_peers()
         self._poll_gcs_rx()
         self._poll_lora_rx_serial()
         self._probe_and_poll_rpi_bme280()
         t_ms = self._boot_ms()
+        self._poll_and_send_rpi_health(t_ms)
         agl = self.agl_m if self.agl_m > 0.05 else self.odom_z
 
         # HEARTBEAT (id=0): custom_mode(u32), type(u8=2 QUADROTOR), autopilot(u8=3 ARDUPILOTMEGA), base_mode(u8), status(u8=4), ver(u8=3)

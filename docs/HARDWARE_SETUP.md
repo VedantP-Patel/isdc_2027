@@ -28,18 +28,19 @@
 
 ---
 
-## Companion Computer Launch (`Raspberry Pi 4B / 5`, Headless)
-- **Auto-detect FCU port, baud (`57.6k..921.6k`), and Laptop GCS IP:**
+## Companion Computer Launch & Boot Auto-Start (`Raspberry Pi 4B / 5`, Headless)
+- **Zero-Touch Boot Service (`systemd: isdc-companion.service`):**
+  - Run `bash /home/vedan/isdc_2027/scripts/install_rpi5_autostart.sh` once on the Pi to install `isdc-companion.service`, disable Wi-Fi power saving (`wifi.powersave = 2`), disable USB camera autosuspend (`usbcore.autosuspend=-1` + udev), and cap `journald` to `80M`.
+  - Mode & defaults live in `/etc/isdc/companion.env` (`ISDC_MODE=auto`, `SINGLE_CAMERA_ROLE=front`, `AUTO_EXECUTE=false`, `CAM_W=640`, `CAM_H=480`, `CAM_FPS=15`).
+  - Automatically runs `ros2 launch mars_autonomy hardware.launch.py` if ROS 2 is installed, or falls back to zero-dependency `scripts/rpi5_cam_stream.py` (native V4L2 `mmap` MJPG + CSI `rpicam-vid` + `comp_id = 191` RPi health telemetry) on Debian Trixie.
+- **Auto-detect FCU port, baud (`57.6k..921.6k`), CSI/USB Camera, and Laptop GCS IP:**
   ```bash
   export FASTRTPS_DEFAULT_PROFILES_FILE=/home/vedan/isdc_2027/configs/fastdds_pi4b_shm.xml
-  ros2 launch mars_autonomy hardware.launch.py
+  ros2 launch mars_autonomy hardware.launch.py companion_mode:=auto single_camera_role:=front
   ```
-- **Explicit Overrides (Any Port / Rate / Bandwidth):**
-  ```bash
-  ros2 launch mars_autonomy hardware.launch.py \
-    fcu_url:=/dev/ttyUSB0 fcu_baud:=57600 fcu_protocol:=v2.0 \
-    gcs_host:=192.168.4.2 telemetry_hz:=5.0 cam_fps:=8.0 jpeg_quality:=40
-  ```
+- **Live Camera Resolution / FPS / Quality & LAN Check (`isdc-gcs.exe`):**
+  - In **Settings -> Drone Telemetry & RPi Link**, click **`LAN / Hotspot RPi`** or **`Scan LAN`** to discover the Pi across dynamic hotspot IP changes, toggle **`Auto (Hide CAM 2 if offline) | 1-Cam Focus | Dual`**, or click the resolution/FPS readout in HUD / Settings to change Pi camera resolution & FPS live mid-stream.
+  - Headless camera CLI check: `isdc-gcs.exe --verify-cam` (or `--set-cam 1280x720@15`).
 - **Build Pi Packages:** `make build-pi`
 
 ## Spotter Kill Switch (`firmware/`)

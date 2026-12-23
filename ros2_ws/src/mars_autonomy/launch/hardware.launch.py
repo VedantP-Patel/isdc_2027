@@ -130,15 +130,25 @@ def _launch_setup(context, *args, **kwargs):
     mavros_yaml = os.path.join(repo_root, "configs", "mavros_6c_mini.yaml")
 
     auto_exec = LaunchConfiguration("auto_execute").perform(context).strip().lower() in ("1", "true", "yes")
+    companion_mode = LaunchConfiguration("companion_mode").perform(context).strip().lower() or "auto"
+    single_role = LaunchConfiguration("single_camera_role").perform(context).strip().lower() or "front"
     with_mavros = LaunchConfiguration("with_mavros").perform(context).strip().lower() in ("1", "true", "yes")
     with_cameras = LaunchConfiguration("with_cameras").perform(context).strip().lower() in ("1", "true", "yes")
     with_gcs_bridge = LaunchConfiguration("with_gcs_bridge").perform(context).strip().lower() in ("1", "true", "yes")
     use_servo = LaunchConfiguration("use_mavros_servo").perform(context).strip().lower() in ("1", "true", "yes")
 
-    fcu_url = _resolve_fcu_url(
-        LaunchConfiguration("fcu_url").perform(context),
-        LaunchConfiguration("fcu_baud").perform(context),
-    )
+    fcu_req = LaunchConfiguration("fcu_url").perform(context)
+    fcu_baud_req = LaunchConfiguration("fcu_baud").perform(context)
+    if companion_mode == "camera_only":
+        with_mavros = False
+        fcu_url = ""
+    else:
+        fcu_url = _resolve_fcu_url(fcu_req, fcu_baud_req)
+        if companion_mode == "auto" and fcu_req.strip().lower() == "auto":
+            # Skip mavros startup error loop if no FCU device or MAVLink stream is attached to Pi
+            has_fcu = fcu_url.startswith("tcp://") or (fcu_url.startswith("/") and _sniff_mavlink(fcu_url.split(":")[0], termios.B115200, 0.25))
+            if not has_fcu and not glob.glob("/dev/ttyACM*"):
+                with_mavros = False
     fcu_dev_only = fcu_url.split(":")[0] if fcu_url.startswith("/") else ""
     fcu_protocol = LaunchConfiguration("fcu_protocol").perform(context).strip() or "v2.0"
     gcs_url = LaunchConfiguration("gcs_url").perform(context).strip()
@@ -155,7 +165,7 @@ def _launch_setup(context, *args, **kwargs):
             Node(
                 package="mars_autonomy",
                 executable="dual_camera_v4l2_node.py",
-                parameters=[{"fps": cam_fps}],
+                parameters=[{"fps": cam_fps, "single_camera_role": single_role}],
                 output="screen",
             )
         )
@@ -224,6 +234,8 @@ def _launch_setup(context, *args, **kwargs):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("auto_execute", default_value="false", description="Competition-legal Manual Assist when false"),
+        DeclareLaunchArgument("companion_mode", default_value="auto", description="Companion startup mode: auto, camera_only, or flight"),
+        DeclareLaunchArgument("single_camera_role", default_value="front", description="Slot for single-camera setup: front (:5600) or downward (:5601)"),
         DeclareLaunchArgument("with_mavros", default_value="true", description="Launch mavros_node for Pixhawk 6C Mini"),
         DeclareLaunchArgument("with_cameras", default_value="true", description="Launch dual V4L2 camera publisher on Pi 5"),
         DeclareLaunchArgument("with_gcs_bridge", default_value="true", description="Stream MAVLink & dual cameras to GCS"),

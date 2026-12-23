@@ -5,10 +5,13 @@ use crate::widgets::{
     draw_arc, draw_chevron, draw_floating_capsule_dock, draw_micro_icon, draw_pill_label,
     draw_quadrotor_icon, wind_cardinal, MicroIcon,
 };
-use crate::{theme, CameraLayoutMode, GcsApp, HudFrameInputs, HudSnapshot};
+use crate::{
+    collect_active_errors, default_cam_modes, theme, BenchCommand, CameraLayoutMode, GcsApp,
+    HudFrameInputs, HudSnapshot,
+};
 use eframe::egui;
 use gcs_autopilot::{distance_to_fence_m, is_valid_gps_coord, predict_hover_seconds_remaining};
-use gcs_protocol::KillSwitchState;
+use gcs_protocol::{CameraViewMode, KillSwitchState};
 use gcs_vision::compute_loupe_roi;
 
 impl GcsApp {
@@ -87,11 +90,35 @@ impl GcsApp {
                 };
 
                 let compact_hud = vid_rect.width() < 1180.0;
+                let show_cam2_dock = match self.cam_view_mode {
+                    CameraViewMode::AutoHideAbsent => snap.cam2_frame.is_some(),
+                    CameraViewMode::SingleCam1Focus => false,
+                    CameraViewMode::DualAlways => true,
+                };
+                let effective_layout = if show_cam2_dock {
+                    self.layout_mode
+                } else {
+                    CameraLayoutMode::Cam1Only
+                };
 
-                // Bottom-Left Unified Dual Dock Geometry (Minimap | Cam2 PiP side by side)
-                let dock_w = if compact_hud { 292.0_f32 } else { 418.0_f32 };
+                // Bottom-Left Unified Dock Geometry (Minimap only in 1-Cam Focus, or Minimap | Cam2 PiP)
+                let dock_w = if show_cam2_dock {
+                    if compact_hud {
+                        292.0_f32
+                    } else {
+                        418.0_f32
+                    }
+                } else if compact_hud {
+                    158.0_f32
+                } else {
+                    212.0_f32
+                };
                 let dock_h = if compact_hud { 114.0_f32 } else { 130.0_f32 };
-                let pane_w = (dock_w - 16.0) * 0.5;
+                let pane_w = if show_cam2_dock {
+                    (dock_w - 16.0) * 0.5
+                } else {
+                    dock_w - 12.0
+                };
                 let pane_h = dock_h - 12.0;
                 let dials_left_x = vid_rect.right() - 242.0;
                 let cap_w = if compact_hud { 276.0_f32 } else { 316.0_f32 };
@@ -134,7 +161,10 @@ impl GcsApp {
                     ]
                 };
 
-                if self.layout_mode == CameraLayoutMode::Pip && snap.cam2_frame.is_some() {
+                if show_cam2_dock
+                    && self.layout_mode == CameraLayoutMode::Pip
+                    && snap.cam2_frame.is_some()
+                {
                     let pip_screen = egui::Rect::from_min_max(
                         egui::pos2(
                             vid_rect.left() + pip_rect_norm[0] * vid_rect.width(),
@@ -217,8 +247,12 @@ impl GcsApp {
                     },
                     alert_level,
                     has_cam1: if snap.cam1_frame.is_some() { 1.0 } else { 0.0 },
-                    has_cam2: if snap.cam2_frame.is_some() { 1.0 } else { 0.0 },
-                    layout_mode: self.layout_mode.as_f32(),
+                    has_cam2: if show_cam2_dock && snap.cam2_frame.is_some() {
+                        1.0
+                    } else {
+                        0.0
+                    },
+                    layout_mode: effective_layout.as_f32(),
                     vision_lut_mode: self.vision_lut.as_f32(),
                     wb_r_gain: if self.auto_wb_enabled {
                         self.wb_gains.0
@@ -237,7 +271,11 @@ impl GcsApp {
                     HudPaintCallback {
                         uniforms,
                         cam1_frame: snap.cam1_frame.clone(),
-                        cam2_frame: snap.cam2_frame.clone(),
+                        cam2_frame: if show_cam2_dock {
+                            snap.cam2_frame.clone()
+                        } else {
+                            None
+                        },
                     },
                 ));
 
@@ -254,15 +292,17 @@ impl GcsApp {
                     && batt_ok
                     && !kill_activated
                     && (!snap.lora_usb_connected || lora_ok);
-                let pf_col = if all_ready && gps_ok {
-                    theme::SEMANTIC_SAFE
-                } else if snap.telemetry.telemetry_live && all_ready {
-                    theme::SEMANTIC_WARN
-                } else {
+                let active_errs = collect_active_errors(snap, self.cam_view_mode);
+                let has_crit_err = active_errs.iter().any(|(c, _)| *c);
+                let pf_col = if has_crit_err {
                     theme::SEMANTIC_CRIT
+                } else if all_ready && gps_ok && active_errs.is_empty() {
+                    theme::SEMANTIC_SAFE
+                } else {
+                    theme::SEMANTIC_WARN
                 };
 
-                let tl_w = if compact_hud { 210.0_f32 } else { 308.0_f32 };
+                let tl_w = if compact_hud { 226.0_f32 } else { 324.0_f32 };
                 let top_left = egui::Rect::from_min_size(
                     egui::pos2(vid_rect.left() + 16.0, vid_rect.top() + 14.0),
                     egui::vec2(tl_w, 34.0),
@@ -278,19 +318,28 @@ impl GcsApp {
                     4.5,
                     pf_col,
                 );
-                let pf_lbl = if compact_hud {
-                    if all_ready && gps_ok {
-                        format!("GPS {} • READY", snap.telemetry.gps_sats)
+                let pf_lbl = if !active_errs.is_empty() {
+                    if compact_hud {
+                        format!(
+                            "GPS {} • {} ERR",
+                            snap.telemetry.gps_sats,
+                            active_errs.len()
+                        )
                     } else {
-                        format!("GPS {} • CHECK", snap.telemetry.gps_sats)
+                        format!(
+                            "GPS {} SATS • {} FAULT{} / CHECK",
+                            snap.telemetry.gps_sats,
+                            active_errs.len(),
+                            if active_errs.len() == 1 { "" } else { "S" }
+                        )
                     }
-                } else if all_ready && gps_ok {
+                } else if compact_hud {
+                    format!("GPS {} • READY", snap.telemetry.gps_sats)
+                } else {
                     format!(
                         "GPS 3D  •  {} SATS  •  PREFLIGHT READY",
                         snap.telemetry.gps_sats
                     )
-                } else {
-                    format!("GPS {} SATS  •  PREFLIGHT CHECK", snap.telemetry.gps_sats)
                 };
                 p.with_clip_rect(egui::Rect::from_min_max(
                     top_left.min,
@@ -321,9 +370,16 @@ impl GcsApp {
                     self.preflight_open = !self.preflight_open;
                 }
                 if self.preflight_open {
+                    let err_rows = active_errs.len().min(7);
+                    let card_h = 132.0
+                        + if err_rows > 0 {
+                            20.0 + err_rows as f32 * 17.0
+                        } else {
+                            0.0
+                        };
                     let card = egui::Rect::from_min_size(
                         egui::pos2(top_left.left(), top_left.bottom() + 6.0),
-                        egui::vec2(246.0, 128.0),
+                        egui::vec2(316.0, card_h),
                     );
                     theme::paint_glass_card(p, card, 10.0);
                     let kill_pf_ok = !kill_activated && (!snap.lora_usb_connected || lora_ok);
@@ -369,6 +425,39 @@ impl GcsApp {
                             egui::FontId::proportional(10.0),
                             c,
                         );
+                    }
+                    if err_rows > 0 {
+                        let div_y = card.top() + 128.0;
+                        p.line_segment(
+                            [
+                                egui::pos2(card.left() + 10.0, div_y),
+                                egui::pos2(card.right() - 10.0, div_y),
+                            ],
+                            egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE),
+                        );
+                        p.text(
+                            egui::pos2(card.left() + 12.0, div_y + 11.0),
+                            egui::Align2::LEFT_CENTER,
+                            format!("ACTIVE ERRORS ({})", active_errs.len()),
+                            egui::FontId::proportional(9.5),
+                            theme::SEMANTIC_WARN,
+                        );
+                        let ec = p.with_clip_rect(card.shrink2(egui::vec2(10.0, 4.0)));
+                        for (ei, (is_crit, emsg)) in active_errs.iter().take(7).enumerate() {
+                            let ey = div_y + 27.0 + ei as f32 * 17.0;
+                            let ecol = if *is_crit {
+                                theme::SEMANTIC_CRIT
+                            } else {
+                                theme::SEMANTIC_WARN
+                            };
+                            ec.text(
+                                egui::pos2(card.left() + 12.0, ey),
+                                egui::Align2::LEFT_CENTER,
+                                format!("• {emsg}"),
+                                egui::FontId::proportional(10.0),
+                                ecol,
+                            );
+                        }
                     }
                 }
 
@@ -846,16 +935,105 @@ impl GcsApp {
                     egui::FontId::monospace(mono_sz),
                     theme::TEXT_PRIMARY,
                 );
-                tp_card.text(
-                    telem_card.min + egui::vec2(10.0, 52.0),
-                    egui::Align2::LEFT_CENTER,
+                let cam_row_txt = if show_cam2_dock {
                     format!(
                         "{}×{} • C1:{:.0} • C2:{:.0} fps",
                         src_w, src_h, snap.cam1_fps, snap.cam2_fps
-                    ),
+                    )
+                } else {
+                    format!("{}×{} • {:.0} fps  [SET]", src_w, src_h, snap.cam1_fps)
+                };
+                let cam_row_rect = egui::Rect::from_min_size(
+                    telem_card.min + egui::vec2(6.0, 42.0),
+                    egui::vec2(telem_card.width() - 12.0, 19.0),
+                );
+                tp_card.text(
+                    telem_card.min + egui::vec2(10.0, 52.0),
+                    egui::Align2::LEFT_CENTER,
+                    cam_row_txt,
                     egui::FontId::proportional(if compact_hud { 9.5 } else { 10.5 }),
                     theme::ACCENT_CYAN,
                 );
+                if ui
+                    .interact(
+                        cam_row_rect,
+                        ui.id().with("hud_cam_res_btn"),
+                        egui::Sense::click(),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("Click to change RPi camera resolution / FPS / quality live")
+                    .clicked()
+                {
+                    if let Some(ref c) = snap.cam1_caps {
+                        self.cam_req_width = c.active_width;
+                        self.cam_req_height = c.active_height;
+                        self.cam_req_fps = c.active_fps;
+                        self.cam_req_quality = c.active_quality;
+                    }
+                    self.cam_ctrl_open = !self.cam_ctrl_open;
+                }
+                if self.cam_ctrl_open {
+                    let modes = snap
+                        .cam1_caps
+                        .as_ref()
+                        .filter(|c| !c.modes.is_empty())
+                        .map(|c| c.modes.clone())
+                        .unwrap_or_else(default_cam_modes);
+                    egui::Area::new(ui.id().with("hud_cam_ctrl_pop"))
+                        .order(egui::Order::Foreground)
+                        .fixed_pos(egui::pos2(telem_card.left() - 228.0, telem_card.top()))
+                        .show(ctx, |ui| {
+                            egui::Frame::none()
+                                .fill(theme::GLASS_CAPSULE)
+                                .stroke(egui::Stroke::new(1.0_f32, theme::GLASS_STROKE))
+                                .rounding(10.0)
+                                .inner_margin(8.0)
+                                .show(ui, |ui| {
+                                    ui.set_width(204.0);
+                                    ui.strong("Live Cam Stream Config");
+                                    ui.horizontal_wrapped(|ui| {
+                                        for m in modes.iter().take(6) {
+                                            let sel = self.cam_req_width == m.width
+                                                && self.cam_req_height == m.height;
+                                            if ui
+                                                .selectable_label(
+                                                    sel,
+                                                    format!("{}x{}", m.width, m.height),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.cam_req_width = m.width;
+                                                self.cam_req_height = m.height;
+                                                self.cam_req_fps = self.cam_req_fps.min(m.max_fps);
+                                            }
+                                        }
+                                    });
+                                    ui.add(
+                                        egui::Slider::new(&mut self.cam_req_fps, 2.0..=30.0)
+                                            .text("FPS"),
+                                    );
+                                    ui.add(
+                                        egui::Slider::new(&mut self.cam_req_quality, 25..=90)
+                                            .text("Qual"),
+                                    );
+                                    ui.horizontal(|ui| {
+                                        if ui.button("Apply Live").clicked() {
+                                            let _ =
+                                                self.bench_tx.send(BenchCommand::SetCamConfig {
+                                                    cam_id: if self.swapped_cams { 1 } else { 0 },
+                                                    width: self.cam_req_width,
+                                                    height: self.cam_req_height,
+                                                    fps: self.cam_req_fps,
+                                                    quality: self.cam_req_quality,
+                                                });
+                                        }
+                                        if ui.button("Close").clicked() {
+                                            self.cam_ctrl_open = false;
+                                        }
+                                    });
+                                });
+                        });
+                }
                 let has_ext_hygro_src = snap.mav_msg_stats.iter().any(|s| {
                     s.count > 0
                         && (s.name == "HYGROMETER_SENSOR"
@@ -1032,8 +1210,9 @@ impl GcsApp {
                     }
                 }
 
-                // 4. BOTTOM-LEFT UNIFIED DUAL DOCK (Minimap Left + Cam 2 PiP Right)
-                if snap.cam2_frame.is_some()
+                // 4. BOTTOM-LEFT UNIFIED DOCK (Minimap only when 1-cam active, or Minimap + Cam 2 PiP)
+                if show_cam2_dock
+                    && snap.cam2_frame.is_some()
                     && self.layout_mode == CameraLayoutMode::Pip
                     && !self.pip_custom_pos
                 {
@@ -1175,65 +1354,98 @@ impl GcsApp {
                     egui::Color32::WHITE,
                 );
 
-                // Right slot of Bottom-Left Dual Dock: Cam 2 PiP / SWAP & SPLIT pill
-                if snap.cam2_frame.is_none()
-                    || self.layout_mode != CameraLayoutMode::Pip
-                    || self.pip_custom_pos
-                {
-                    p.rect_filled(pip_dock_rect, 7.0, egui::Color32::from_rgb(12, 15, 20));
-                    p.text(
-                        pip_dock_rect.center() + egui::vec2(0.0, -7.0),
-                        egui::Align2::CENTER_CENTER,
-                        if self.pip_custom_pos {
-                            "CAM 2 DETACHED"
-                        } else {
-                            "CAM 2 STANDBY"
-                        },
-                        egui::FontId::proportional(10.5),
-                        theme::TEXT_MUTED,
-                    );
-                    if !self.pip_custom_pos {
-                        p.text(
-                            pip_dock_rect.center() + egui::vec2(0.0, 9.0),
-                            egui::Align2::CENTER_CENTER,
-                            "UDP :5601",
-                            egui::FontId::monospace(8.5),
-                            egui::Color32::from_rgb(82, 92, 108),
-                        );
-                    }
-                }
+                // Small 1-Cam / Dual Focus pill on Minimap top-right corner
+                let cam_mode_pill = egui::Rect::from_min_size(
+                    egui::pos2(map_rect.right() - 56.0, map_rect.top() + 5.0),
+                    egui::vec2(50.0, 16.0),
+                );
+                p.rect_filled(cam_mode_pill, 5.0, theme::GLASS_CAPSULE);
                 p.rect_stroke(
-                    pip_dock_rect,
-                    7.0,
+                    cam_mode_pill,
+                    5.0,
                     egui::Stroke::new(1.0_f32, theme::GLASS_STROKE),
                 );
-                let swap_split_rect = egui::Rect::from_min_size(
-                    egui::pos2(pip_dock_rect.right() - 92.0, pip_dock_rect.bottom() - 22.0),
-                    egui::vec2(87.0, 18.0),
-                );
-                p.rect_filled(swap_split_rect, 5.0, theme::GLASS_CAPSULE);
-                p.rect_stroke(
-                    swap_split_rect,
-                    5.0,
-                    egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE),
-                );
                 p.text(
-                    swap_split_rect.center(),
+                    cam_mode_pill.center(),
                     egui::Align2::CENTER_CENTER,
-                    "SWAP / SPLIT",
-                    egui::FontId::proportional(9.5),
-                    egui::Color32::WHITE,
+                    self.cam_view_mode.label(),
+                    egui::FontId::proportional(8.8),
+                    theme::ACCENT_CYAN,
                 );
-                let ss_resp = ui.interact(
-                    swap_split_rect,
-                    ui.id().with("swap_split_dock"),
-                    egui::Sense::click(),
-                );
-                if ss_resp.clicked() {
-                    self.swapped_cams = !self.swapped_cams;
-                    let _ = self.cam_swap_tx.send(self.swapped_cams);
-                } else if ss_resp.secondary_clicked() {
-                    self.layout_mode = self.layout_mode.next();
+                if ui
+                    .interact(
+                        cam_mode_pill,
+                        ui.id().with("dock_cam_view_btn"),
+                        egui::Sense::click(),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("Cycle Camera Focus: Auto / 1-Cam / Dual")
+                    .clicked()
+                {
+                    self.cam_view_mode = self.cam_view_mode.next();
+                }
+
+                // Right slot of Bottom-Left Dual Dock: Cam 2 PiP / SWAP & SPLIT (hidden when 1-cam focused)
+                if show_cam2_dock {
+                    if snap.cam2_frame.is_none()
+                        || self.layout_mode != CameraLayoutMode::Pip
+                        || self.pip_custom_pos
+                    {
+                        p.rect_filled(pip_dock_rect, 7.0, egui::Color32::from_rgb(12, 15, 20));
+                        p.text(
+                            pip_dock_rect.center() + egui::vec2(0.0, -7.0),
+                            egui::Align2::CENTER_CENTER,
+                            if self.pip_custom_pos {
+                                "CAM 2 DETACHED"
+                            } else {
+                                "CAM 2 STANDBY"
+                            },
+                            egui::FontId::proportional(10.5),
+                            theme::TEXT_MUTED,
+                        );
+                        if !self.pip_custom_pos {
+                            p.text(
+                                pip_dock_rect.center() + egui::vec2(0.0, 9.0),
+                                egui::Align2::CENTER_CENTER,
+                                "UDP :5601",
+                                egui::FontId::monospace(8.5),
+                                egui::Color32::from_rgb(82, 92, 108),
+                            );
+                        }
+                    }
+                    p.rect_stroke(
+                        pip_dock_rect,
+                        7.0,
+                        egui::Stroke::new(1.0_f32, theme::GLASS_STROKE),
+                    );
+                    let swap_split_rect = egui::Rect::from_min_size(
+                        egui::pos2(pip_dock_rect.right() - 92.0, pip_dock_rect.bottom() - 22.0),
+                        egui::vec2(87.0, 18.0),
+                    );
+                    p.rect_filled(swap_split_rect, 5.0, theme::GLASS_CAPSULE);
+                    p.rect_stroke(
+                        swap_split_rect,
+                        5.0,
+                        egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE),
+                    );
+                    p.text(
+                        swap_split_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "SWAP / SPLIT",
+                        egui::FontId::proportional(9.5),
+                        egui::Color32::WHITE,
+                    );
+                    let ss_resp = ui.interact(
+                        swap_split_rect,
+                        ui.id().with("swap_split_dock"),
+                        egui::Sense::click(),
+                    );
+                    if ss_resp.clicked() {
+                        self.swapped_cams = !self.swapped_cams;
+                        let _ = self.cam_swap_tx.send(self.swapped_cams);
+                    } else if ss_resp.secondary_clicked() {
+                        self.layout_mode = self.layout_mode.next();
+                    }
                 }
 
                 // 5. BOTTOM-RIGHT DUAL CIRCULAR FLIGHT DIALS

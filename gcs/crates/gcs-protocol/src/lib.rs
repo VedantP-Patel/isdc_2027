@@ -374,6 +374,53 @@ pub enum MeshMessage {
     Bookmark { zone: u8, label: String },
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CamModeOption {
+    pub width: u32,
+    pub height: u32,
+    pub max_fps: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RemoteCamCaps {
+    pub cam_id: u8,
+    pub name: String,
+    pub active_width: u32,
+    pub active_height: u32,
+    pub active_fps: f32,
+    pub active_quality: u8,
+    pub modes: Vec<CamModeOption>,
+}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CameraViewMode {
+    /// Automatically hide Cam 2 dock and C2 indicators when no Cam 2 stream is live.
+    #[default]
+    AutoHideAbsent,
+    /// Always focus exclusively on Camera 1 HUD view.
+    SingleCam1Focus,
+    /// Always display Dual Camera PiP / Split dock even while Cam 2 is on standby.
+    DualAlways,
+}
+
+impl CameraViewMode {
+    pub fn next(self) -> Self {
+        match self {
+            Self::AutoHideAbsent => Self::SingleCam1Focus,
+            Self::SingleCam1Focus => Self::DualAlways,
+            Self::DualAlways => Self::AutoHideAbsent,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AutoHideAbsent => "Auto",
+            Self::SingleCam1Focus => "1-Cam",
+            Self::DualAlways => "Dual",
+        }
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum ProtocolError {
     #[error("packet too short for 8-byte WireHeader")]

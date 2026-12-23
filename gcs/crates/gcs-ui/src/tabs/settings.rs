@@ -1,7 +1,8 @@
 use crate::widgets::bento_card;
-use crate::{theme, BenchCommand, GcsApp, HudSnapshot};
+use crate::{collect_active_errors, default_cam_modes, theme, BenchCommand, GcsApp, HudSnapshot};
 use eframe::egui;
 use gcs_autopilot::{is_valid_baud, LinkMode, StreamRateProfile, STANDARD_BAUDS};
+use gcs_protocol::CameraViewMode;
 use std::time::Duration;
 
 impl GcsApp {
@@ -90,6 +91,20 @@ impl GcsApp {
                                     }
                                     if ui.button("UDP Only").clicked() {
                                         let _ = self.bench_tx.send(BenchCommand::SetLinkMode(LinkMode::UdpOnly));
+                                    }
+                                    if ui.button("LAN / Hotspot RPi").clicked() {
+                                        self.link_rpi_host_buf = "auto".to_string();
+                                        let port = self.link_udp_port_buf.trim().parse::<u16>().unwrap_or(14550);
+                                        let _ = self.bench_tx.send(BenchCommand::SetUdpRemote(port, None));
+                                        let _ = self.bench_tx.send(BenchCommand::ScanRpiLan);
+                                    }
+                                    if ui.button("USB-C OTG (10.55.0.1)").clicked() {
+                                        self.link_rpi_host_buf = "10.55.0.1".to_string();
+                                        let port = self.link_udp_port_buf.trim().parse::<u16>().unwrap_or(14550);
+                                        let _ = self.bench_tx.send(BenchCommand::SetUdpRemote(port, Some("10.55.0.1".to_string())));
+                                    }
+                                    if ui.button("Scan LAN").clicked() {
+                                        let _ = self.bench_tx.send(BenchCommand::ScanRpiLan);
                                     }
                                 });
 
@@ -192,6 +207,31 @@ impl GcsApp {
                                         let _ = self.bench_tx.send(BenchCommand::SetUdpRemote(port, rem_opt));
                                     }
                                 });
+                                if let Some(ref peer) = snap.rpi_peer_ip {
+                                    ui.colored_label(theme::ACCENT_CYAN, format!("Active RPi Peer: {peer}"));
+                                }
+                                if snap.rpi_temp_c.is_some() || snap.rpi_throttled.is_some() {
+                                    let t_str = snap.rpi_temp_c.map(|t| format!("{t:.1}°C")).unwrap_or_else(|| "--".to_string());
+                                    let th = snap.rpi_throttled.unwrap_or(0);
+                                    let col = if (th & 0xF) != 0 { theme::SEMANTIC_CRIT } else if th != 0 { theme::SEMANTIC_WARN } else { theme::ACCENT_LIME };
+                                    ui.colored_label(col, format!("RPi 5 Health: CPU {t_str} | throttled=0x{th:X}"));
+                                }
+                                if let Some(ref ls) = snap.lan_scan_status {
+                                    ui.small(ls);
+                                }
+                                if !snap.lan_candidates.is_empty() {
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.label("LAN Hosts:");
+                                        for ip in &snap.lan_candidates {
+                                            let clean_ip = ip.split_whitespace().next().unwrap_or(ip.as_str()).to_string();
+                                            if ui.button(format!("Use {ip}")).clicked() {
+                                                self.link_rpi_host_buf = clean_ip.clone();
+                                                let port = self.link_udp_port_buf.trim().parse::<u16>().unwrap_or(14550);
+                                                let _ = self.bench_tx.send(BenchCommand::SetUdpRemote(port, Some(clean_ip)));
+                                            }
+                                        }
+                                    });
+                                }
 
                                 // Telemetry stream rate profile
                                 ui.horizontal_wrapped(|ui| {
@@ -212,14 +252,88 @@ impl GcsApp {
                                 ui.separator();
                                 ui.heading("Vision & Edge RPi Link");
                                 ui.add_space(4.0);
-                                let (src_w, src_h) = snap.cam1_frame.as_ref().map(|f| (f.width, f.height)).unwrap_or((1280, 720));
+                                let (src_w, src_h) = snap.cam1_frame.as_ref().map(|f| (f.width, f.height)).unwrap_or((640, 480));
                                 ui.colored_label(
                                     theme::ACCENT_LIME,
                                     format!(
-                                        "LIVE 1:1: {}×{} @ {:.0}fps (Direct Raw WGPU Texture)",
-                                        src_w, src_h, snap.cam1_fps
+                                        "LIVE 1:1: {}×{} @ {:.0}fps{}",
+                                        src_w,
+                                        src_h,
+                                        snap.cam1_fps,
+                                        snap.cam1_caps.as_ref().map(|c| format!(" ({})", c.name)).unwrap_or_default()
                                     ),
                                 );
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label("Cam Layout:");
+                                    for (vm, lbl) in [
+                                        (CameraViewMode::AutoHideAbsent, "Auto (Hide CAM 2 if offline)"),
+                                        (CameraViewMode::SingleCam1Focus, "1-Cam Focus"),
+                                        (CameraViewMode::DualAlways, "Dual"),
+                                    ] {
+                                        ui.selectable_value(&mut self.cam_view_mode, vm, lbl);
+                                    }
+                                });
+                                let modes = snap
+                                    .cam1_caps
+                                    .as_ref()
+                                    .filter(|c| !c.modes.is_empty())
+                                    .map(|c| c.modes.clone())
+                                    .unwrap_or_else(default_cam_modes);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label("RPi Res:");
+                                    egui::ComboBox::from_id_salt("rpi_res_combo")
+                                        .selected_text(format!("{}×{}", self.cam_req_width, self.cam_req_height))
+                                        .width(120.0)
+                                        .show_ui(ui, |ui| {
+                                            for m in &modes {
+                                                let lbl = format!("{}×{} (max {:.0}fps)", m.width, m.height, m.max_fps);
+                                                if ui
+                                                    .selectable_label(
+                                                        self.cam_req_width == m.width && self.cam_req_height == m.height,
+                                                        lbl,
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    self.cam_req_width = m.width;
+                                                    self.cam_req_height = m.height;
+                                                    self.cam_req_fps = self.cam_req_fps.min(m.max_fps);
+                                                }
+                                            }
+                                        });
+                                    ui.add(egui::Slider::new(&mut self.cam_req_fps, 2.0..=30.0).text("FPS"));
+                                    ui.add(egui::Slider::new(&mut self.cam_req_quality, 25..=90).text("Qual"));
+                                    if ui.button("Apply Live").clicked() {
+                                        let _ = self.bench_tx.send(BenchCommand::SetCamConfig {
+                                            cam_id: 0,
+                                            width: self.cam_req_width,
+                                            height: self.cam_req_height,
+                                            fps: self.cam_req_fps,
+                                            quality: self.cam_req_quality,
+                                        });
+                                    }
+                                });
+                                ui.horizontal_wrapped(|ui| {
+                                    for (lbl, pw, ph, pfps, pq) in [
+                                        ("Low BW 640×480@10", 640u32, 480u32, 10.0f32, 45u8),
+                                        ("Balanced 640×480@15", 640, 480, 15.0, 55),
+                                        ("HD 1280×720@15", 1280, 720, 15.0, 60),
+                                        ("Full HD 1920×1080@10", 1920, 1080, 10.0, 60),
+                                    ] {
+                                        if ui.button(lbl).clicked() {
+                                            self.cam_req_width = pw;
+                                            self.cam_req_height = ph;
+                                            self.cam_req_fps = pfps;
+                                            self.cam_req_quality = pq;
+                                            let _ = self.bench_tx.send(BenchCommand::SetCamConfig {
+                                                cam_id: 0,
+                                                width: pw,
+                                                height: ph,
+                                                fps: pfps,
+                                                quality: pq,
+                                            });
+                                        }
+                                    }
+                                });
                                 ui.add_space(4.0);
                                 ui.horizontal(|ui| {
                                     ui.checkbox(&mut self.auto_wb_enabled, "Neutral Auto WB");
@@ -348,6 +462,20 @@ impl GcsApp {
                                                 h.snr_db,
                                                 h.pkt_len
                                             ),
+                                        );
+                                    }
+                                }
+
+                                ui.separator();
+                                let all_errs = collect_active_errors(snap, self.cam_view_mode);
+                                ui.heading(format!("All Active Errors & Alerts ({})", all_errs.len()));
+                                if all_errs.is_empty() {
+                                    ui.colored_label(theme::SEMANTIC_SAFE, "All systems nominal — 0 active errors.");
+                                } else {
+                                    for (is_crit, msg) in &all_errs {
+                                        ui.colored_label(
+                                            if *is_crit { theme::SEMANTIC_CRIT } else { theme::SEMANTIC_WARN },
+                                            format!("• {msg}"),
                                         );
                                     }
                                 }

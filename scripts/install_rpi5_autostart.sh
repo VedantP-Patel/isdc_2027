@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Idempotent RPi 5 headless boot-to-flight auto-start installer (systemd + Wi-Fi/USB hardening).
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PI_USER="${SUDO_USER:-$(whoami)}"
+
+echo "[1/5] Installing /etc/isdc/companion.env (preserving existing settings)..."
+sudo mkdir -p /etc/isdc
+if [ ! -f /etc/isdc/companion.env ]; then
+  sudo tee /etc/isdc/companion.env >/dev/null <<'EOF'
+# ISDC 2027 RPi 5 Companion Configuration
+# ISDC_MODE: auto | camera_only | flight | standalone_cam
+ISDC_MODE=auto
+SINGLE_CAMERA_ROLE=front
+# Competition safety: keep false on boot so drone never arms/moves autonomously on power-up
+AUTO_EXECUTE=false
+CAM_W=640
+CAM_H=480
+CAM_FPS=15
+JPEG_QUALITY=55
+GCS_HOST=auto
+EOF
+fi
+
+echo "[2/5] Disabling Wi-Fi power_save across all NetworkManager connections..."
+sudo mkdir -p /etc/NetworkManager/conf.d
+sudo tee /etc/NetworkManager/conf.d/99-isdc-wifi-powersave.conf >/dev/null <<'EOF'
+[connection]
+wifi.powersave = 2
+EOF
+sudo systemctl reload NetworkManager >/dev/null 2>&1 || sudo systemctl restart NetworkManager >/dev/null 2>&1 || true
+
+echo "[3/5] Disabling USB autosuspend for UVC cameras & udev persistence..."
+sudo tee /etc/udev/rules.d/99-isdc-usb-power.rules >/dev/null <<'EOF'
+ACTION=="add", SUBSYSTEM=="usb", ATTR{power/control}="on"
+EOF
+sudo udevadm control --reload-rules >/dev/null 2>&1 || true
+CMDLINE="/boot/firmware/cmdline.txt"
+[ -f "$CMDLINE" ] || CMDLINE="/boot/cmdline.txt"
+if [ -f "$CMDLINE" ] && ! grep -q "usbcore.autosuspend=-1" "$CMDLINE"; then
+  sudo sed -i 's/$/ usbcore.autosuspend=-1/' "$CMDLINE"
+fi
+
+echo "[4/5] Bounding systemd journal size (80M) to protect SD card..."
+sudo mkdir -p /etc/systemd/journald.conf.d
+sudo tee /etc/systemd/journald.conf.d/99-isdc-size.conf >/dev/null <<'EOF'
+[Journal]
+SystemMaxUse=80M
+EOF
+sudo systemctl restart systemd-journald >/dev/null 2>&1 || true
+
+echo "[5/5] Installing and starting isdc-companion.service..."
+chmod +x "$REPO_DIR/scripts/isdc_companion_entry.sh" "$REPO_DIR/scripts/rpi5_cam_stream.py"
+sudo tee /etc/systemd/system/isdc-companion.service >/dev/null <<EOF
+[Unit]
+Description=ISDC 2027 Raspberry Pi 5 Companion Stack & Camera Streamer
+After=network.target NetworkManager.service avahi-daemon.service
+Wants=avahi-daemon.service
+
+[Service]
+Type=simple
+User=$PI_USER
+WorkingDirectory=$REPO_DIR
+ExecStart=/usr/bin/env bash $REPO_DIR/scripts/isdc_companion_entry.sh
+Restart=always
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable isdc-companion.service >/dev/null
+sudo systemctl restart isdc-companion.service
+sleep 2
+sudo systemctl --no-pager --lines=12 status isdc-companion.service || true
