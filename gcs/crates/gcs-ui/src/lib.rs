@@ -16,7 +16,7 @@ use anim::{compute_drop_reticle_offset_m, SpringF32};
 use calibration_3d::Calibration3DState;
 use eframe::egui;
 use gcs_autopilot::{
-    core_param_metadata, AdsbTarget, DetectedSerialPort, LinkMode,
+    core_param_metadata, is_valid_gps_coord, AdsbTarget, DetectedSerialPort, LinkMode,
     MavlinkMsgStat, MissionAssistantState, MultiSourcePositions, OperatingMode, ParamMetaEntry,
     ParamMetaItem, RadioLinkHealth, StreamRateProfile, TelemetrySample, WindState,
 };
@@ -328,6 +328,8 @@ pub struct GcsApp {
     pub(crate) link_tcp_addr_buf: String,
     pub(crate) link_rpi_host_buf: String,
     pub(crate) link_udp_port_buf: String,
+    pub(crate) invert_hud_roll: bool,
+    pub(crate) invert_hud_pitch: bool,
 }
 
 impl GcsApp {
@@ -449,6 +451,8 @@ impl GcsApp {
             link_tcp_addr_buf: "raspberrypi.local:5760".to_string(),
             link_rpi_host_buf: "auto".to_string(),
             link_udp_port_buf: "14550".to_string(),
+            invert_hud_roll: false,
+            invert_hud_pitch: false,
         }
     }
 }
@@ -486,7 +490,7 @@ impl eframe::App for GcsApp {
             }
         }
         self.map_tiles.poll_ready(ctx);
-        if self.map_follow_drone {
+        if self.map_follow_drone && is_valid_gps_coord(snap.telemetry.gps_lat, snap.telemetry.gps_lon) {
             self.map_center_lat = snap.telemetry.gps_lat;
             self.map_center_lon = snap.telemetry.gps_lon;
         }
@@ -576,8 +580,10 @@ impl eframe::App for GcsApp {
         };
         let roll_tgt = wrap_target(self.roll_spring.value, snap.telemetry.roll_rad);
         let pitch_tgt = wrap_target(self.pitch_spring.value, snap.telemetry.pitch_rad);
-        let roll = self.roll_spring.step(roll_tgt, dt, 22.0, reduced_motion);
-        let pitch = self.pitch_spring.step(pitch_tgt, dt, 22.0, reduced_motion);
+        let raw_roll = self.roll_spring.step(roll_tgt, dt, 22.0, reduced_motion);
+        let raw_pitch = self.pitch_spring.step(pitch_tgt, dt, 22.0, reduced_motion);
+        let roll = if self.invert_hud_roll { -raw_roll } else { raw_roll };
+        let pitch = if self.invert_hud_pitch { -raw_pitch } else { raw_pitch };
         let [dx_m, dy_m] = compute_drop_reticle_offset_m(
             snap.telemetry.agl_ft,
             snap.telemetry.vx_mps,
@@ -639,9 +645,12 @@ impl eframe::App for GcsApp {
         trigger_rec = hud_in.trigger_rec;
 
         if trigger_poi {
+            let has_fix = is_valid_gps_coord(snap.telemetry.gps_lat, snap.telemetry.gps_lon);
+            let base_lat = if has_fix { snap.telemetry.gps_lat } else { self.map_center_lat };
+            let base_lon = if has_fix { snap.telemetry.gps_lon } else { self.map_center_lon };
             let (plat, plon) = mission_geo::offset_latlon_m(
-                snap.telemetry.gps_lat,
-                snap.telemetry.gps_lon,
+                base_lat,
+                base_lon,
                 (snap.telemetry.yaw_rad as f64).cos() * 15.0,
                 (snap.telemetry.yaw_rad as f64).sin() * 15.0,
             );

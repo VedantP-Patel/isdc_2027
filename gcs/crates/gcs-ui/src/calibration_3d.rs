@@ -90,7 +90,7 @@ impl Default for Calibration3DState {
             prev_subtab: CalSubTab::Accel6Axis,
             subtab_anim: SpringF32::new(1.0),
             subtab_pill_x: SpringF32::new(0.0),
-            live_imu_mode: false,
+            live_imu_mode: true,
             accel_step: 0,
             accel_captured: [false; 6],
             roll_spring: SpringF32::new(0.0),
@@ -117,20 +117,23 @@ impl Default for Calibration3DState {
 }
 
 #[inline]
-fn rotate_vec(pt: [f32; 3], roll: f32, pitch: f32, yaw: f32) -> [f32; 3] {
+pub(crate) fn rotate_vec(pt: [f32; 3], roll: f32, pitch: f32, yaw: f32) -> [f32; 3] {
     let (sr, cr) = roll.sin_cos();
     let (sp, cp) = pitch.sin_cos();
     let (sy, cy) = yaw.sin_cos();
 
+    // Roll (+roll = right wing -Y drops toward -Z)
     let y1 = pt[1] * cr - pt[2] * sr;
     let z1 = pt[1] * sr + pt[2] * cr;
     let x1 = pt[0];
 
-    let x2 = x1 * cp + z1 * sp;
-    let z2 = -x1 * sp + z1 * cp;
+    // Pitch (+pitch = nose +X rises toward +Z)
+    let x2 = x1 * cp - z1 * sp;
+    let z2 = x1 * sp + z1 * cp;
     let y2 = y1;
 
-    [x2 * cy - y2 * sy, x2 * sy + y2 * cy, z2]
+    // Yaw (+yaw = NED clockwise turn from +X nose toward -Y right)
+    [x2 * cy + y2 * sy, -x2 * sy + y2 * cy, z2]
 }
 
 #[inline]
@@ -448,4 +451,24 @@ pub fn draw_pid_step_response(p: &egui::Painter, rect: egui::Rect, pid_p: f32, p
     let scan_pos = pts[i0].lerp(pts[i0 + 1], frac);
     let edge_fade = (scan_t / 0.1).min((1.0 - scan_t) / 0.1).clamp(0.0, 1.0);
     p.circle_filled(scan_pos, 4.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, (edge_fade * 255.0) as u8));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotate_vec_matches_aerospace_roll_pitch_yaw_signs() {
+        // +Pitch (nose up): nose (+X) lifts toward +Z
+        let pitched = rotate_vec([1.0, 0.0, 0.0], 0.0, 0.5, 0.0);
+        assert!(pitched[2] > 0.4);
+
+        // +Roll (right bank): right wing (-Y) dips toward -Z
+        let rolled = rotate_vec([0.0, -1.0, 0.0], 0.5, 0.0, 0.0);
+        assert!(rolled[2] < -0.4);
+
+        // +Yaw (clockwise): nose (+X) rotates toward right wing (-Y)
+        let yawed = rotate_vec([1.0, 0.0, 0.0], 0.0, 0.0, 0.5);
+        assert!(yawed[1] < -0.4);
+    }
 }

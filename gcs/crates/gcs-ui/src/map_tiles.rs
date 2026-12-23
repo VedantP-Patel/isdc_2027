@@ -141,7 +141,7 @@ pub struct MapTileManager {
 
 impl MapTileManager {
     pub fn new(cache_dir: impl Into<PathBuf>) -> Self {
-        let cache_dir = cache_dir.into();
+        let cache_dir = resolve_cache_dir(cache_dir.into());
         let _ = fs::create_dir_all(&cache_dir);
         let (req_tx, req_rx) = mpsc::channel::<TileKey>();
         let (res_tx, res_rx) = mpsc::channel::<(TileKey, Option<DecodedTile>)>();
@@ -203,37 +203,44 @@ impl MapTileManager {
         }
     }
 
-    /// Fallback: if exact `key` is still downloading, sample matching sub-UV from a cached parent (`Z-1..Z-4`).
+    /// Fallback: if exact `key` is still downloading or uncached, sample matching sub-UV
+    /// from cached ancestors (`Z-1..Z-6`) or alternate cached styles.
     pub fn find_ancestor_uv(&mut self, ctx: &egui::Context, key: TileKey) -> Option<(egui::TextureId, egui::Rect)> {
-        for dz in 1..=4u8 {
-            if key.z < dz {
-                break;
-            }
-            let pz = key.z - dz;
-            let px = key.x >> dz;
-            let py = key.y >> dz;
-            let pkey = TileKey { style: key.style, z: pz, x: px, y: py };
-            if !self.textures.contains_key(&pkey) {
-                let path = tile_cache_path(&self.cache_dir, pkey);
-                if path.exists() {
-                    if let Some(tile) = decode_file_tile(&path, pkey) {
-                        let img = egui::ColorImage::from_rgba_unmultiplied([tile.width, tile.height], &tile.rgba);
-                        let tex_name = format!("map_{}_{}_{}_{}", pkey.style.slug(), pkey.z, pkey.x, pkey.y);
-                        let handle = ctx.load_texture(tex_name, img, egui::TextureOptions::LINEAR);
-                        self.textures.insert(pkey, handle);
+        let styles = [key.style, MapStyle::DarkTactical, MapStyle::OpenStreetMap, MapStyle::Satellite];
+        for style_try in styles {
+            for dz in 0..=6u8 {
+                if dz == 0 && style_try == key.style {
+                    continue;
+                }
+                if key.z < dz {
+                    break;
+                }
+                let pz = key.z - dz;
+                let px = key.x >> dz;
+                let py = key.y >> dz;
+                let pkey = TileKey { style: style_try, z: pz, x: px, y: py };
+                if !self.textures.contains_key(&pkey) {
+                    let path = tile_cache_path(&self.cache_dir, pkey);
+                    if path.exists() {
+                        if let Some(tile) = decode_file_tile(&path, pkey) {
+                            let img = egui::ColorImage::from_rgba_unmultiplied([tile.width, tile.height], &tile.rgba);
+                            let tex_name = format!("map_{}_{}_{}_{}", pkey.style.slug(), pkey.z, pkey.x, pkey.y);
+                            let handle = ctx.load_texture(tex_name, img, egui::TextureOptions::LINEAR);
+                            self.textures.insert(pkey, handle);
+                        }
                     }
                 }
-            }
-            if let Some(tex) = self.textures.get(&pkey) {
-                let scale = 1u32 << dz;
-                let sub_x = (key.x & (scale - 1)) as f32 / scale as f32;
-                let sub_y = (key.y & (scale - 1)) as f32 / scale as f32;
-                let step = 1.0 / scale as f32;
-                let uv = egui::Rect::from_min_max(
-                    egui::pos2(sub_x, sub_y),
-                    egui::pos2(sub_x + step, sub_y + step),
-                );
-                return Some((tex.id(), uv));
+                if let Some(tex) = self.textures.get(&pkey) {
+                    let scale = 1u32 << dz;
+                    let sub_x = (key.x & (scale - 1)) as f32 / scale as f32;
+                    let sub_y = (key.y & (scale - 1)) as f32 / scale as f32;
+                    let step = 1.0 / scale as f32;
+                    let uv = egui::Rect::from_min_max(
+                        egui::pos2(sub_x, sub_y),
+                        egui::pos2(sub_x + step, sub_y + step),
+                    );
+                    return Some((tex.id(), uv));
+                }
             }
         }
         None
@@ -333,11 +340,62 @@ impl MapTileManager {
     }
 }
 
+fn resolve_cache_dir(preferred: PathBuf) -> PathBuf {
+    let has_tiles = |p: &Path| {
+        p.join("sat").exists() || p.join("dark_osm").exists() || p.join("osm").exists()
+    };
+    if has_tiles(&preferred) {
+        return preferred;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for anc in exe.ancestors().skip(1).take(4) {
+            for cand in [anc.join("isdc_map_cache"), anc.join("map_cache"), anc.join("gcs").join("map_cache")] {
+                if has_tiles(&cand) {
+                    return cand;
+                }
+            }
+        }
+    }
+    preferred
+}
+
+/// Detect uniform light-grey `"Map data not yet available"` placeholder tiles returned by tile servers.
+pub fn is_uniform_light_placeholder(rgba: &[u8]) -> bool {
+    if rgba.len() < 64 {
+        return true;
+    }
+    let mut min_rgb = [255u8; 3];
+    let mut max_rgb = [0u8; 3];
+    let mut luma_sum = 0u64;
+    let mut count = 0u64;
+    for px in rgba.chunks_exact(4).step_by(17) {
+        for c in 0..3 {
+            min_rgb[c] = min_rgb[c].min(px[c]);
+            max_rgb[c] = max_rgb[c].max(px[c]);
+        }
+        luma_sum += (px[0] as u64 + px[1] as u64 + px[2] as u64) / 3;
+        count += 1;
+    }
+    if count == 0 {
+        return true;
+    }
+    let avg_luma = luma_sum / count;
+    let ch_spread = (max_rgb[0] - min_rgb[0])
+        .max(max_rgb[1] - min_rgb[1])
+        .max(max_rgb[2] - min_rgb[2]);
+    let tint_delta = max_rgb[0].max(max_rgb[1]).max(max_rgb[2])
+        - min_rgb[0].min(min_rgb[1]).min(min_rgb[2]);
+    avg_luma >= 170 && ch_spread <= 14 && tint_delta <= 14
+}
+
 fn decode_file_tile(path: &Path, key: TileKey) -> Option<DecodedTile> {
     let bytes = fs::read(path).ok()?;
     let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
     let (w, h) = img.dimensions();
     let mut rgba = img.into_raw();
+    if is_uniform_light_placeholder(&rgba) {
+        return None;
+    }
     if key.style == MapStyle::DarkTactical {
         // Convert bright street tiles into crisp GTA-6 dark-slate tactical tiles
         for px in rgba.chunks_exact_mut(4) {
@@ -363,17 +421,27 @@ fn download_tile_to_disk(cache_dir: &Path, key: TileKey) -> bool {
     }
     let tmp = path.with_extension("tmp");
     let url = key.style.tile_url(key.z, key.x, key.y);
-    let status = Command::new("curl.exe")
-        .args(["-fsSL", "--max-time", "5", "-A", "ISDC-GCS/2027", "-o"])
+    let mut cmd = Command::new("curl.exe");
+    cmd.args(["-fsSL", "--max-time", "8", "-A", "ISDC-GCS/2027", "-o"])
         .arg(&tmp)
-        .arg(&url)
-        .status();
+        .arg(&url);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let status = cmd.status();
     if let Ok(st) = status {
         if st.success() && tmp.exists() {
-            if let Ok(meta) = fs::metadata(&tmp) {
-                if meta.len() > 100 {
-                    let _ = fs::rename(&tmp, &path);
-                    return true;
+            if let Ok(bytes) = fs::read(&tmp) {
+                if bytes.len() > 100 {
+                    if let Ok(img) = image::load_from_memory(&bytes) {
+                        let rgba = img.to_rgba8();
+                        if !is_uniform_light_placeholder(rgba.as_raw()) {
+                            let _ = fs::rename(&tmp, &path);
+                            return true;
+                        }
+                    }
                 }
             }
         }
@@ -530,5 +598,17 @@ mod tests {
 
         let p = tile_cache_path(Path::new("./isdc_map_cache"), tiles[0]);
         assert!(p.to_string_lossy().contains("dark_osm"));
+
+        let blank_grey = vec![204u8; 64 * 64 * 4];
+        assert!(is_uniform_light_placeholder(&blank_grey));
+
+        let mut varied = vec![0u8; 64 * 64 * 4];
+        for (i, c) in varied.chunks_exact_mut(4).enumerate() {
+            c[0] = (i % 255) as u8;
+            c[1] = 100;
+            c[2] = 50;
+            c[3] = 255;
+        }
+        assert!(!is_uniform_light_placeholder(&varied));
     }
 }

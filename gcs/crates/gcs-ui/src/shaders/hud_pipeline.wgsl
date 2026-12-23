@@ -187,7 +187,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
             let c_r = cos(u.roll_rad);
             let s_r = sin(u.roll_rad);
             let pitch_off = clamp(u.pitch_rad * 0.16, -0.14, 0.14);
-            let rp = vec2<f32>(p.x * c_r - p.y * s_r, p.x * s_r + p.y * c_r) + vec2<f32>(0.0, pitch_off);
+            // Screen +Y points down: pitching nose UP (+pitch_rad) drops Earth horizon downward (+Y)
+            let rp = vec2<f32>(p.x * c_r - p.y * s_r, p.x * s_r + p.y * c_r) - vec2<f32>(0.0, pitch_off);
             let ladder_window = smoothstep(0.20, 0.13, abs(p.y));
 
             let d_h = min(

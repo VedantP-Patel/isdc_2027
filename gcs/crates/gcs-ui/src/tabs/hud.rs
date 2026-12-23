@@ -10,7 +10,7 @@ use crate::{
 };
 use eframe::egui;
 use gcs_autopilot::{
-    distance_to_fence_m,
+    distance_to_fence_m, is_valid_gps_coord,
     predict_hover_seconds_remaining,
 };
 use gcs_protocol::KillSwitchState;
@@ -321,7 +321,10 @@ impl GcsApp {
                             }
                             d_tick += 5;
                         }
-                        let home_bearing = ((77.5102 - snap.telemetry.gps_lon).atan2(12.8231 - snap.telemetry.gps_lat) as f32).to_degrees().rem_euclid(360.0);
+                        let has_gps_fix = is_valid_gps_coord(snap.telemetry.gps_lat, snap.telemetry.gps_lon);
+                        let map_lat = if has_gps_fix { snap.telemetry.gps_lat } else { self.map_center_lat };
+                        let map_lon = if has_gps_fix { snap.telemetry.gps_lon } else { self.map_center_lon };
+                        let home_bearing = ((self.map_center_lon - map_lon).atan2(self.map_center_lat - map_lat) as f32).to_degrees().rem_euclid(360.0);
                         let h_rel = ((home_bearing - hdg_deg + 180.0).rem_euclid(360.0) - 180.0).clamp(-40.0, 40.0);
                         tp.text(egui::pos2(tape_rect.center().x + h_rel * px_per_deg, tape_rect.bottom() - 4.0), egui::Align2::CENTER_BOTTOM, "H", egui::FontId::proportional(9.5), theme::ACCENT_LIME);
                         let nmode_rect = egui::Rect::from_min_size(egui::pos2(tape_rect.right() + 7.0, tape_rect.top()), egui::vec2(nmode_w, 30.0));
@@ -438,7 +441,12 @@ impl GcsApp {
                         let (src_w, src_h) = snap.cam1_frame.as_ref().map(|f| (f.width, f.height)).unwrap_or((1280, 720));
                         let rng_m = (snap.rangefinder_m.max(snap.telemetry.agl_ft / 3.28084) * 1.4).max(1.0);
                         let mono_sz = if compact_hud { 8.5 } else { 9.5 };
-                        tp_card.text(telem_card.min + egui::vec2(8.0, 14.0), egui::Align2::LEFT_CENTER, format!("{:.4}°, {:.4}°", snap.telemetry.gps_lat, snap.telemetry.gps_lon), egui::FontId::monospace(mono_sz), egui::Color32::WHITE);
+                        let gps_line = if has_gps_fix {
+                            format!("{:.4}°, {:.4}°", snap.telemetry.gps_lat, snap.telemetry.gps_lon)
+                        } else {
+                            format!("{:.4}°, {:.4}° (NO FIX)", map_lat, map_lon)
+                        };
+                        tp_card.text(telem_card.min + egui::vec2(8.0, 14.0), egui::Align2::LEFT_CENTER, gps_line, egui::FontId::monospace(mono_sz), egui::Color32::WHITE);
                         tp_card.text(telem_card.min + egui::vec2(8.0, 32.0), egui::Align2::LEFT_CENTER, format!("RNG {:.1}m • AZM {:03.0}°", rng_m, hdg_deg), egui::FontId::monospace(mono_sz), theme::TEXT_PRIMARY);
                         tp_card.text(telem_card.min + egui::vec2(8.0, 50.0), egui::Align2::LEFT_CENTER, format!("{}×{} C1:{:.0} C2:{:.0}fps", src_w, src_h, snap.cam1_fps, snap.cam2_fps), egui::FontId::proportional(if compact_hud { 9.5 } else { 10.5 }), theme::ACCENT_CYAN);
 
@@ -509,17 +517,17 @@ impl GcsApp {
                         if (map_rot - target_rot).abs() > 0.002 && !reduced_motion {
                             ctx.request_repaint();
                         }
-                        draw_slippy_map_ex(ctx, p, map_rect, &mut self.map_tiles, snap.telemetry.gps_lat, snap.telemetry.gps_lon, self.map_zoom, self.map_style, self.offline_only, map_rot, map_scale);
+                        draw_slippy_map_ex(ctx, p, map_rect, &mut self.map_tiles, map_lat, map_lon, self.map_zoom, self.map_style, self.offline_only, map_rot, map_scale);
                         let mp = p.with_clip_rect(map_rect);
                         let mc = map_rect.center();
-                        let mpp = (meters_per_pixel(snap.telemetry.gps_lat, self.map_zoom).max(0.05) as f32) / map_scale.max(0.4);
+                        let mpp = (meters_per_pixel(map_lat, self.map_zoom).max(0.05) as f32) / map_scale.max(0.4);
                         let hover_mini_s = predict_hover_seconds_remaining(&snap.telemetry, snap.r_int_ohm, cap_mah);
                         let r_rth_mini = ((hover_mini_s * 5.0 * 0.45).clamp(25.0, 2500.0) / mpp).clamp(26.0, 48.0);
                         mp.circle_filled(mc, r_rth_mini, egui::Color32::from_rgba_unmultiplied(0, 229, 255, 28));
                         mp.circle_stroke(mc, r_rth_mini, egui::Stroke::new(1.6_f32, theme::ACCENT_CYAN));
                         let chevron_yaw = snap.telemetry.yaw_rad + map_rot;
                         draw_quadrotor_icon(&mp, mc + egui::vec2(0.0, -4.0), chevron_yaw, 8.5, egui::Color32::WHITE);
-                        mp.text(mc + egui::vec2(0.0, 14.0), egui::Align2::CENTER_CENTER, "SAFE RTH", egui::FontId::proportional(9.0), egui::Color32::WHITE);
+                        mp.text(mc + egui::vec2(0.0, 14.0), egui::Align2::CENTER_CENTER, if has_gps_fix { "SAFE RTH" } else { "NO GPS • HOME" }, egui::FontId::proportional(9.0), egui::Color32::WHITE);
                         p.rect_stroke(map_rect, 7.0, egui::Stroke::new(1.0_f32, theme::GLASS_STROKE));
                         p.rect_filled(n_pill, 5.0, theme::GLASS_CAPSULE);
                         p.text(n_pill.center(), egui::Align2::CENTER_CENTER, if self.map_nose_up { "HDG" } else { "N / HDG" }, egui::FontId::proportional(9.5), egui::Color32::WHITE);

@@ -32,6 +32,15 @@ pub fn is_valid_baud(baud: u32) -> bool {
     (1200..=3_000_000).contains(&baud)
 }
 
+/// Returns true for real WGS84 coordinates, rejecting Null Island `(0.0, 0.0)` when GPS has no 3D fix.
+pub fn is_valid_gps_coord(lat: f64, lon: f64) -> bool {
+    lat.is_finite()
+        && lon.is_finite()
+        && lat.abs() <= 90.0
+        && lon.abs() <= 180.0
+        && (lat.abs() > 0.05 || lon.abs() > 0.05)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkMode {
     Auto,
@@ -938,8 +947,12 @@ impl MavlinkUdpReader {
                 );
             }
             MavMessage::GLOBAL_POSITION_INT(gp) => {
-                telem.gps_lat = gp.lat as f64 / 1e7;
-                telem.gps_lon = gp.lon as f64 / 1e7;
+                let lat = gp.lat as f64 / 1e7;
+                let lon = gp.lon as f64 / 1e7;
+                if is_valid_gps_coord(lat, lon) {
+                    telem.gps_lat = lat;
+                    telem.gps_lon = lon;
+                }
                 telem.agl_ft = (gp.relative_alt as f32 / 1000.0) * 3.28084;
                 self.record_msg_stat(
                     "GLOBAL_POSITION_INT",
@@ -947,8 +960,8 @@ impl MavlinkUdpReader {
                     hdr.component_id,
                     format!(
                         "lat={:.5} lon={:.5} rel_alt={:.1}m",
-                        telem.gps_lat,
-                        telem.gps_lon,
+                        lat,
+                        lon,
                         gp.relative_alt as f32 / 1000.0
                     ),
                 );
@@ -1092,7 +1105,11 @@ impl MavlinkUdpReader {
                 );
             }
             MavMessage::GPS_RAW_INT(g) => {
-                self.multi_pos.gps1 = Some((g.lat as f64 / 1e7, g.lon as f64 / 1e7));
+                let lat = g.lat as f64 / 1e7;
+                let lon = g.lon as f64 / 1e7;
+                if is_valid_gps_coord(lat, lon) {
+                    self.multi_pos.gps1 = Some((lat, lon));
+                }
                 telem.gps_sats = g.satellites_visible;
                 self.record_msg_stat(
                     "GPS_RAW_INT",
@@ -1682,5 +1699,7 @@ mod tests {
         assert_eq!(reader.radio_health.rssi, 180);
         assert_eq!(reader.radio_health.remrssi, 165);
         assert_eq!(reader.radio_health.txbuf_pct, 88);
+        assert!(!is_valid_gps_coord(0.0, 0.0));
+        assert!(is_valid_gps_coord(12.8231, 77.5102));
     }
 }

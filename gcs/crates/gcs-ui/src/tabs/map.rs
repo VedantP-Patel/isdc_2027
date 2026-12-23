@@ -13,7 +13,7 @@ use crate::{
 };
 use eframe::egui;
 use gcs_autopilot::{
-    predict_hover_seconds_remaining, OperatingMode,
+    is_valid_gps_coord, predict_hover_seconds_remaining, OperatingMode,
 };
 use gcs_vision::postprocess::build_mars_report;
 use gcs_vision::recorder::BookmarkRecord;
@@ -112,9 +112,14 @@ impl GcsApp {
                                     draw_corner_brackets(&mp, area_box, 10.0, egui::Stroke::new(1.8_f32, egui::Color32::from_rgba_unmultiplied(240, 244, 248, 200)));
                                     mp.text(area_box.min + egui::vec2(8.0, 6.0), egui::Align2::LEFT_TOP, format!("OFFLINE AREA ({:.0}m)", self.area_radius_m), egui::FontId::proportional(10.0), egui::Color32::from_rgba_unmultiplied(232, 238, 248, 220));
 
+                                    let (drone_lat, drone_lon) = if is_valid_gps_coord(snap.telemetry.gps_lat, snap.telemetry.gps_lon) {
+                                        (snap.telemetry.gps_lat, snap.telemetry.gps_lon)
+                                    } else {
+                                        (self.map_center_lat, self.map_center_lon)
+                                    };
                                     // Safe RTH Battery Reach Ring with soft cyan aura centered on drone
                                     let rth_m = (hover_s_map * 5.0 * 0.45).clamp(25.0, 2500.0);
-                                    let drone_sp = latlon_to_screen(snap.telemetry.gps_lat, snap.telemetry.gps_lon, self.map_center_lat, self.map_center_lon, self.map_zoom, map_rect);
+                                    let drone_sp = latlon_to_screen(drone_lat, drone_lon, self.map_center_lat, self.map_center_lon, self.map_zoom, map_rect);
                                     let r_rth_px = (rth_m / mpp).clamp(22.0, 520.0);
                                     let rth_col = if hover_s_map < 180.0 { theme::SEMANTIC_WARN } else { theme::ACCENT_CYAN };
                                     mp.circle_stroke(drone_sp, r_rth_px, egui::Stroke::new(6.0_f32, egui::Color32::from_rgba_unmultiplied(0, 229, 255, 28)));
@@ -162,7 +167,7 @@ impl GcsApp {
                                     }
 
                                     // Camera Footprint Polygon
-                                    let fp_coords = compute_camera_footprint(snap.telemetry.gps_lat, snap.telemetry.gps_lon, (snap.telemetry.agl_ft / 3.28084).max(3.0), snap.telemetry.yaw_rad);
+                                    let fp_coords = compute_camera_footprint(drone_lat, drone_lon, (snap.telemetry.agl_ft / 3.28084).max(3.0), snap.telemetry.yaw_rad);
                                     let fp_pts: Vec<egui::Pos2> = fp_coords.iter().map(|&(la, lo)| latlon_to_screen(la, lo, self.map_center_lat, self.map_center_lon, self.map_zoom, map_rect)).collect();
                                     mp.add(egui::Shape::convex_polygon(fp_pts, egui::Color32::from_rgba_unmultiplied(56, 189, 248, 42), egui::Stroke::new(1.4_f32, theme::ACCENT_CYAN)));
 

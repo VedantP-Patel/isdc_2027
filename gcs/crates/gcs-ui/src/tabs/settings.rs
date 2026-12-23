@@ -222,6 +222,10 @@ impl GcsApp {
                                     ui.checkbox(&mut self.auto_wb_enabled, "Neutral Auto WB");
                                     ui.checkbox(&mut self.reflex_enabled, "Immediate Pacing (0ms)");
                                 });
+                                ui.horizontal(|ui| {
+                                    ui.checkbox(&mut self.invert_hud_roll, "Invert HUD Roll");
+                                    ui.checkbox(&mut self.invert_hud_pitch, "Invert HUD Pitch");
+                                });
                                 ui.add(egui::Slider::new(&mut self.vision_cfg.loupe_zoom, 2.0..=6.0).text("Target Loupe Zoom (x)"));
                                 ui.horizontal(|ui| {
                                     if ui.selectable_value(&mut self.edge_mode_b, false, "Mode A: Full Video").clicked() {
