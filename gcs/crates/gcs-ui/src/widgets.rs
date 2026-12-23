@@ -26,6 +26,24 @@ pub(crate) fn draw_pill_label(
     painter.galley(pos + egui::vec2(5.0, 2.5), galley, text_col);
 }
 
+pub(crate) fn draw_chevron(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    pointing_up: bool,
+    col: egui::Color32,
+) {
+    let dy = if pointing_up { -2.2 } else { 2.2 };
+    let st = egui::Stroke::new(1.5_f32, col);
+    painter.line_segment(
+        [center + egui::vec2(-4.0, -dy), center + egui::vec2(0.0, dy)],
+        st,
+    );
+    painter.line_segment(
+        [center + egui::vec2(0.0, dy), center + egui::vec2(4.0, -dy)],
+        st,
+    );
+}
+
 pub(crate) fn bento_card() -> egui::Frame {
     egui::Frame::none()
         .fill(theme::BG_PANEL)

@@ -2,8 +2,8 @@ use crate::hud_shader::{estimate_wb_gains, HudPaintCallback, HudShaderUniforms};
 use crate::map_tiles::{draw_slippy_map_ex, meters_per_pixel};
 use crate::mission_geo::haversine_m;
 use crate::widgets::{
-    draw_arc, draw_floating_capsule_dock, draw_micro_icon, draw_pill_label, draw_quadrotor_icon,
-    wind_cardinal, MicroIcon,
+    draw_arc, draw_chevron, draw_floating_capsule_dock, draw_micro_icon, draw_pill_label,
+    draw_quadrotor_icon, wind_cardinal, MicroIcon,
 };
 use crate::{theme, CameraLayoutMode, GcsApp, HudFrameInputs, HudSnapshot};
 use eframe::egui;
@@ -280,32 +280,42 @@ impl GcsApp {
                 );
                 let pf_lbl = if compact_hud {
                     if all_ready && gps_ok {
-                        format!("GPS {} • READY v", snap.telemetry.gps_sats)
+                        format!("GPS {} • READY", snap.telemetry.gps_sats)
                     } else {
-                        format!("GPS {} • CHECK v", snap.telemetry.gps_sats)
+                        format!("GPS {} • CHECK", snap.telemetry.gps_sats)
                     }
                 } else if all_ready && gps_ok {
                     format!(
-                        "GPS 3D  •  {} SATS  •  PREFLIGHT READY v",
+                        "GPS 3D  •  {} SATS  •  PREFLIGHT READY",
                         snap.telemetry.gps_sats
                     )
                 } else {
-                    format!("GPS {} SATS  •  PREFLIGHT CHECK v", snap.telemetry.gps_sats)
+                    format!("GPS {} SATS  •  PREFLIGHT CHECK", snap.telemetry.gps_sats)
                 };
-                p.with_clip_rect(top_left.shrink2(egui::vec2(8.0, 2.0)))
-                    .text(
-                        egui::pos2(top_left.left() + 30.0, top_left.center().y),
-                        egui::Align2::LEFT_CENTER,
-                        pf_lbl,
-                        egui::FontId::proportional(if compact_hud { 10.5 } else { 11.5 }),
-                        egui::Color32::WHITE,
-                    );
+                p.with_clip_rect(egui::Rect::from_min_max(
+                    top_left.min,
+                    egui::pos2(top_left.right() - 26.0, top_left.bottom()),
+                ))
+                .text(
+                    egui::pos2(top_left.left() + 30.0, top_left.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    pf_lbl,
+                    egui::FontId::proportional(if compact_hud { 10.5 } else { 11.5 }),
+                    egui::Color32::WHITE,
+                );
+                draw_chevron(
+                    p,
+                    egui::pos2(top_left.right() - 15.0, top_left.center().y),
+                    self.preflight_open,
+                    theme::TEXT_MUTED,
+                );
                 if ui
                     .interact(
                         top_left,
                         ui.id().with("preflight_pill"),
                         egui::Sense::click(),
                     )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
                 {
                     self.preflight_open = !self.preflight_open;
@@ -453,6 +463,7 @@ impl GcsApp {
                 );
                 if ui
                     .interact(fs_btn, ui.id().with("top_fs_btn"), egui::Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
                 {
                     self.is_fullscreen = !self.is_fullscreen;
@@ -471,7 +482,7 @@ impl GcsApp {
                     egui::vec2(tape_w, 30.0),
                 );
                 theme::paint_glass_card(p, tape_rect, 11.0);
-                let tp = p.with_clip_rect(tape_rect);
+                let tp = p.with_clip_rect(tape_rect.shrink2(egui::vec2(8.0, 2.0)));
                 let px_per_deg = tape_w / 84.0;
                 let start_deg = ((hdg_deg - 45.0) / 5.0).floor() as i32 * 5;
                 let end_deg = ((hdg_deg + 45.0) / 5.0).ceil() as i32 * 5;
@@ -540,15 +551,15 @@ impl GcsApp {
                         .to_degrees()
                         .rem_euclid(360.0);
                 let h_rel =
-                    ((home_bearing - hdg_deg + 180.0).rem_euclid(360.0) - 180.0).clamp(-40.0, 40.0);
+                    ((home_bearing - hdg_deg + 180.0).rem_euclid(360.0) - 180.0).clamp(-32.0, 32.0);
                 tp.text(
                     egui::pos2(
                         tape_rect.center().x + h_rel * px_per_deg,
-                        tape_rect.bottom() - 4.0,
+                        tape_rect.bottom() - 3.5,
                     ),
                     egui::Align2::CENTER_BOTTOM,
                     "H",
-                    egui::FontId::proportional(9.5),
+                    egui::FontId::proportional(9.0),
                     theme::ACCENT_LIME,
                 );
                 let nmode_rect = egui::Rect::from_min_size(
@@ -558,6 +569,7 @@ impl GcsApp {
                 theme::paint_glass_card(p, nmode_rect, 11.0);
                 if ui
                     .interact(nmode_rect, ui.id().with("top_n_mode"), egui::Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
                 {
                     self.map_nose_up = !self.map_nose_up;
@@ -754,15 +766,15 @@ impl GcsApp {
                     egui::FontId::proportional(if compact_hud { 10.0 } else { 11.0 }),
                     theme::TEXT_PRIMARY,
                 );
-                p.text(
-                    egui::pos2(l_head.right() - 10.0, l_head.center().y),
-                    egui::Align2::RIGHT_CENTER,
-                    if self.show_loupe { "^" } else { "v" },
-                    egui::FontId::proportional(12.0),
+                draw_chevron(
+                    p,
+                    egui::pos2(l_head.right() - 14.0, l_head.center().y),
+                    loupe_expanded,
                     theme::TEXT_MUTED,
                 );
                 if ui
                     .interact(l_head, ui.id().with("loupe_hdr_btn"), egui::Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .on_hover_text("Toggle Target Loupe [Z]")
                     .clicked()
                 {
@@ -821,24 +833,24 @@ impl GcsApp {
                     format!("{:.4}°, {:.4}° (NO FIX)", map_lat, map_lon)
                 };
                 tp_card.text(
-                    telem_card.min + egui::vec2(8.0, 14.0),
+                    telem_card.min + egui::vec2(10.0, 15.0),
                     egui::Align2::LEFT_CENTER,
                     gps_line,
                     egui::FontId::monospace(mono_sz),
                     egui::Color32::WHITE,
                 );
                 tp_card.text(
-                    telem_card.min + egui::vec2(8.0, 32.0),
+                    telem_card.min + egui::vec2(10.0, 34.0),
                     egui::Align2::LEFT_CENTER,
                     format!("RNG {:.1}m • AZM {:03.0}°", rng_m, hdg_deg),
                     egui::FontId::monospace(mono_sz),
                     theme::TEXT_PRIMARY,
                 );
                 tp_card.text(
-                    telem_card.min + egui::vec2(8.0, 50.0),
+                    telem_card.min + egui::vec2(10.0, 52.0),
                     egui::Align2::LEFT_CENTER,
                     format!(
-                        "{}×{} C1:{:.0} C2:{:.0}fps",
+                        "{}×{} • C1:{:.0} • C2:{:.0} fps",
                         src_w, src_h, snap.cam1_fps, snap.cam2_fps
                     ),
                     egui::FontId::proportional(if compact_hud { 9.5 } else { 10.5 }),
@@ -886,8 +898,14 @@ impl GcsApp {
                     }
                     _ => ("ATMO NO DATA (I2C/PARAM)".to_string(), theme::TEXT_MUTED),
                 };
+                let atmo_dot_col = if atmo_src == "BME" || atmo_src == "BARO2" {
+                    theme::SEMANTIC_SAFE
+                } else {
+                    atmo_col
+                };
+                tp_card.circle_filled(telem_card.min + egui::vec2(13.0, 70.0), 3.0, atmo_dot_col);
                 tp_card.text(
-                    telem_card.min + egui::vec2(8.0, 69.0),
+                    telem_card.min + egui::vec2(21.0, 70.0),
                     egui::Align2::LEFT_CENTER,
                     atmo_line,
                     egui::FontId::monospace(if compact_hud { 8.0 } else { 9.0 }),
@@ -909,17 +927,33 @@ impl GcsApp {
                         ),
                         egui::vec2(bw - 4.0, act_bar.height() - 8.0),
                     );
-                    let resp = ui.interact(r, ui.id().with(("hud_act", idx)), egui::Sense::click());
+                    let resp = ui
+                        .interact(r, ui.id().with(("hud_act", idx)), egui::Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let rec_active = idx == 2 && self.recording;
                     p.rect_filled(
                         r,
                         7.0,
-                        if resp.hovered() {
+                        if rec_active {
+                            egui::Color32::from_rgba_unmultiplied(127, 29, 29, 145)
+                        } else if resp.hovered() {
                             egui::Color32::from_rgb(44, 52, 66)
                         } else {
                             theme::BG_ELEVATED
                         },
                     );
-                    p.rect_stroke(r, 7.0, egui::Stroke::new(1.0_f32, theme::GLASS_STROKE));
+                    p.rect_stroke(
+                        r,
+                        7.0,
+                        egui::Stroke::new(
+                            1.0_f32,
+                            if rec_active {
+                                theme::SEMANTIC_CRIT
+                            } else {
+                                theme::GLASS_STROKE
+                            },
+                        ),
+                    );
                     match idx {
                         0 => {
                             draw_micro_icon(
@@ -1084,20 +1118,31 @@ impl GcsApp {
                 let chevron_yaw = snap.telemetry.yaw_rad + map_rot;
                 draw_quadrotor_icon(
                     &mp,
-                    mc + egui::vec2(0.0, -4.0),
+                    mc + egui::vec2(0.0, -7.0),
                     chevron_yaw,
                     8.5,
                     egui::Color32::WHITE,
                 );
+                let map_status_lbl = if has_gps_fix {
+                    "SAFE RTH"
+                } else {
+                    "NO GPS • HOME"
+                };
+                let status_pill = egui::Rect::from_center_size(
+                    mc + egui::vec2(0.0, 22.0),
+                    egui::vec2(if has_gps_fix { 64.0 } else { 86.0 }, 16.0),
+                );
+                mp.rect_filled(status_pill, 5.0, theme::GLASS_CAPSULE);
+                mp.rect_stroke(
+                    status_pill,
+                    5.0,
+                    egui::Stroke::new(1.0_f32, theme::GLASS_STROKE),
+                );
                 mp.text(
-                    mc + egui::vec2(0.0, 14.0),
+                    status_pill.center(),
                     egui::Align2::CENTER_CENTER,
-                    if has_gps_fix {
-                        "SAFE RTH"
-                    } else {
-                        "NO GPS • HOME"
-                    },
-                    egui::FontId::proportional(9.0),
+                    map_status_lbl,
+                    egui::FontId::proportional(8.8),
                     egui::Color32::WHITE,
                 );
                 p.rect_stroke(
@@ -1106,6 +1151,7 @@ impl GcsApp {
                     egui::Stroke::new(1.0_f32, theme::GLASS_STROKE),
                 );
                 p.rect_filled(n_pill, 5.0, theme::GLASS_CAPSULE);
+                p.rect_stroke(n_pill, 5.0, egui::Stroke::new(1.0_f32, theme::GLASS_STROKE));
                 p.text(
                     n_pill.center(),
                     egui::Align2::CENTER_CENTER,
@@ -1121,7 +1167,7 @@ impl GcsApp {
                 {
                     p.rect_filled(pip_dock_rect, 7.0, egui::Color32::from_rgb(12, 15, 20));
                     p.text(
-                        pip_dock_rect.center(),
+                        pip_dock_rect.center() + egui::vec2(0.0, -7.0),
                         egui::Align2::CENTER_CENTER,
                         if self.pip_custom_pos {
                             "CAM 2 DETACHED"
@@ -1131,6 +1177,15 @@ impl GcsApp {
                         egui::FontId::proportional(10.5),
                         theme::TEXT_MUTED,
                     );
+                    if !self.pip_custom_pos {
+                        p.text(
+                            pip_dock_rect.center() + egui::vec2(0.0, 9.0),
+                            egui::Align2::CENTER_CENTER,
+                            "UDP :5601",
+                            egui::FontId::monospace(8.5),
+                            egui::Color32::from_rgb(82, 92, 108),
+                        );
+                    }
                 }
                 p.rect_stroke(
                     pip_dock_rect,
@@ -1380,6 +1435,20 @@ impl GcsApp {
                     ],
                     egui::Stroke::new(1.5_f32, vv_col),
                 );
+                if snap.cam1_frame.is_none() && self.layout_mode != CameraLayoutMode::Cam2Only {
+                    let standby_pill = egui::Rect::from_center_size(
+                        egui::pos2(cam1_center_x, cam1_center_y + 118.0),
+                        egui::vec2(214.0, 24.0),
+                    );
+                    theme::paint_glass_card(p, standby_pill, 12.0);
+                    p.text(
+                        standby_pill.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "CAM 1 STANDBY  •  UDP :5600",
+                        egui::FontId::monospace(9.5),
+                        theme::TEXT_MUTED,
+                    );
+                }
 
                 // Kill Switch Activated Alert Banner + GeoFence Proximity + ADS-B
                 if kill_activated {

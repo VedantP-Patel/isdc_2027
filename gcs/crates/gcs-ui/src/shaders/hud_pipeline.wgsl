@@ -41,11 +41,16 @@ fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
     return out;
 }
 
-fn mars_fallback(uv: vec2<f32>, t: f32) -> vec3<f32> {
-    let p = (uv - 0.5) * vec2<f32>(3.2, 1.8) + vec2<f32>(t * 0.03, t * 0.015);
-    let n1 = sin(p.x * 12.0 + cos(p.y * 9.0)) * 0.5 + 0.5;
-    let n2 = cos(p.x * 31.0 - p.y * 27.0) * 0.5 + 0.5;
-    return vec3<f32>(0.28, 0.16, 0.11) + vec3<f32>(0.16, 0.09, 0.05) * (n1 * 0.7 + n2 * 0.3);
+fn mars_fallback(uv: vec2<f32>, _t: f32) -> vec3<f32> {
+    // Sleek dark cockpit tactical slate + subtle 48px hairline grid when Cam 1 is in standby
+    let px = uv * vec2<f32>(max(u.width, 1.0), max(u.height, 1.0));
+    let d_center = length(uv - vec2<f32>(0.5, 0.48));
+    let radial = clamp(1.0 - d_center * 0.85, 0.0, 1.0);
+    let base = mix(vec3<f32>(0.039, 0.049, 0.068), vec3<f32>(0.072, 0.092, 0.128), radial);
+    let gx = abs(fract(px.x / 48.0) - 0.5) * 48.0;
+    let gy = abs(fract(px.y / 48.0) - 0.5) * 48.0;
+    let grid = 1.0 - smoothstep(0.0, 1.1, min(gx, gy));
+    return base + vec3<f32>(0.016, 0.024, 0.036) * grid * radial;
 }
 
 fn contain_sample(tex: texture_2d<f32>, uv: vec2<f32>, box_aspect: f32) -> vec3<f32> {
