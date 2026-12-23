@@ -834,6 +834,7 @@ dependencies = [
  "gcs-protocol",
  "mavlink",
  "serde",
+ "serialport",
  "thiserror 2.0.21",
 ]
 

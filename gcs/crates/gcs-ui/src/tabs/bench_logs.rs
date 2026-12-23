@@ -1,31 +1,36 @@
 use crate::anim::SpringF32;
 use crate::calibration_3d::{
-    draw_3d_compass_sphere, draw_3d_quadcopter, draw_dual_stick_gimbals,
-    draw_live_pid_tuning_plot, draw_pid_step_response, AccelPose, CalSubTab, ACCEL_POSES,
+    draw_3d_compass_sphere, draw_3d_quadcopter, draw_dual_stick_gimbals, draw_live_pid_tuning_plot,
+    draw_pid_step_response, AccelPose, CalSubTab, ACCEL_POSES,
 };
 use crate::widgets::bento_card;
-use crate::{
-    theme, BenchCommand, GcsApp, HudSnapshot, LogSubTab,
-};
+use crate::{theme, BenchCommand, GcsApp, HudSnapshot, LogSubTab};
 use eframe::egui;
 use gcs_autopilot::{
     compute_batt_volt_mult, parse_flight_log_header, solve_6axis_accel_offsets, OperatingMode,
 };
 
 impl GcsApp {
-    pub(crate) fn render_bench_logs_tab(&mut self, ctx: &egui::Context, snap: &HudSnapshot, tab_t: f32, dt: f32, reduced_motion: bool) {
-                if self.cal_3d.active_subtab != self.cal_3d.prev_subtab {
-                    self.cal_3d.subtab_anim = SpringF32::new(0.0);
-                    self.cal_3d.prev_subtab = self.cal_3d.active_subtab;
-                }
-                let sub_t = self.cal_3d.subtab_anim.step(1.0, dt, 18.0, reduced_motion);
-                if sub_t < 0.998 && !reduced_motion {
-                    ctx.request_repaint();
-                }
-                let fc_connected = snap.mavlink_packets > 0;
-                let bench_unlocked = snap.mode != OperatingMode::CompetitionReadOnly;
+    pub(crate) fn render_bench_logs_tab(
+        &mut self,
+        ctx: &egui::Context,
+        snap: &HudSnapshot,
+        tab_t: f32,
+        dt: f32,
+        reduced_motion: bool,
+    ) {
+        if self.cal_3d.active_subtab != self.cal_3d.prev_subtab {
+            self.cal_3d.subtab_anim = SpringF32::new(0.0);
+            self.cal_3d.prev_subtab = self.cal_3d.active_subtab;
+        }
+        let sub_t = self.cal_3d.subtab_anim.step(1.0, dt, 18.0, reduced_motion);
+        if sub_t < 0.998 && !reduced_motion {
+            ctx.request_repaint();
+        }
+        let fc_connected = snap.mavlink_packets > 0;
+        let bench_unlocked = snap.mode != OperatingMode::CompetitionReadOnly;
 
-                egui::CentralPanel::default()
+        egui::CentralPanel::default()
                     .frame(egui::Frame::none().fill(theme::BG_CANVAS).inner_margin(14.0))
                     .show(ctx, |ui| {
                         ui.set_opacity(tab_t.clamp(0.15, 1.0));
@@ -452,8 +457,15 @@ impl GcsApp {
                                         });
                                     }
                                     ui.separator();
-                                    let lora_col = if snap.lora.link_healthy { theme::SEMANTIC_SAFE } else { theme::SEMANTIC_CRIT };
-                                    ui.colored_label(lora_col, format!("IN865 LoRa Hardware Kill Interlock: {:?} (RSSI {} dBm)", snap.lora.state, snap.lora.rssi_dbm));
+                                    let (lora_col, lora_msg) = if snap.lora.state == gcs_protocol::KillSwitchState::Triggered || snap.telemetry.fc_kill_active {
+                                        (theme::SEMANTIC_CRIT, format!("KILL SWITCH ACTIVATED: LoRa={:?} FC={}", snap.lora.state, snap.telemetry.fc_kill_reason.as_deref().unwrap_or("OK")))
+                                    } else if snap.lora_usb_connected {
+                                        let c = if snap.lora.link_healthy { theme::SEMANTIC_SAFE } else { theme::SEMANTIC_WARN };
+                                        (c, format!("LoRa Interlock ({:.2} MHz): {:?} (RSSI {} dBm, Devices={})", snap.lora.freq_mhz, snap.lora.state, snap.lora.rssi_dbm, snap.lora_devices.len()))
+                                    } else {
+                                        (theme::TEXT_MUTED, "LoRa USB Interlock: Not Connected (N/C)".to_string())
+                                    };
+                                    ui.colored_label(lora_col, lora_msg);
                                 });
                             }
                             CalSubTab::PidTune => {

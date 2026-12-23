@@ -22,6 +22,7 @@ mavros_node:
       - "vision_speed"
       - "obstacle_distance"
       - "distance_sensor"
+      - "wind_estimation"
 
 setpoint_velocity:
   ros__parameters:

@@ -57,3 +57,25 @@ jobs:
           cargo fmt --check
           cargo check --workspace
           cargo test --workspace
+
+  windows-release-bundle:
+    name: Windows Turnkey GCS Bundle
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build isdc-gcs.exe (Release)
+        working-directory: gcs
+        run: cargo build --release --bin isdc-gcs
+      - name: Package Turnkey Windows Zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/configs | Out-Null
+          Copy-Item gcs/target/release/isdc-gcs.exe dist/
+          Copy-Item scripts/RPi5_Desktop.bat, scripts/connect_rpi5_display.ps1, scripts/setup_rpi5_display.sh dist/
+          Copy-Item configs/* dist/configs/
+          Set-Content -Path dist/Launch_ISDC_2027_GCS.bat -Encoding ASCII -Value "@echo off`ncd /d `"%~dp0`"`nstart `"`" `"%~dp0isdc-gcs.exe`" --power-profile max --bench-mode`n"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isdc-gcs-windows-x64
+          path: dist/

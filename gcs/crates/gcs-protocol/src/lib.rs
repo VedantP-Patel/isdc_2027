@@ -156,6 +156,8 @@ pub struct NormalizedTelemetry {
     pub telemetry_live: bool,
     pub autopilot: AutopilotKind,
     pub armed: bool,
+    pub fc_kill_active: bool,
+    pub fc_kill_reason: Option<String>,
     pub flight_mode: String,
     pub roll_rad: f32,
     pub pitch_rad: f32,
@@ -188,6 +190,8 @@ impl Default for NormalizedTelemetry {
             telemetry_live: false,
             autopilot: AutopilotKind::Unknown,
             armed: false,
+            fc_kill_active: false,
+            fc_kill_reason: None,
             flight_mode: "NO LINK".to_string(),
             roll_rad: 0.0,
             pitch_rad: 0.0,
@@ -238,7 +242,11 @@ impl VideoChunkHeader {
         if total_chunks == 0 || chunk_idx >= total_chunks {
             return None;
         }
-        Some(Self { frame_seq, chunk_idx, total_chunks })
+        Some(Self {
+            frame_seq,
+            chunk_idx,
+            total_chunks,
+        })
     }
 
     pub fn encode(&self) -> [u8; VIDEO_CHUNK_HEADER_LEN] {
@@ -273,6 +281,65 @@ pub enum KillSwitchState {
     Unknown,
     ArmedOk,
     Triggered,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LoraModuleType {
+    IsdcEsp32Kill,
+    IsdcEsp32Scanner,
+    ReyaxAt,
+    SeeedWioE5,
+    EbyteUart,
+    GenericLoRa,
+    Unknown,
+}
+
+impl LoraModuleType {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::IsdcEsp32Kill => "ISDC ESP32-SX1262 Kill",
+            Self::IsdcEsp32Scanner => "ISDC RF Scanner",
+            Self::ReyaxAt => "Reyax RYLR AT",
+            Self::SeeedWioE5 => "Seeed Wio-E5",
+            Self::EbyteUart => "Ebyte E22/E32",
+            Self::GenericLoRa => "UART LoRa",
+            Self::Unknown => "Probing...",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LoraDeviceSummary {
+    pub port_name: String,
+    pub adapter_label: String,
+    pub vid: Option<u16>,
+    pub pid: Option<u16>,
+    pub baud: u32,
+    pub module_type: LoraModuleType,
+    pub freq_mhz: f32,
+    pub band_label: String,
+    pub wpc_compliant: bool,
+    pub rssi_dbm: i16,
+    pub snr_db: f32,
+    pub state: KillSwitchState,
+    pub rx_frames: u64,
+    pub tx_frames: u64,
+    pub connected: bool,
+    pub last_rx_age_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RfEmitterHit {
+    pub freq_mhz: f32,
+    pub band_label: String,
+    pub rssi_dbm: i16,
+    pub snr_db: f32,
+    pub sf: u8,
+    pub bw_khz: u16,
+    pub pkt_len: u16,
+    pub emitter_class: String,
+    pub wpc_compliant: bool,
+    pub last_seen_ms: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

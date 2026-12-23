@@ -47,12 +47,36 @@ pub struct AccelPose {
 }
 
 pub const ACCEL_POSES: [AccelPose; 6] = [
-    AccelPose { name: "1. LEVEL", roll_deg: 0.0, pitch_deg: 0.0 },
-    AccelPose { name: "2. LEFT SIDE", roll_deg: -90.0, pitch_deg: 0.0 },
-    AccelPose { name: "3. RIGHT SIDE", roll_deg: 90.0, pitch_deg: 0.0 },
-    AccelPose { name: "4. NOSE DOWN", roll_deg: 0.0, pitch_deg: -90.0 },
-    AccelPose { name: "5. NOSE UP", roll_deg: 0.0, pitch_deg: 90.0 },
-    AccelPose { name: "6. ON BACK", roll_deg: 180.0, pitch_deg: 0.0 },
+    AccelPose {
+        name: "1. LEVEL",
+        roll_deg: 0.0,
+        pitch_deg: 0.0,
+    },
+    AccelPose {
+        name: "2. LEFT SIDE",
+        roll_deg: -90.0,
+        pitch_deg: 0.0,
+    },
+    AccelPose {
+        name: "3. RIGHT SIDE",
+        roll_deg: 90.0,
+        pitch_deg: 0.0,
+    },
+    AccelPose {
+        name: "4. NOSE DOWN",
+        roll_deg: 0.0,
+        pitch_deg: -90.0,
+    },
+    AccelPose {
+        name: "5. NOSE UP",
+        roll_deg: 0.0,
+        pitch_deg: 90.0,
+    },
+    AccelPose {
+        name: "6. ON BACK",
+        roll_deg: 180.0,
+        pitch_deg: 0.0,
+    },
 ];
 
 pub struct Calibration3DState {
@@ -154,7 +178,13 @@ pub(crate) fn rotate_vec(pt: [f32; 3], roll: f32, pitch: f32, yaw: f32) -> [f32;
 }
 
 #[inline]
-fn cam_project(pt: [f32; 3], cam_pitch: f32, cam_yaw: f32, center: egui::Pos2, scale: f32) -> (egui::Pos2, f32) {
+fn cam_project(
+    pt: [f32; 3],
+    cam_pitch: f32,
+    cam_yaw: f32,
+    center: egui::Pos2,
+    scale: f32,
+) -> (egui::Pos2, f32) {
     // Orbit camera around world Z then tilt down by cam_pitch
     let (sy, cy) = cam_yaw.sin_cos();
     let (sp, cp) = cam_pitch.sin_cos();
@@ -166,7 +196,13 @@ fn cam_project(pt: [f32; 3], cam_pitch: f32, cam_yaw: f32, center: egui::Pos2, s
     let sy_world = z1 * cp - y1 * sp;
     let depth = z1 * sp + y1 * cp;
     let persp = 4.2 / (4.2 - depth * 0.55).max(0.75);
-    (egui::pos2(center.x + x1 * scale * persp, center.y - sy_world * scale * persp), depth)
+    (
+        egui::pos2(
+            center.x + x1 * scale * persp,
+            center.y - sy_world * scale * persp,
+        ),
+        depth,
+    )
 }
 
 fn push_box_faces(
@@ -215,8 +251,18 @@ fn push_box_faces(
             (base_col[1] as f32 * shade) as u8,
             (base_col[2] as f32 * shade) as u8,
         );
-        let pts = vec![proj[idx[0]].0, proj[idx[1]].0, proj[idx[2]].0, proj[idx[3]].0];
-        faces.push((z_avg, pts, fill, egui::Color32::from_rgba_unmultiplied(15, 20, 28, 180)));
+        let pts = vec![
+            proj[idx[0]].0,
+            proj[idx[1]].0,
+            proj[idx[2]].0,
+            proj[idx[3]].0,
+        ];
+        faces.push((
+            z_avg,
+            pts,
+            fill,
+            egui::Color32::from_rgba_unmultiplied(15, 20, 28, 180),
+        ));
     }
 }
 
@@ -232,7 +278,11 @@ pub fn draw_3d_quadcopter(
     motor_phases: [f32; 4],
 ) {
     p.rect_filled(rect, 10.0, theme::BG_CANVAS);
-    p.rect_stroke(rect, 10.0, egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE));
+    p.rect_stroke(
+        rect,
+        10.0,
+        egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE),
+    );
 
     let c = rect.center();
     let scale = rect.width().min(rect.height()) * 0.34;
@@ -243,47 +293,155 @@ pub fn draw_3d_quadcopter(
         let g = i as f32 * 0.44;
         let (a0, _) = cam_project([-1.32, g, floor_z], cam_pitch, cam_yaw, c, scale);
         let (a1, _) = cam_project([1.32, g, floor_z], cam_pitch, cam_yaw, c, scale);
-        p.line_segment([a0, a1], egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(56, 189, 248, 24)));
+        p.line_segment(
+            [a0, a1],
+            egui::Stroke::new(
+                1.0_f32,
+                egui::Color32::from_rgba_unmultiplied(56, 189, 248, 24),
+            ),
+        );
         let (b0, _) = cam_project([g, -1.32, floor_z], cam_pitch, cam_yaw, c, scale);
         let (b1, _) = cam_project([g, 1.32, floor_z], cam_pitch, cam_yaw, c, scale);
-        p.line_segment([b0, b1], egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(56, 189, 248, 24)));
+        p.line_segment(
+            [b0, b1],
+            egui::Stroke::new(
+                1.0_f32,
+                egui::Color32::from_rgba_unmultiplied(56, 189, 248, 24),
+            ),
+        );
     }
 
     // Soft 3D Floor Shadow under Drone
     let mut shadow_pts = Vec::with_capacity(16);
     for k in 0..16 {
         let a = (k as f32 / 16.0) * std::f32::consts::TAU;
-        let (sp, _) = cam_project([a.cos() * 0.72, a.sin() * 0.72, floor_z + 0.01], cam_pitch, cam_yaw, c, scale);
+        let (sp, _) = cam_project(
+            [a.cos() * 0.72, a.sin() * 0.72, floor_z + 0.01],
+            cam_pitch,
+            cam_yaw,
+            c,
+            scale,
+        );
         shadow_pts.push(sp);
     }
-    p.add(egui::Shape::convex_polygon(shadow_pts, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 95), egui::Stroke::NONE));
+    p.add(egui::Shape::convex_polygon(
+        shadow_pts,
+        egui::Color32::from_rgba_unmultiplied(0, 0, 0, 95),
+        egui::Stroke::NONE,
+    ));
 
     // Volumetric 3D Shaded Mesh Faces (painter's algorithm Z-sorted)
     let mut faces: Vec<(f32, Vec<egui::Pos2>, egui::Color32, egui::Color32)> = Vec::new();
     // Main carbon fuselage
-    push_box_faces(&mut faces, [-0.36, -0.18, -0.09], [0.36, 0.18, 0.09], roll, pitch, yaw, cam_pitch, cam_yaw, c, scale, [58, 66, 82]);
+    push_box_faces(
+        &mut faces,
+        [-0.36, -0.18, -0.09],
+        [0.36, 0.18, 0.09],
+        roll,
+        pitch,
+        yaw,
+        cam_pitch,
+        cam_yaw,
+        c,
+        scale,
+        [58, 66, 82],
+    );
     // Top LiPo Battery Pack
-    push_box_faces(&mut faces, [-0.26, -0.11, 0.09], [0.16, 0.11, 0.21], roll, pitch, yaw, cam_pitch, cam_yaw, c, scale, [38, 128, 175]);
+    push_box_faces(
+        &mut faces,
+        [-0.26, -0.11, 0.09],
+        [0.16, 0.11, 0.21],
+        roll,
+        pitch,
+        yaw,
+        cam_pitch,
+        cam_yaw,
+        c,
+        scale,
+        [38, 128, 175],
+    );
     // Front Nose Gimbal / FPV Camera Pod (Lime-Yellow accent)
-    push_box_faces(&mut faces, [0.34, -0.10, -0.10], [0.49, 0.10, 0.06], roll, pitch, yaw, cam_pitch, cam_yaw, c, scale, [217, 249, 77]);
+    push_box_faces(
+        &mut faces,
+        [0.34, -0.10, -0.10],
+        [0.49, 0.10, 0.06],
+        roll,
+        pitch,
+        yaw,
+        cam_pitch,
+        cam_yaw,
+        c,
+        scale,
+        [217, 249, 77],
+    );
 
     // 4 Landing Gear Skids
     for (sx, sy) in [(-0.22, -0.22), (0.22, -0.22), (-0.22, 0.22), (0.22, 0.22)] {
-        push_box_faces(&mut faces, [sx - 0.03, sy - 0.03, -0.34], [sx + 0.03, sy + 0.03, -0.08], roll, pitch, yaw, cam_pitch, cam_yaw, c, scale, [90, 100, 118]);
+        push_box_faces(
+            &mut faces,
+            [sx - 0.03, sy - 0.03, -0.34],
+            [sx + 0.03, sy + 0.03, -0.08],
+            roll,
+            pitch,
+            yaw,
+            cam_pitch,
+            cam_yaw,
+            c,
+            scale,
+            [90, 100, 118],
+        );
     }
-    push_box_faces(&mut faces, [-0.34, -0.25, -0.37], [0.34, -0.19, -0.33], roll, pitch, yaw, cam_pitch, cam_yaw, c, scale, [130, 142, 160]);
-    push_box_faces(&mut faces, [-0.34, 0.19, -0.37], [0.34, 0.25, -0.33], roll, pitch, yaw, cam_pitch, cam_yaw, c, scale, [130, 142, 160]);
+    push_box_faces(
+        &mut faces,
+        [-0.34, -0.25, -0.37],
+        [0.34, -0.19, -0.33],
+        roll,
+        pitch,
+        yaw,
+        cam_pitch,
+        cam_yaw,
+        c,
+        scale,
+        [130, 142, 160],
+    );
+    push_box_faces(
+        &mut faces,
+        [-0.34, 0.19, -0.37],
+        [0.34, 0.25, -0.33],
+        roll,
+        pitch,
+        yaw,
+        cam_pitch,
+        cam_yaw,
+        c,
+        scale,
+        [130, 142, 160],
+    );
 
     // 4 Motor Bells at ArduPilot Quad-X Arm Tips:
     // M1 = Front-Right (CCW +1), M2 = Rear-Left (CCW +1), M3 = Front-Left (CW -1), M4 = Rear-Right (CW -1)
     let arms = [
-        ([0.74_f32, -0.74, 0.04], "M1 CCW", 1.0_f32, theme::ACCENT_LIME),
+        (
+            [0.74_f32, -0.74, 0.04],
+            "M1 CCW",
+            1.0_f32,
+            theme::ACCENT_LIME,
+        ),
         ([-0.74, 0.74, 0.04], "M2 CCW", 1.0_f32, theme::ACCENT_LIME),
         ([0.74, 0.74, 0.04], "M3 CW", -1.0_f32, theme::SEMANTIC_MESH),
-        ([-0.74, -0.74, 0.04], "M4 CW", -1.0_f32, theme::SEMANTIC_MESH),
+        (
+            [-0.74, -0.74, 0.04],
+            "M4 CW",
+            -1.0_f32,
+            theme::SEMANTIC_MESH,
+        ),
     ];
     for &(arm, _, _, _) in &arms {
-        let bell_col = if arm[0] > 0.0 { [200, 232, 72] } else { [56, 189, 248] };
+        let bell_col = if arm[0] > 0.0 {
+            [200, 232, 72]
+        } else {
+            [56, 189, 248]
+        };
         push_box_faces(
             &mut faces,
             [arm[0] - 0.07, arm[1] - 0.07, arm[2] - 0.04],
@@ -300,15 +458,34 @@ pub fn draw_3d_quadcopter(
     }
 
     // Draw Arms first (behind/inside), then Z-sorted faces
-    let (orig, _) = cam_project(rotate_vec([0.0, 0.0, 0.0], roll, pitch, yaw), cam_pitch, cam_yaw, c, scale);
+    let (orig, _) = cam_project(
+        rotate_vec([0.0, 0.0, 0.0], roll, pitch, yaw),
+        cam_pitch,
+        cam_yaw,
+        c,
+        scale,
+    );
     for &(arm, _, _, _) in &arms {
-        let (end_p, _) = cam_project(rotate_vec(arm, roll, pitch, yaw), cam_pitch, cam_yaw, c, scale);
-        p.line_segment([orig, end_p], egui::Stroke::new(4.5_f32, egui::Color32::from_rgb(175, 185, 200)));
+        let (end_p, _) = cam_project(
+            rotate_vec(arm, roll, pitch, yaw),
+            cam_pitch,
+            cam_yaw,
+            c,
+            scale,
+        );
+        p.line_segment(
+            [orig, end_p],
+            egui::Stroke::new(4.5_f32, egui::Color32::from_rgb(175, 185, 200)),
+        );
     }
 
     faces.sort_by(|a, b| a.0.total_cmp(&b.0));
     for (_, pts, fill, stroke_col) in faces {
-        p.add(egui::Shape::convex_polygon(pts, fill, egui::Stroke::new(0.8_f32, stroke_col)));
+        p.add(egui::Shape::convex_polygon(
+            pts,
+            fill,
+            egui::Stroke::new(0.8_f32, stroke_col),
+        ));
     }
 
     // 3D Spinning Rotor Discs + True CW/CCW Blade Rotation + Labels
@@ -317,7 +494,16 @@ pub fn draw_3d_quadcopter(
         let mut ring = Vec::with_capacity(21);
         for k in 0..=20 {
             let a = (k as f32 / 20.0) * std::f32::consts::TAU;
-            let rw = rotate_vec([arm[0] + a.cos() * 0.34, arm[1] + a.sin() * 0.34, arm[2] + 0.11], roll, pitch, yaw);
+            let rw = rotate_vec(
+                [
+                    arm[0] + a.cos() * 0.34,
+                    arm[1] + a.sin() * 0.34,
+                    arm[2] + 0.11,
+                ],
+                roll,
+                pitch,
+                yaw,
+            );
             let (rp, _) = cam_project(rw, cam_pitch, cam_yaw, c, scale);
             ring.push(rp);
         }
@@ -326,11 +512,53 @@ pub fn draw_3d_quadcopter(
             egui::Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 28),
             egui::Stroke::new(1.4_f32, col),
         ));
-        let (b0, _) = cam_project(rotate_vec([arm[0] + phase.cos() * 0.31, arm[1] + phase.sin() * 0.31, arm[2] + 0.11], roll, pitch, yaw), cam_pitch, cam_yaw, c, scale);
-        let (b1, _) = cam_project(rotate_vec([arm[0] - phase.cos() * 0.31, arm[1] - phase.sin() * 0.31, arm[2] + 0.11], roll, pitch, yaw), cam_pitch, cam_yaw, c, scale);
+        let (b0, _) = cam_project(
+            rotate_vec(
+                [
+                    arm[0] + phase.cos() * 0.31,
+                    arm[1] + phase.sin() * 0.31,
+                    arm[2] + 0.11,
+                ],
+                roll,
+                pitch,
+                yaw,
+            ),
+            cam_pitch,
+            cam_yaw,
+            c,
+            scale,
+        );
+        let (b1, _) = cam_project(
+            rotate_vec(
+                [
+                    arm[0] - phase.cos() * 0.31,
+                    arm[1] - phase.sin() * 0.31,
+                    arm[2] + 0.11,
+                ],
+                roll,
+                pitch,
+                yaw,
+            ),
+            cam_pitch,
+            cam_yaw,
+            c,
+            scale,
+        );
         p.line_segment([b0, b1], egui::Stroke::new(2.2_f32, col));
-        let (lbl_p, _) = cam_project(rotate_vec([arm[0], arm[1], arm[2] + 0.24], roll, pitch, yaw), cam_pitch, cam_yaw, c, scale);
-        p.text(lbl_p, egui::Align2::CENTER_CENTER, m_lbl, egui::FontId::monospace(9.5), col);
+        let (lbl_p, _) = cam_project(
+            rotate_vec([arm[0], arm[1], arm[2] + 0.24], roll, pitch, yaw),
+            cam_pitch,
+            cam_yaw,
+            c,
+            scale,
+        );
+        p.text(
+            lbl_p,
+            egui::Align2::CENTER_CENTER,
+            m_lbl,
+            egui::FontId::monospace(9.5),
+            col,
+        );
     }
 
     // 3D Body Axes (X=Red Forward, Y=Green Right, Z=Blue Up)
@@ -339,9 +567,21 @@ pub fn draw_3d_quadcopter(
         ([0.0, 0.95, 0.0], theme::SEMANTIC_SAFE, "Y"),
         ([0.0, 0.0, 0.85], theme::SEMANTIC_MESH, "Z"),
     ] {
-        let (tip, _) = cam_project(rotate_vec(axis, roll, pitch, yaw), cam_pitch, cam_yaw, c, scale);
+        let (tip, _) = cam_project(
+            rotate_vec(axis, roll, pitch, yaw),
+            cam_pitch,
+            cam_yaw,
+            c,
+            scale,
+        );
         p.line_segment([orig, tip], egui::Stroke::new(1.8_f32, col));
-        p.text(tip, egui::Align2::CENTER_CENTER, lbl, egui::FontId::monospace(10.0), col);
+        p.text(
+            tip,
+            egui::Align2::CENTER_CENTER,
+            lbl,
+            egui::FontId::monospace(10.0),
+            col,
+        );
     }
 }
 
@@ -354,7 +594,11 @@ pub fn draw_3d_compass_sphere(
     progress: f32,
 ) {
     p.rect_filled(rect, 10.0, theme::BG_CANVAS);
-    p.rect_stroke(rect, 10.0, egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE));
+    p.rect_stroke(
+        rect,
+        10.0,
+        egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE),
+    );
 
     let c = rect.center();
     let scale = rect.width().min(rect.height()) * 0.38;
@@ -364,10 +608,22 @@ pub fn draw_3d_compass_sphere(
         let mut pts = Vec::with_capacity(33);
         for i in 0..=32 {
             let lon = (i as f32 / 32.0) * std::f32::consts::TAU;
-            let (pt, _) = cam_project([lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin()], orbit_pitch, orbit_yaw, c, scale);
+            let (pt, _) = cam_project(
+                [lat.cos() * lon.cos(), lat.cos() * lon.sin(), lat.sin()],
+                orbit_pitch,
+                orbit_yaw,
+                c,
+                scale,
+            );
             pts.push(pt);
         }
-        p.add(egui::Shape::line(pts, egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(132, 140, 154, 45))));
+        p.add(egui::Shape::line(
+            pts,
+            egui::Stroke::new(
+                1.0_f32,
+                egui::Color32::from_rgba_unmultiplied(132, 140, 154, 45),
+            ),
+        ));
     }
 
     let total_pts = 96usize;
@@ -379,7 +635,13 @@ pub fn draw_3d_compass_sphere(
         let y = 1.0 - (i as f32 / (total_pts - 1) as f32) * 2.0;
         let r = (1.0 - y * y).max(0.0).sqrt();
         let theta = golden * i as f32;
-        let (pos, z) = cam_project([theta.cos() * r, theta.sin() * r, y], orbit_pitch, orbit_yaw, c, scale);
+        let (pos, z) = cam_project(
+            [theta.cos() * r, theta.sin() * r, y],
+            orbit_pitch,
+            orbit_yaw,
+            c,
+            scale,
+        );
         depth_sorted.push((z, pos, i < lit_pts));
     }
     depth_sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -398,12 +660,16 @@ pub fn draw_3d_compass_sphere(
 /// Animated Mode-2 Dual-Stick Gimbal Visualizer for RC Radio Calibration.
 pub fn draw_dual_stick_gimbals(p: &egui::Painter, rect: egui::Rect, ch: &[u16; 8]) {
     p.rect_filled(rect, 10.0, theme::BG_CANVAS);
-    p.rect_stroke(rect, 10.0, egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE));
+    p.rect_stroke(
+        rect,
+        10.0,
+        egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE),
+    );
 
     let norm = |pwm: u16| -> f32 { ((pwm as f32 - 1500.0) / 500.0).clamp(-1.0, 1.0) };
-    let left_x = norm(ch[3]);   // Yaw
-    let left_y = -norm(ch[2]);  // Throttle
-    let right_x = norm(ch[0]);  // Roll
+    let left_x = norm(ch[3]); // Yaw
+    let left_y = -norm(ch[2]); // Throttle
+    let right_x = norm(ch[0]); // Roll
     let right_y = -norm(ch[1]); // Pitch
 
     let half_w = rect.width() * 0.5;
@@ -417,15 +683,54 @@ pub fn draw_dual_stick_gimbals(p: &egui::Painter, rect: egui::Rect, ch: &[u16; 8
     {
         let center = egui::pos2(*cx, rect.center().y - 6.0);
         let box_rect = egui::Rect::from_center_size(center, egui::vec2(r * 2.0, r * 2.0));
-        p.rect_stroke(box_rect, 8.0, egui::Stroke::new(1.2_f32, theme::BORDER_HAIRLINE));
-        p.line_segment([egui::pos2(center.x - r, center.y), egui::pos2(center.x + r, center.y)], egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(132, 140, 154, 60)));
-        p.line_segment([egui::pos2(center.x, center.y - r), egui::pos2(center.x, center.y + r)], egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(132, 140, 154, 60)));
+        p.rect_stroke(
+            box_rect,
+            8.0,
+            egui::Stroke::new(1.2_f32, theme::BORDER_HAIRLINE),
+        );
+        p.line_segment(
+            [
+                egui::pos2(center.x - r, center.y),
+                egui::pos2(center.x + r, center.y),
+            ],
+            egui::Stroke::new(
+                1.0_f32,
+                egui::Color32::from_rgba_unmultiplied(132, 140, 154, 60),
+            ),
+        );
+        p.line_segment(
+            [
+                egui::pos2(center.x, center.y - r),
+                egui::pos2(center.x, center.y + r),
+            ],
+            egui::Stroke::new(
+                1.0_f32,
+                egui::Color32::from_rgba_unmultiplied(132, 140, 154, 60),
+            ),
+        );
 
         let stick = center + egui::vec2(sx * (r - 8.0), sy * (r - 8.0));
-        p.line_segment([center, stick], egui::Stroke::new(2.5_f32, theme::SEMANTIC_MESH));
-        p.circle_filled(stick, 9.0, if idx == 0 { theme::ACCENT_LIME } else { theme::SEMANTIC_MESH });
+        p.line_segment(
+            [center, stick],
+            egui::Stroke::new(2.5_f32, theme::SEMANTIC_MESH),
+        );
+        p.circle_filled(
+            stick,
+            9.0,
+            if idx == 0 {
+                theme::ACCENT_LIME
+            } else {
+                theme::SEMANTIC_MESH
+            },
+        );
         p.circle_stroke(stick, 9.0, egui::Stroke::new(1.5_f32, theme::BG_DOCK));
-        p.text(egui::pos2(center.x, box_rect.bottom() + 12.0), egui::Align2::CENTER_CENTER, *lbl, egui::FontId::monospace(10.0), theme::TEXT_MUTED);
+        p.text(
+            egui::pos2(center.x, box_rect.bottom() + 12.0),
+            egui::Align2::CENTER_CENTER,
+            *lbl,
+            egui::FontId::monospace(10.0),
+            theme::TEXT_MUTED,
+        );
     }
 }
 
@@ -437,7 +742,11 @@ pub fn draw_live_pid_tuning_plot(
     axis_label: &str,
 ) {
     p.rect_filled(rect, 10.0, theme::BG_CANVAS);
-    p.rect_stroke(rect, 10.0, egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE));
+    p.rect_stroke(
+        rect,
+        10.0,
+        egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE),
+    );
 
     let inner = rect.shrink(16.0);
     let mut max_abs = 20.0_f32;
@@ -446,8 +755,14 @@ pub fn draw_live_pid_tuning_plot(
     }
     let mid_y = inner.center().y;
     p.line_segment(
-        [egui::pos2(inner.left(), mid_y), egui::pos2(inner.right(), mid_y)],
-        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(132, 140, 154, 65)),
+        [
+            egui::pos2(inner.left(), mid_y),
+            egui::pos2(inner.right(), mid_y),
+        ],
+        egui::Stroke::new(
+            1.0_f32,
+            egui::Color32::from_rgba_unmultiplied(132, 140, 154, 65),
+        ),
     );
 
     let n = samples.len().max(2);
@@ -461,8 +776,14 @@ pub fn draw_live_pid_tuning_plot(
         ach_pts.push(egui::pos2(x, ay));
     }
     if des_pts.len() >= 2 {
-        p.add(egui::Shape::line(des_pts, egui::Stroke::new(2.0_f32, theme::ACCENT_CYAN)));
-        p.add(egui::Shape::line(ach_pts, egui::Stroke::new(2.2_f32, theme::ACCENT_LIME)));
+        p.add(egui::Shape::line(
+            des_pts,
+            egui::Stroke::new(2.0_f32, theme::ACCENT_CYAN),
+        ));
+        p.add(egui::Shape::line(
+            ach_pts,
+            egui::Stroke::new(2.2_f32, theme::ACCENT_LIME),
+        ));
     }
     p.text(
         rect.min + egui::vec2(10.0, 8.0),
@@ -475,7 +796,10 @@ pub fn draw_live_pid_tuning_plot(
         p.text(
             egui::pos2(rect.right() - 10.0, rect.bottom() - 8.0),
             egui::Align2::RIGHT_BOTTOM,
-            format!("P:{:.3}  I:{:.3}  D:{:.3}  FF:{:.3}", last.p, last.i, last.d, last.ff),
+            format!(
+                "P:{:.3}  I:{:.3}  D:{:.3}  FF:{:.3}",
+                last.p, last.i, last.d, last.ff
+            ),
             egui::FontId::monospace(9.5),
             theme::ACCENT_CYAN,
         );
@@ -483,14 +807,34 @@ pub fn draw_live_pid_tuning_plot(
 }
 
 /// Animated PID Step-Response Curve (Offline P + I + D simulator when `PID_TUNING` is not streaming).
-pub fn draw_pid_step_response(p: &egui::Painter, rect: egui::Rect, pid_p: f32, pid_i: f32, pid_d: f32, time_sec: f32) {
+pub fn draw_pid_step_response(
+    p: &egui::Painter,
+    rect: egui::Rect,
+    pid_p: f32,
+    pid_i: f32,
+    pid_d: f32,
+    time_sec: f32,
+) {
     p.rect_filled(rect, 10.0, theme::BG_CANVAS);
-    p.rect_stroke(rect, 10.0, egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE));
+    p.rect_stroke(
+        rect,
+        10.0,
+        egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE),
+    );
 
     let pad = 16.0_f32;
     let inner = rect.shrink(pad);
     let target_y = inner.top() + inner.height() * 0.25;
-    p.line_segment([egui::pos2(inner.left(), target_y), egui::pos2(inner.right(), target_y)], egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(56, 189, 248, 90)));
+    p.line_segment(
+        [
+            egui::pos2(inner.left(), target_y),
+            egui::pos2(inner.right(), target_y),
+        ],
+        egui::Stroke::new(
+            1.0_f32,
+            egui::Color32::from_rgba_unmultiplied(56, 189, 248, 90),
+        ),
+    );
 
     // Discrete-time PID + 2nd-order airframe simulation (shows P rise, I steady-state elimination, D damping)
     let dt_sim = 0.015_f32;
@@ -513,14 +857,21 @@ pub fn draw_pid_step_response(p: &egui::Painter, rect: egui::Rect, pid_p: f32, p
         let y = inner.bottom() - y_val.clamp(0.0, 1.35) * (inner.height() * 0.75);
         pts.push(egui::pos2(x, y));
     }
-    p.add(egui::Shape::line(pts.clone(), egui::Stroke::new(2.4_f32, theme::ACCENT_LIME)));
+    p.add(egui::Shape::line(
+        pts.clone(),
+        egui::Stroke::new(2.4_f32, theme::ACCENT_LIME),
+    ));
     let scan_t = (time_sec * 0.8).fract();
     let scan_f = scan_t * 80.0;
     let i0 = (scan_f.floor() as usize).min(79);
     let frac = scan_f - i0 as f32;
     let scan_pos = pts[i0].lerp(pts[i0 + 1], frac);
     let edge_fade = (scan_t / 0.1).min((1.0 - scan_t) / 0.1).clamp(0.0, 1.0);
-    p.circle_filled(scan_pos, 4.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, (edge_fade * 255.0) as u8));
+    p.circle_filled(
+        scan_pos,
+        4.0,
+        egui::Color32::from_rgba_unmultiplied(255, 255, 255, (edge_fade * 255.0) as u8),
+    );
 }
 
 #[cfg(test)]

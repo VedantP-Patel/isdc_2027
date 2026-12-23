@@ -94,10 +94,18 @@ pub fn score_node_for_task(node: &NodeCapabilityBeacon, task: WorkloadTask) -> f
 
     let role_affinity = match task {
         WorkloadTask::HudRender | WorkloadTask::TtsAudioOut => {
-            if node.is_pilot_pinned { 10_000.0 } else { 1.0 }
+            if node.is_pilot_pinned {
+                10_000.0
+            } else {
+                1.0
+            }
         }
         WorkloadTask::Cam1FpvAi => {
-            if node.is_pilot_pinned { 15.0 } else { 20.0 }
+            if node.is_pilot_pinned {
+                15.0
+            } else {
+                20.0
+            }
         }
         WorkloadTask::Cam2NadirAiAndReticle => {
             // Strongly prefer non-pilot secondary GPU when N >= 2 so Pilot stays zero-latency
@@ -108,10 +116,18 @@ pub fn score_node_for_task(node: &NodeCapabilityBeacon, task: WorkloadTask) -> f
             }
         }
         WorkloadTask::SuperResAndFrameGen => {
-            if node.gpu_tier >= GpuTier::Cuda { 30.0 } else { 5.0 }
+            if node.gpu_tier >= GpuTier::Cuda {
+                30.0
+            } else {
+                5.0
+            }
         }
         WorkloadTask::TerrainMap3D => {
-            if !node.is_pilot_pinned { 60.0 } else { 5.0 }
+            if !node.is_pilot_pinned {
+                60.0
+            } else {
+                5.0
+            }
         }
         WorkloadTask::LogAnomalyAndPostProcess => {
             // iGPU / tertiary node excels at offloading log plotting & TTS/export
@@ -165,10 +181,7 @@ const ALL_TASKS: [WorkloadTask; 7] = [
 ];
 
 /// Pure deterministic auction: every node independently produces the identical table.
-pub fn compute_assignments(
-    nodes: &[NodeCapabilityBeacon],
-    local_node_id: u64,
-) -> AssignmentTable {
+pub fn compute_assignments(nodes: &[NodeCapabilityBeacon], local_node_id: u64) -> AssignmentTable {
     let mut sorted = nodes.to_vec();
     sorted.sort_by_key(|n| n.node_id);
 
@@ -193,7 +206,10 @@ pub fn compute_assignments(
     let node_count = sorted.len().max(1);
     let local_role = if node_count == 1 {
         MeshTopologyRole::SoloUnified
-    } else if sorted.iter().any(|n| n.node_id == local_node_id && n.is_pilot_pinned) {
+    } else if sorted
+        .iter()
+        .any(|n| n.node_id == local_node_id && n.is_pilot_pinned)
+    {
         MeshTopologyRole::PilotPrimary
     } else if task_owners.get(&WorkloadTask::Cam2NadirAiAndReticle) == Some(&local_node_id) {
         MeshTopologyRole::CoPilotInspection
@@ -252,12 +268,25 @@ mod tests {
         let table_n2 = compute_assignments(&[pilot.clone(), copilot], 1);
         assert_eq!(table_n2.node_count, 2);
         assert_eq!(table_n2.task_owners.get(&WorkloadTask::HudRender), Some(&1));
-        assert_eq!(table_n2.task_owners.get(&WorkloadTask::Cam2NadirAiAndReticle), Some(&2));
-        assert_eq!(table_n2.task_owners.get(&WorkloadTask::TerrainMap3D), Some(&2));
+        assert_eq!(
+            table_n2
+                .task_owners
+                .get(&WorkloadTask::Cam2NadirAiAndReticle),
+            Some(&2)
+        );
+        assert_eq!(
+            table_n2.task_owners.get(&WorkloadTask::TerrainMap3D),
+            Some(&2)
+        );
 
         // Simulate hot-leave of node 2 -> node 1 absorbs immediately
         let table_fallback = compute_assignments(&[pilot], 1);
-        assert_eq!(table_fallback.task_owners.get(&WorkloadTask::Cam2NadirAiAndReticle), Some(&1));
+        assert_eq!(
+            table_fallback
+                .task_owners
+                .get(&WorkloadTask::Cam2NadirAiAndReticle),
+            Some(&1)
+        );
     }
 
     #[test]

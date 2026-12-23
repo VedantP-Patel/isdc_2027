@@ -1,19 +1,22 @@
 use crate::widgets::bento_card;
-use crate::{
-    theme, BenchCommand, GcsApp, HudSnapshot,
-};
+use crate::{theme, BenchCommand, GcsApp, HudSnapshot};
 use eframe::egui;
 use gcs_autopilot::{is_valid_baud, LinkMode, StreamRateProfile, STANDARD_BAUDS};
 use std::time::Duration;
 
 impl GcsApp {
-    pub(crate) fn render_settings_tab(&mut self, ctx: &egui::Context, snap: &HudSnapshot, tab_t: f32) {
-                if self.link_selected_port.is_empty() {
-                    if let Some(first) = snap.detected_ports.first() {
-                        self.link_selected_port = first.port_name.clone();
-                    }
-                }
-                egui::CentralPanel::default()
+    pub(crate) fn render_settings_tab(
+        &mut self,
+        ctx: &egui::Context,
+        snap: &HudSnapshot,
+        tab_t: f32,
+    ) {
+        if self.link_selected_port.is_empty() {
+            if let Some(first) = snap.detected_ports.first() {
+                self.link_selected_port = first.port_name.clone();
+            }
+        }
+        egui::CentralPanel::default()
                     .frame(egui::Frame::none().fill(theme::BG_CANVAS).inner_margin(14.0))
                     .show(ctx, |ui| {
                         ui.set_opacity(tab_t.clamp(0.15, 1.0));
@@ -255,6 +258,100 @@ impl GcsApp {
                                 for (task, owner) in &snap.assignments.task_owners {
                                     ui.monospace(format!("  {:?} -> Node {}", task, owner));
                                 }
+                                ui.separator();
+                                ui.heading("LoRa Modules & Sub-GHz RF Catcher");
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui.button("Rescan LoRa Ports").clicked() {
+                                        let _ = self.bench_tx.send(BenchCommand::RescanLora);
+                                    }
+                                    if ui.button("Ping / Query Band").clicked() {
+                                        let _ = self.bench_tx.send(BenchCommand::PingLora);
+                                    }
+                                    for (band, lbl) in [("ALL", "Scan ALL"), ("IN865", "IN865"), ("433", "433 MHz")] {
+                                        if ui.button(lbl).clicked() {
+                                            let _ = self.bench_tx.send(BenchCommand::SendLoraCmd(
+                                                format!(r#"{{"cmd":"SCAN_BAND","band":"{band}"}}"#),
+                                            ));
+                                        }
+                                    }
+                                });
+                                if snap.telemetry.fc_kill_active {
+                                    ui.colored_label(
+                                        theme::SEMANTIC_CRIT,
+                                        format!(
+                                            "FC KILL ACTIVE: {}",
+                                            snap.telemetry.fc_kill_reason.as_deref().unwrap_or("Emergency Stop")
+                                        ),
+                                    );
+                                }
+                                if snap.lora_devices.is_empty() {
+                                    ui.colored_label(
+                                        theme::TEXT_MUTED,
+                                        "No separate LoRa USB dongle detected (auto-scanning ESP32/CP210x/CH340/FTDI across 9.6k-921.6k baud).",
+                                    );
+                                    if !snap.detected_ports.is_empty() {
+                                        let port_diag: Vec<String> = snap
+                                            .detected_ports
+                                            .iter()
+                                            .map(|p| {
+                                                let owned = snap.active_link_label.contains(&p.port_name);
+                                                if owned {
+                                                    format!("{} ({}) -> Claimed by MAVLink Telemetry (skipped by LoRa)", p.port_name, p.label)
+                                                } else {
+                                                    format!("{} ({}) -> Idle / Non-LoRa", p.port_name, p.label)
+                                                }
+                                            })
+                                            .collect();
+                                        ui.small(format!("OS Serial Ports: {}", port_diag.join(" | ")));
+                                    } else {
+                                        ui.small("OS Serial Ports: None attached.");
+                                    }
+                                } else {
+                                    for d in &snap.lora_devices {
+                                        let col = match d.state {
+                                            gcs_protocol::KillSwitchState::Triggered => theme::SEMANTIC_CRIT,
+                                            gcs_protocol::KillSwitchState::ArmedOk if d.wpc_compliant => theme::SEMANTIC_SAFE,
+                                            _ => theme::SEMANTIC_WARN,
+                                        };
+                                        ui.colored_label(
+                                            col,
+                                            format!(
+                                                "{} @ {} | {} | {:.2}MHz [{}] | RSSI {}dBm SNR {:.1} | {:?} | RX:{}",
+                                                d.port_name,
+                                                d.baud,
+                                                d.module_type.label(),
+                                                d.freq_mhz,
+                                                d.band_label,
+                                                d.rssi_dbm,
+                                                d.snr_db,
+                                                d.state,
+                                                d.rx_frames
+                                            ),
+                                        );
+                                    }
+                                }
+                                if !snap.rf_hits.is_empty() {
+                                    ui.add_space(4.0);
+                                    ui.strong(format!("Caught Air Emitters ({}):", snap.rf_hits.len()));
+                                    for h in &snap.rf_hits {
+                                        let col = if h.wpc_compliant { theme::ACCENT_CYAN } else { theme::SEMANTIC_CRIT };
+                                        ui.colored_label(
+                                            col,
+                                            format!(
+                                                "  {:.2} MHz [{}] | {} | SF{} BW{}k | RSSI {}dBm SNR {:.1} | len={}",
+                                                h.freq_mhz,
+                                                h.band_label,
+                                                h.emitter_class,
+                                                h.sf,
+                                                h.bw_khz,
+                                                h.rssi_dbm,
+                                                h.snr_db,
+                                                h.pkt_len
+                                            ),
+                                        );
+                                    }
+                                }
+
                                 ui.separator();
                                 ui.heading("Voice Callouts (Windows SAPI)");
                                 ui.horizontal(|ui| {

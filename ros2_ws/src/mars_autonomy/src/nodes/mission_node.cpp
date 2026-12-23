@@ -110,10 +110,14 @@ public:
     pixhawk_wind_sub_ = this->create_subscription<geometry_msgs::msg::TwistWithCovarianceStamped>(
       "/mavros/wind_estimation", sensor_qos,
       [this](const geometry_msgs::msg::TwistWithCovarianceStamped::SharedPtr msg) {
-        pixhawk_wind_vx_ = msg->twist.twist.linear.x;
-        pixhawk_wind_vy_ = msg->twist.twist.linear.y;
-        last_pixhawk_wind_ = this->now();
-        has_pixhawk_wind_ = true;
+        const double wx = msg->twist.twist.linear.x;
+        const double wy = msg->twist.twist.linear.y;
+        if (std::isfinite(wx) && std::isfinite(wy)) {
+          pixhawk_wind_vx_ = std::clamp(wx, -15.0, 15.0);
+          pixhawk_wind_vy_ = std::clamp(wy, -15.0, 15.0);
+          last_pixhawk_wind_ = this->now();
+          has_pixhawk_wind_ = true;
+        }
       });
     marks_sub_ = this->create_subscription<drone_interfaces::msg::WorldObjects>(
       "/science/discovered_marks", 10,

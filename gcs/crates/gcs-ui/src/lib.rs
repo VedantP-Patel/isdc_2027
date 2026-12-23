@@ -2,17 +2,17 @@
 
 pub mod anim;
 pub mod calibration_3d;
-pub mod map_tiles;
-pub mod theme;
 pub mod hud_shader;
+pub mod map_tiles;
 pub mod mission_geo;
 pub mod tabs;
+pub mod theme;
 pub mod voice_alerts;
 pub mod widgets;
 
 pub use mission_geo::*;
 
-use anim::{compute_drop_reticle_offset_m, SpringF32};
+use anim::SpringF32;
 use calibration_3d::Calibration3DState;
 use eframe::egui;
 use gcs_autopilot::{
@@ -21,16 +21,16 @@ use gcs_autopilot::{
     MultiSourcePositions, OperatingMode, ParamMetaEntry, ParamMetaItem, PidTuningSample,
     RadioLinkHealth, StreamRateProfile, TelemetrySample, WindState,
 };
-use std::collections::{HashMap, VecDeque};
 use gcs_protocol::{
-    DetectionBoxSet, KillSwitchState, LoraInterlockFrame, NodeCapabilityBeacon,
-    NormalizedTelemetry, PowerProfile,
+    DetectionBoxSet, KillSwitchState, LoraDeviceSummary, LoraInterlockFrame, NodeCapabilityBeacon,
+    NormalizedTelemetry, PowerProfile, RfEmitterHit,
 };
 use gcs_scheduler::AssignmentTable;
-use gcs_vision::LiveFrame;
 use gcs_vision::recorder::{format_srt_cue, BookmarkRecord, FlightRecorder};
+use gcs_vision::LiveFrame;
 use gcs_vision::VisionPipelineConfig;
 use map_tiles::{MapStyle, MapTileManager};
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -83,13 +83,24 @@ impl CameraLayoutMode {
 
 // Direct 1-pass live video pipeline: no multi-pass upscaling, TSR, SVGF, or frame generation enums.
 
-
 pub enum BenchCommand {
     RequestParams,
     SetParam(String, f32),
-    PreflightCal { gyro: bool, mag: bool, accel: bool, radio: bool },
-    MotorTest { motor_1based: u8, throttle_pct: f32, duration_s: f32 },
-    SetServo { servo_1based: u8, pwm_us: u16 },
+    PreflightCal {
+        gyro: bool,
+        mag: bool,
+        accel: bool,
+        radio: bool,
+    },
+    MotorTest {
+        motor_1based: u8,
+        throttle_pct: f32,
+        duration_s: f32,
+    },
+    SetServo {
+        servo_1based: u8,
+        pwm_us: u16,
+    },
     SetEdgeModeB(bool),
     UploadMission(Vec<(f64, f64, f32)>),
     RebootFc,
@@ -107,6 +118,9 @@ pub enum BenchCommand {
     ConfirmAccelPose(u8),
     MagCalCmd(u8),
     RequestNamedParams(Vec<String>),
+    PingLora,
+    RescanLora,
+    SendLoraCmd(String),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -173,6 +187,9 @@ pub struct HudSnapshot {
     pub telemetry: NormalizedTelemetry,
     pub detections: DetectionBoxSet,
     pub lora: LoraInterlockFrame,
+    pub lora_usb_connected: bool,
+    pub lora_devices: Vec<LoraDeviceSummary>,
+    pub rf_hits: Vec<RfEmitterHit>,
     pub nodes: Vec<NodeCapabilityBeacon>,
     pub assignments: AssignmentTable,
     pub mode: OperatingMode,
@@ -482,7 +499,6 @@ impl GcsApp {
     }
 }
 
-
 pub(crate) struct HudFrameInputs {
     pub roll: f32,
     pub pitch: f32,
@@ -515,7 +531,9 @@ impl eframe::App for GcsApp {
             }
         }
         self.map_tiles.poll_ready(ctx);
-        if self.map_follow_drone && is_valid_gps_coord(snap.telemetry.gps_lat, snap.telemetry.gps_lon) {
+        if self.map_follow_drone
+            && is_valid_gps_coord(snap.telemetry.gps_lat, snap.telemetry.gps_lon)
+        {
             self.map_center_lat = snap.telemetry.gps_lat;
             self.map_center_lon = snap.telemetry.gps_lon;
         }
@@ -533,21 +551,39 @@ impl eframe::App for GcsApp {
 
         let reduced_motion = snap.local_power_profile == PowerProfile::Eco;
         if self.active_tab != self.prev_tab {
-            self.tab_dir = if self.active_tab.index() >= self.prev_tab.index() { 1.0 } else { -1.0 };
+            self.tab_dir = if self.active_tab.index() >= self.prev_tab.index() {
+                1.0
+            } else {
+                -1.0
+            };
             self.tab_anim_spring = SpringF32::new(0.0);
             self.prev_tab = self.active_tab;
         }
         let tab_t = self.tab_anim_spring.step(1.0, dt, 16.0, reduced_motion);
         let target_tab_idx = self.active_tab.index() as f32;
-        let dock_pill_x = self.dock_pill_spring.step(target_tab_idx, dt, 22.0, reduced_motion);
+        let dock_pill_x = self
+            .dock_pill_spring
+            .step(target_tab_idx, dt, 22.0, reduced_motion);
         if (tab_t < 0.998 || (dock_pill_x - target_tab_idx).abs() > 0.002) && !reduced_motion {
             ctx.request_repaint();
         }
         let dock_pill_x_unused = dock_pill_x;
-        let agl_smooth = self.agl_spring.step(snap.telemetry.agl_ft, dt, 16.0, reduced_motion);
-        let raw_speed_kmh = (snap.telemetry.vx_mps * snap.telemetry.vx_mps + snap.telemetry.vy_mps * snap.telemetry.vy_mps).sqrt() * 3.6;
-        let speed_smooth = self.speed_spring.step(raw_speed_kmh, dt, 14.0, reduced_motion);
-        let bat_smooth = self.bat_spring.step(snap.telemetry.battery_remaining_pct.min(100) as f32, dt, 12.0, reduced_motion);
+        let agl_smooth = self
+            .agl_spring
+            .step(snap.telemetry.agl_ft, dt, 16.0, reduced_motion);
+        let raw_speed_kmh = (snap.telemetry.vx_mps * snap.telemetry.vx_mps
+            + snap.telemetry.vy_mps * snap.telemetry.vy_mps)
+            .sqrt()
+            * 3.6;
+        let speed_smooth = self
+            .speed_spring
+            .step(raw_speed_kmh, dt, 14.0, reduced_motion);
+        let bat_smooth = self.bat_spring.step(
+            snap.telemetry.battery_remaining_pct.min(100) as f32,
+            dt,
+            12.0,
+            reduced_motion,
+        );
         if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
             self.is_fullscreen = !self.is_fullscreen;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.is_fullscreen));
@@ -591,7 +627,8 @@ impl eframe::App for GcsApp {
         if ctx.input(|i| i.key_pressed(egui::Key::Z)) {
             self.show_loupe = !self.show_loupe;
         }
-        self.hud_active.store(self.active_tab == ActiveTab::FlightHud, Ordering::Relaxed);
+        self.hud_active
+            .store(self.active_tab == ActiveTab::FlightHud, Ordering::Relaxed);
 
         let wrap_target = |current: f32, target: f32| -> f32 {
             let mut d = (target - current) % std::f32::consts::TAU;
@@ -607,42 +644,85 @@ impl eframe::App for GcsApp {
         let pitch_tgt = wrap_target(self.pitch_spring.value, snap.telemetry.pitch_rad);
         let raw_roll = self.roll_spring.step(roll_tgt, dt, 22.0, reduced_motion);
         let raw_pitch = self.pitch_spring.step(pitch_tgt, dt, 22.0, reduced_motion);
-        let roll = if self.invert_hud_roll { -raw_roll } else { raw_roll };
-        let pitch = if self.invert_hud_pitch { -raw_pitch } else { raw_pitch };
-        let [dx_m, dy_m] = compute_drop_reticle_offset_m(
+        let roll = if self.invert_hud_roll {
+            -raw_roll
+        } else {
+            raw_roll
+        };
+        let pitch = if self.invert_hud_pitch {
+            -raw_pitch
+        } else {
+            raw_pitch
+        };
+        let [dx_m, dy_m] = anim::compute_body_drop_reticle_offset_m(
             snap.telemetry.agl_ft,
+            snap.telemetry.yaw_rad,
             snap.telemetry.vx_mps,
             snap.telemetry.vy_mps,
             snap.telemetry.wind_vx_mps,
             snap.telemetry.wind_vy_mps,
             0.25,
         );
-        let rx_norm = self.reticle_x_spring.step((dx_m * 0.04).clamp(-0.35, 0.35), dt, 16.0, reduced_motion);
-        let ry_norm = self.reticle_y_spring.step((dy_m * 0.04).clamp(-0.35, 0.35), dt, 16.0, reduced_motion);
+        let rx_norm =
+            self.reticle_x_spring
+                .step((dx_m * 0.04).clamp(-0.35, 0.35), dt, 16.0, reduced_motion);
+        let ry_norm =
+            self.reticle_y_spring
+                .step((dy_m * 0.04).clamp(-0.35, 0.35), dt, 16.0, reduced_motion);
 
         if snap.telemetry.agl_ft >= 25.0 {
-            self.voice.speak_debounced("agl_crit", "Altitude ceiling reached", Duration::from_secs(10));
+            self.voice.speak_debounced(
+                "agl_crit",
+                "Altitude ceiling reached",
+                Duration::from_secs(10),
+            );
         } else if snap.telemetry.agl_ft >= 22.0 {
-            self.voice.speak_debounced("agl_warn", "Altitude warning 22 feet", Duration::from_secs(15));
+            self.voice.speak_debounced(
+                "agl_warn",
+                "Altitude warning 22 feet",
+                Duration::from_secs(15),
+            );
         }
-        if snap.lora.state == KillSwitchState::Triggered {
-            self.voice.speak_debounced("lora_kill", "Hardware kill switch triggered", Duration::from_secs(10));
+        if snap.lora.state == KillSwitchState::Triggered || snap.telemetry.fc_kill_active {
+            self.voice.speak_debounced(
+                "lora_kill",
+                "Kill switch activated",
+                Duration::from_secs(8),
+            );
         }
         if snap.nodes.len() >= 2 {
-            self.voice.speak_debounced("mesh_n2", "Co-pilot node joined mesh", Duration::from_secs(60));
+            self.voice.speak_debounced(
+                "mesh_n2",
+                "Co-pilot node joined mesh",
+                Duration::from_secs(60),
+            );
         }
 
-        if matches!(self.active_tab, ActiveTab::BenchAndLogs | ActiveTab::Settings) {
+        if matches!(
+            self.active_tab,
+            ActiveTab::BenchAndLogs | ActiveTab::Settings
+        ) {
             egui::TopBottomPanel::bottom("dronedex_bottom_dock")
                 .exact_height(56.0)
                 .resizable(false)
-                .frame(egui::Frame::none().fill(theme::BG_DOCK).inner_margin(egui::Margin::symmetric(12.0, 8.0)))
+                .frame(
+                    egui::Frame::none()
+                        .fill(theme::BG_DOCK)
+                        .inner_margin(egui::Margin::symmetric(12.0, 8.0)),
+                )
                 .show(ctx, |ui| {
                     let dock_rect = ui.max_rect();
-                    widgets::draw_bottom_dock(ui, dock_rect, &mut self.active_tab, dock_pill_x_unused, snap.local_power_profile, self.fps_ema, false);
+                    widgets::draw_bottom_dock(
+                        ui,
+                        dock_rect,
+                        &mut self.active_tab,
+                        dock_pill_x_unused,
+                        snap.local_power_profile,
+                        self.fps_ema,
+                        false,
+                    );
                 });
         }
-
 
         let mut hud_in = HudFrameInputs {
             roll,
@@ -661,8 +741,12 @@ impl eframe::App for GcsApp {
         };
         match self.active_tab {
             ActiveTab::Settings => self.render_settings_tab(ctx, &snap, tab_t),
-            ActiveTab::MapAndMission => self.render_map_tab(ctx, &snap, tab_t, speed_smooth, dock_pill_x_unused),
-            ActiveTab::BenchAndLogs => self.render_bench_logs_tab(ctx, &snap, tab_t, dt, reduced_motion),
+            ActiveTab::MapAndMission => {
+                self.render_map_tab(ctx, &snap, tab_t, speed_smooth, dock_pill_x_unused)
+            }
+            ActiveTab::BenchAndLogs => {
+                self.render_bench_logs_tab(ctx, &snap, tab_t, dt, reduced_motion)
+            }
             ActiveTab::FlightHud => self.render_hud_tab(ctx, &snap, tab_t, &mut hud_in),
         }
         trigger_poi = hud_in.trigger_poi;
@@ -671,8 +755,16 @@ impl eframe::App for GcsApp {
 
         if trigger_poi {
             let has_fix = is_valid_gps_coord(snap.telemetry.gps_lat, snap.telemetry.gps_lon);
-            let base_lat = if has_fix { snap.telemetry.gps_lat } else { self.map_center_lat };
-            let base_lon = if has_fix { snap.telemetry.gps_lon } else { self.map_center_lon };
+            let base_lat = if has_fix {
+                snap.telemetry.gps_lat
+            } else {
+                self.map_center_lat
+            };
+            let base_lon = if has_fix {
+                snap.telemetry.gps_lon
+            } else {
+                self.map_center_lon
+            };
             let (plat, plon) = mission_geo::offset_latlon_m(
                 base_lat,
                 base_lon,
@@ -721,15 +813,24 @@ impl eframe::App for GcsApp {
                     if let Some(par) = srt_path.parent() {
                         let _ = std::fs::create_dir_all(par);
                     }
-                    let cue = format_srt_cue((sec + 1) as usize, sec, &snap.telemetry, snap.wind.speed_mps, snap.detections.boxes.len());
-                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&srt_path) {
+                    let cue = format_srt_cue(
+                        (sec + 1) as usize,
+                        sec,
+                        &snap.telemetry,
+                        snap.wind.speed_mps,
+                        snap.detections.boxes.len(),
+                    );
+                    if let Ok(mut f) = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&srt_path)
+                    {
                         use std::io::Write;
                         let _ = f.write_all(cue.as_bytes());
                     }
                 }
             }
         }
-
 
         if self.reflex_enabled && snap.local_power_profile != PowerProfile::Eco {
             ctx.request_repaint();

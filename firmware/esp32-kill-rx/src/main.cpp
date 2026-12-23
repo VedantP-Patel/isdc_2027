@@ -30,7 +30,10 @@ static volatile bool g_rx_flag = false;
 static uint32_t g_last_boot_epoch = 0;
 static uint32_t g_last_seq_nonce = 0;
 static unsigned long g_last_heartbeat_ms = 0;
+static unsigned long g_last_serial_report_ms = 0;
 static bool g_latched_kill = false;
+static int8_t g_last_rssi = -127;
+static float g_last_snr = -20.0f;
 
 void IRAM_ATTR on_dio1() { g_rx_flag = true; }
 
@@ -99,6 +102,8 @@ void loop() {
                 ack.rx_rssi_dbm = static_cast<int8_t>(constrain(static_cast<int>(radio.getRSSI()), -127, 0));
                 ack.rx_snr_q4 = static_cast<int8_t>(constrain(static_cast<int>(radio.getSNR() * 4.0f), -127, 127));
                 ack.rx_relay_on = g_latched_kill ? 0 : 1;
+                g_last_rssi = ack.rx_rssi_dbm;
+                g_last_snr = radio.getSNR();
 
                 uint8_t cipher[16]{};
                 mbedtls_aes_init(&aes);
@@ -109,5 +114,13 @@ void loop() {
             }
         }
         radio.startReceive();
+    }
+
+    if (millis() - g_last_serial_report_ms >= 1000) {
+        g_last_serial_report_ms = millis();
+        const bool alive = (millis() - g_last_heartbeat_ms <= DEAD_MAN_MS) && !g_latched_kill;
+        Serial.printf(
+            "{\"lora_rssi\":%d,\"lora_snr\":%.1f,\"freq_mhz\":865.2,\"kill_switch_state\":\"%s\"}\n",
+            static_cast<int>(g_last_rssi), g_last_snr, g_latched_kill ? "TRIGGERED" : (alive ? "ARMED_OK" : "UNKNOWN"));
     }
 }

@@ -178,7 +178,14 @@ impl HudShaderResources {
             cache: None,
         });
 
-        let hud_bg = Self::create_hud_bg(device, &bgl, &uniform_buffer, &cam1_tex, &cam2_tex, &sampler);
+        let hud_bg = Self::create_hud_bg(
+            device,
+            &bgl,
+            &uniform_buffer,
+            &cam1_tex,
+            &cam2_tex,
+            &sampler,
+        );
 
         Self {
             pipeline,
@@ -233,16 +240,35 @@ impl HudShaderResources {
             label: Some("HUD Direct Live BG"),
             layout: bgl,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&v1) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&v2) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(sampler) },
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&v1),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&v2),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
             ],
         })
     }
 
     fn rebuild_bind_group(&mut self, device: &wgpu::Device) {
-        self.hud_bg = Self::create_hud_bg(device, &self.bgl, &self.uniform_buffer, &self.cam1_tex, &self.cam2_tex, &self.sampler);
+        self.hud_bg = Self::create_hud_bg(
+            device,
+            &self.bgl,
+            &self.uniform_buffer,
+            &self.cam1_tex,
+            &self.cam2_tex,
+            &self.sampler,
+        );
     }
 }
 
@@ -267,15 +293,34 @@ impl egui_wgpu::CallbackTrait for HudPaintCallback {
             if let Some(ref f) = self.cam1_frame {
                 if f.seq != res.cam1_seq && f.width > 0 && f.height > 0 {
                     if res.cam1_size != (f.width, f.height) {
-                        res.cam1_tex = HudShaderResources::create_tex(device, f.width, f.height, res.cam_tex_format, "Cam1");
+                        res.cam1_tex = HudShaderResources::create_tex(
+                            device,
+                            f.width,
+                            f.height,
+                            res.cam_tex_format,
+                            "Cam1",
+                        );
                         res.cam1_size = (f.width, f.height);
                         rebound = true;
                     }
                     queue.write_texture(
-                        wgpu::ImageCopyTexture { texture: &res.cam1_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                        wgpu::ImageCopyTexture {
+                            texture: &res.cam1_tex,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
                         &f.rgba,
-                        wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(4 * f.width), rows_per_image: Some(f.height) },
-                        wgpu::Extent3d { width: f.width, height: f.height, depth_or_array_layers: 1 },
+                        wgpu::ImageDataLayout {
+                            offset: 0,
+                            bytes_per_row: Some(4 * f.width),
+                            rows_per_image: Some(f.height),
+                        },
+                        wgpu::Extent3d {
+                            width: f.width,
+                            height: f.height,
+                            depth_or_array_layers: 1,
+                        },
                     );
                     res.cam1_seq = f.seq;
                 }
@@ -283,15 +328,34 @@ impl egui_wgpu::CallbackTrait for HudPaintCallback {
             if let Some(ref f) = self.cam2_frame {
                 if f.seq != res.cam2_seq && f.width > 0 && f.height > 0 {
                     if res.cam2_size != (f.width, f.height) {
-                        res.cam2_tex = HudShaderResources::create_tex(device, f.width, f.height, res.cam_tex_format, "Cam2");
+                        res.cam2_tex = HudShaderResources::create_tex(
+                            device,
+                            f.width,
+                            f.height,
+                            res.cam_tex_format,
+                            "Cam2",
+                        );
                         res.cam2_size = (f.width, f.height);
                         rebound = true;
                     }
                     queue.write_texture(
-                        wgpu::ImageCopyTexture { texture: &res.cam2_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                        wgpu::ImageCopyTexture {
+                            texture: &res.cam2_tex,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
                         &f.rgba,
-                        wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(4 * f.width), rows_per_image: Some(f.height) },
-                        wgpu::Extent3d { width: f.width, height: f.height, depth_or_array_layers: 1 },
+                        wgpu::ImageDataLayout {
+                            offset: 0,
+                            bytes_per_row: Some(4 * f.width),
+                            rows_per_image: Some(f.height),
+                        },
+                        wgpu::Extent3d {
+                            width: f.width,
+                            height: f.height,
+                            depth_or_array_layers: 1,
+                        },
                     );
                     res.cam2_seq = f.seq;
                 }

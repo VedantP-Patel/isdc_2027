@@ -99,7 +99,12 @@ pub fn enumerate_area_tiles(
         let max_y = (y1.floor() as u32).min(n_max);
         for tx in min_x..=max_x {
             for ty in min_y..=max_y {
-                keys.push(TileKey { style, z, x: tx, y: ty });
+                keys.push(TileKey {
+                    style,
+                    z,
+                    x: tx,
+                    y: ty,
+                });
             }
         }
     }
@@ -186,8 +191,15 @@ impl MapTileManager {
             self.pending.remove(&key);
             if let Some(tile) = maybe_tile {
                 self.failed_cooldown.remove(&key);
-                let img = egui::ColorImage::from_rgba_unmultiplied([tile.width, tile.height], &tile.rgba);
-                let tex_name = format!("map_{}_{}_{}_{}", tile.key.style.slug(), tile.key.z, tile.key.x, tile.key.y);
+                let img =
+                    egui::ColorImage::from_rgba_unmultiplied([tile.width, tile.height], &tile.rgba);
+                let tex_name = format!(
+                    "map_{}_{}_{}_{}",
+                    tile.key.style.slug(),
+                    tile.key.z,
+                    tile.key.x,
+                    tile.key.y
+                );
                 let handle = ctx.load_texture(tex_name, img, egui::TextureOptions::LINEAR);
                 self.textures.insert(tile.key, handle);
                 any_loaded = true;
@@ -205,8 +217,17 @@ impl MapTileManager {
 
     /// Fallback: if exact `key` is still downloading or uncached, sample matching sub-UV
     /// from cached ancestors (`Z-1..Z-6`) or alternate cached styles.
-    pub fn find_ancestor_uv(&mut self, ctx: &egui::Context, key: TileKey) -> Option<(egui::TextureId, egui::Rect)> {
-        let styles = [key.style, MapStyle::DarkTactical, MapStyle::OpenStreetMap, MapStyle::Satellite];
+    pub fn find_ancestor_uv(
+        &mut self,
+        ctx: &egui::Context,
+        key: TileKey,
+    ) -> Option<(egui::TextureId, egui::Rect)> {
+        let styles = [
+            key.style,
+            MapStyle::DarkTactical,
+            MapStyle::OpenStreetMap,
+            MapStyle::Satellite,
+        ];
         for style_try in styles {
             for dz in 0..=6u8 {
                 if dz == 0 && style_try == key.style {
@@ -218,14 +239,29 @@ impl MapTileManager {
                 let pz = key.z - dz;
                 let px = key.x >> dz;
                 let py = key.y >> dz;
-                let pkey = TileKey { style: style_try, z: pz, x: px, y: py };
+                let pkey = TileKey {
+                    style: style_try,
+                    z: pz,
+                    x: px,
+                    y: py,
+                };
                 if !self.textures.contains_key(&pkey) {
                     let path = tile_cache_path(&self.cache_dir, pkey);
                     if path.exists() {
                         if let Some(tile) = decode_file_tile(&path, pkey) {
-                            let img = egui::ColorImage::from_rgba_unmultiplied([tile.width, tile.height], &tile.rgba);
-                            let tex_name = format!("map_{}_{}_{}_{}", pkey.style.slug(), pkey.z, pkey.x, pkey.y);
-                            let handle = ctx.load_texture(tex_name, img, egui::TextureOptions::LINEAR);
+                            let img = egui::ColorImage::from_rgba_unmultiplied(
+                                [tile.width, tile.height],
+                                &tile.rgba,
+                            );
+                            let tex_name = format!(
+                                "map_{}_{}_{}_{}",
+                                pkey.style.slug(),
+                                pkey.z,
+                                pkey.x,
+                                pkey.y
+                            );
+                            let handle =
+                                ctx.load_texture(tex_name, img, egui::TextureOptions::LINEAR);
                             self.textures.insert(pkey, handle);
                         }
                     }
@@ -246,7 +282,12 @@ impl MapTileManager {
         None
     }
 
-    pub fn get_or_request(&mut self, ctx: &egui::Context, key: TileKey, offline_only: bool) -> Option<&egui::TextureHandle> {
+    pub fn get_or_request(
+        &mut self,
+        ctx: &egui::Context,
+        key: TileKey,
+        offline_only: bool,
+    ) -> Option<&egui::TextureHandle> {
         if self.textures.contains_key(&key) {
             return self.textures.get(&key);
         }
@@ -255,7 +296,8 @@ impl MapTileManager {
         let path = tile_cache_path(&self.cache_dir, key);
         if path.exists() {
             if let Some(tile) = decode_file_tile(&path, key) {
-                let img = egui::ColorImage::from_rgba_unmultiplied([tile.width, tile.height], &tile.rgba);
+                let img =
+                    egui::ColorImage::from_rgba_unmultiplied([tile.width, tile.height], &tile.rgba);
                 let tex_name = format!("map_{}_{}_{}_{}", key.style.slug(), key.z, key.x, key.y);
                 let handle = ctx.load_texture(tex_name, img, egui::TextureOptions::LINEAR);
                 self.textures.insert(key, handle);
@@ -289,7 +331,8 @@ impl MapTileManager {
         if let Some(ref job) = self.bulk_job {
             job.cancel.store(true, Ordering::Relaxed);
         }
-        let keys = enumerate_area_tiles(center_lat, center_lon, radius_m, min_zoom, max_zoom, style);
+        let keys =
+            enumerate_area_tiles(center_lat, center_lon, radius_m, min_zoom, max_zoom, style);
         let total = Arc::new(AtomicUsize::new(keys.len()));
         let completed = Arc::new(AtomicUsize::new(0));
         let downloaded = Arc::new(AtomicUsize::new(0));
@@ -341,15 +384,18 @@ impl MapTileManager {
 }
 
 fn resolve_cache_dir(preferred: PathBuf) -> PathBuf {
-    let has_tiles = |p: &Path| {
-        p.join("sat").exists() || p.join("dark_osm").exists() || p.join("osm").exists()
-    };
+    let has_tiles =
+        |p: &Path| p.join("sat").exists() || p.join("dark_osm").exists() || p.join("osm").exists();
     if has_tiles(&preferred) {
         return preferred;
     }
     if let Ok(exe) = std::env::current_exe() {
         for anc in exe.ancestors().skip(1).take(4) {
-            for cand in [anc.join("isdc_map_cache"), anc.join("map_cache"), anc.join("gcs").join("map_cache")] {
+            for cand in [
+                anc.join("isdc_map_cache"),
+                anc.join("map_cache"),
+                anc.join("gcs").join("map_cache"),
+            ] {
                 if has_tiles(&cand) {
                     return cand;
                 }
@@ -383,8 +429,8 @@ pub fn is_uniform_light_placeholder(rgba: &[u8]) -> bool {
     let ch_spread = (max_rgb[0] - min_rgb[0])
         .max(max_rgb[1] - min_rgb[1])
         .max(max_rgb[2] - min_rgb[2]);
-    let tint_delta = max_rgb[0].max(max_rgb[1]).max(max_rgb[2])
-        - min_rgb[0].min(min_rgb[1]).min(min_rgb[2]);
+    let tint_delta =
+        max_rgb[0].max(max_rgb[1]).max(max_rgb[2]) - min_rgb[0].min(min_rgb[1]).min(min_rgb[2]);
     avg_luma >= 170 && ch_spread <= 14 && tint_delta <= 14
 }
 
@@ -475,7 +521,19 @@ pub fn draw_slippy_map(
     style: MapStyle,
     offline_only: bool,
 ) {
-    draw_slippy_map_ex(ctx, painter, rect, tiles, center_lat, center_lon, zoom, style, offline_only, 0.0, 1.0);
+    draw_slippy_map_ex(
+        ctx,
+        painter,
+        rect,
+        tiles,
+        center_lat,
+        center_lon,
+        zoom,
+        style,
+        offline_only,
+        0.0,
+        1.0,
+    );
 }
 
 /// Renders real slippy map tiles with smooth rotation (`rotation_rad` for Nose-Lock) and `scale_mul` (speed-adaptive zoom).
@@ -528,9 +586,17 @@ pub fn draw_slippy_map_ex(
                 continue;
             }
 
-            let key = TileKey { style, z: zoom, x: tx as u32, y: ty as u32 };
+            let key = TileKey {
+                style,
+                z: zoom,
+                x: tx as u32,
+                y: ty as u32,
+            };
             let fetched = if let Some(tex) = tiles.get_or_request(ctx, key, offline_only) {
-                Some((tex.id(), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))))
+                Some((
+                    tex.id(),
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                ))
             } else {
                 tiles.find_ancestor_uv(ctx, key)
             };
@@ -555,10 +621,26 @@ pub fn draw_slippy_map_ex(
                     let v0 = uv_rect.min.y + 0.001 * uv_rect.height();
                     let u1 = uv_rect.max.x - 0.001 * uv_rect.width();
                     let v1 = uv_rect.max.y - 0.001 * uv_rect.height();
-                    mesh.vertices.push(egui::epaint::Vertex { pos: rot_pt(ox0, oy0), uv: egui::pos2(u0, v0), color: egui::Color32::WHITE });
-                    mesh.vertices.push(egui::epaint::Vertex { pos: rot_pt(ox1, oy0), uv: egui::pos2(u1, v0), color: egui::Color32::WHITE });
-                    mesh.vertices.push(egui::epaint::Vertex { pos: rot_pt(ox1, oy1), uv: egui::pos2(u1, v1), color: egui::Color32::WHITE });
-                    mesh.vertices.push(egui::epaint::Vertex { pos: rot_pt(ox0, oy1), uv: egui::pos2(u0, v1), color: egui::Color32::WHITE });
+                    mesh.vertices.push(egui::epaint::Vertex {
+                        pos: rot_pt(ox0, oy0),
+                        uv: egui::pos2(u0, v0),
+                        color: egui::Color32::WHITE,
+                    });
+                    mesh.vertices.push(egui::epaint::Vertex {
+                        pos: rot_pt(ox1, oy0),
+                        uv: egui::pos2(u1, v0),
+                        color: egui::Color32::WHITE,
+                    });
+                    mesh.vertices.push(egui::epaint::Vertex {
+                        pos: rot_pt(ox1, oy1),
+                        uv: egui::pos2(u1, v1),
+                        color: egui::Color32::WHITE,
+                    });
+                    mesh.vertices.push(egui::epaint::Vertex {
+                        pos: rot_pt(ox0, oy1),
+                        uv: egui::pos2(u0, v1),
+                        color: egui::Color32::WHITE,
+                    });
                     mp.add(egui::Shape::mesh(mesh));
                     any_drawn = true;
                 }
@@ -571,12 +653,24 @@ pub fn draw_slippy_map_ex(
         let step = 32.0_f32;
         let mut x = rect.left();
         while x < rect.right() {
-            mp.line_segment([egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())], egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(56, 189, 248, 22)));
+            mp.line_segment(
+                [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+                egui::Stroke::new(
+                    1.0_f32,
+                    egui::Color32::from_rgba_unmultiplied(56, 189, 248, 22),
+                ),
+            );
             x += step;
         }
         let mut y = rect.top();
         while y < rect.bottom() {
-            mp.line_segment([egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)], egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(56, 189, 248, 22)));
+            mp.line_segment(
+                [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
+                egui::Stroke::new(
+                    1.0_f32,
+                    egui::Color32::from_rgba_unmultiplied(56, 189, 248, 22),
+                ),
+            );
             y += step;
         }
     }

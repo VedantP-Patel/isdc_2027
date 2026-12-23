@@ -8,8 +8,8 @@ use gcs_autopilot::{
     StreamRateProfile, WindState,
 };
 use gcs_protocol::{
-    DetectionBoxSet, GpuTier, LoraInterlockFrame, NodeCapabilityBeacon, NormalizedTelemetry,
-    PowerProfile,
+    DetectionBoxSet, GpuTier, LoraDeviceSummary, LoraInterlockFrame, NodeCapabilityBeacon,
+    NormalizedTelemetry, PowerProfile, RfEmitterHit,
 };
 use gcs_scheduler::{compute_assignments, query_display_refresh_hz, query_system_power};
 use gcs_ui::{BenchCommand, GcsApp, HudSnapshot};
@@ -102,6 +102,9 @@ fn main() -> eframe::Result<()> {
                 boxes: Vec::new(),
             },
             lora: LoraInterlockFrame::default(),
+            lora_usb_connected: false,
+            lora_devices: Vec::new(),
+            rf_hits: Vec::new(),
             nodes: vec![node],
             assignments,
             mode,
@@ -167,11 +170,29 @@ fn main() -> eframe::Result<()> {
     let gpu_info_slot: Arc<Mutex<(String, GpuTier)>> =
         Arc::new(Mutex::new(("WGPU".to_string(), GpuTier::DirectML)));
     let mav_claimed_ports: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let lora_claimed_port: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let lora_claimed_ports: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
 
-    // Dedicated 0.5 Hz LoRa USB COM poller (skips MAVLink COM ports to avoid Windows contention!)
-    let latest_lora: Arc<Mutex<(LoraInterlockFrame, Option<Instant>)>> =
-        Arc::new(Mutex::new((LoraInterlockFrame::default(), None)));
+    #[derive(Clone, Debug)]
+    struct SharedLoraState {
+        interlock: LoraInterlockFrame,
+        usb_connected: bool,
+        devices: Vec<LoraDeviceSummary>,
+        rf_hits: Vec<RfEmitterHit>,
+    }
+    enum LoraThreadCmd {
+        Ping,
+        Rescan,
+        Send(String),
+    }
+
+    // Persistent multi-device non-blocking LoRa manager (~16 Hz drain; never steals MAVLink COM ports!)
+    let latest_lora: Arc<Mutex<SharedLoraState>> = Arc::new(Mutex::new(SharedLoraState {
+        interlock: LoraInterlockFrame::default(),
+        usb_connected: false,
+        devices: Vec::new(),
+        rf_hits: Vec::new(),
+    }));
+    let (lora_cmd_tx, lora_cmd_rx) = std::sync::mpsc::channel::<LoraThreadCmd>();
     let mp_meta_slot: Arc<Mutex<Option<Arc<Vec<ParamMetaItem>>>>> = Arc::new(Mutex::new(None));
     {
         let meta_slot = Arc::clone(&mp_meta_slot);
@@ -188,24 +209,39 @@ fn main() -> eframe::Result<()> {
     {
         let lora_slot = Arc::clone(&latest_lora);
         let skip_ref = Arc::clone(&mav_claimed_ports);
-        let lora_port_ref = Arc::clone(&lora_claimed_port);
+        let lora_port_ref = Arc::clone(&lora_claimed_ports);
         std::thread::Builder::new()
             .name("gcs-lora-poller".to_string())
             .spawn(move || {
-                let mut cached_port: Option<String> = None;
+                let mut mgr = gcs_lora_bridge::LoraManager::new(local_node_id);
                 loop {
-                    let skip = skip_ref.lock().map(|g| g.clone()).unwrap_or_default();
-                    if let Some(frame) =
-                        gcs_lora_bridge::probe_and_read_with_cache(local_node_id, &skip, &mut cached_port)
-                    {
-                        if let Ok(mut lp) = lora_port_ref.lock() {
-                            *lp = cached_port.clone();
-                        }
-                        if let Ok(mut g) = lora_slot.lock() {
-                            *g = (frame, Some(Instant::now()));
+                    while let Ok(cmd) = lora_cmd_rx.try_recv() {
+                        match cmd {
+                            LoraThreadCmd::Ping => {
+                                let _ = mgr.send_command(None, r#"{"cmd":"PING"}"#);
+                                let _ = mgr.send_command(None, "AT+BAND?");
+                            }
+                            LoraThreadCmd::Rescan => mgr.force_rescan(),
+                            LoraThreadCmd::Send(s) => {
+                                let _ = mgr.send_command(None, &s);
+                            }
                         }
                     }
-                    std::thread::sleep(Duration::from_millis(2000));
+                    let skip = skip_ref.lock().map(|g| g.clone()).unwrap_or_default();
+                    mgr.poll(&skip);
+                    if let Ok(mut lp) = lora_port_ref.lock() {
+                        *lp = mgr.claimed_ports();
+                    }
+                    let (interlock, usb_connected) = mgr.primary_interlock();
+                    if let Ok(mut g) = lora_slot.lock() {
+                        *g = SharedLoraState {
+                            interlock,
+                            usb_connected,
+                            devices: mgr.devices(),
+                            rf_hits: mgr.rf_hits(),
+                        };
+                    }
+                    std::thread::sleep(Duration::from_millis(60));
                 }
             })
             .ok();
@@ -213,7 +249,7 @@ fn main() -> eframe::Result<()> {
 
     let gpu_slot_worker = Arc::clone(&gpu_info_slot);
     let mav_claims_worker = Arc::clone(&mav_claimed_ports);
-    let lora_port_worker = Arc::clone(&lora_claimed_port);
+    let lora_port_worker = Arc::clone(&lora_claimed_ports);
     let cli_link_mode = cli.link_mode.clone();
     let cli_serial = cli.serial.clone();
     let cli_baud = cli.baud.clone();
@@ -283,7 +319,7 @@ fn main() -> eframe::Result<()> {
                     let lora = latest_lora
                         .lock()
                         .ok()
-                        .map(|g| g.0.clone())
+                        .map(|g| g.interlock.clone())
                         .unwrap_or_default();
                     match cmd {
                         BenchCommand::RequestParams => {
@@ -292,13 +328,31 @@ fn main() -> eframe::Result<()> {
                         BenchCommand::SetParam(name, val) => {
                             let _ = mav_udp.send_param_set(mode, &name, val);
                         }
-                        BenchCommand::PreflightCal { gyro, mag, accel, radio } => {
+                        BenchCommand::PreflightCal {
+                            gyro,
+                            mag,
+                            accel,
+                            radio,
+                        } => {
                             let _ = mav_udp.send_preflight_cal(mode, gyro, mag, accel, radio);
                         }
-                        BenchCommand::MotorTest { motor_1based, throttle_pct, duration_s } => {
-                            let _ = mav_udp.send_motor_test(mode, &lora, motor_1based, throttle_pct, duration_s);
+                        BenchCommand::MotorTest {
+                            motor_1based,
+                            throttle_pct,
+                            duration_s,
+                        } => {
+                            let _ = mav_udp.send_motor_test(
+                                mode,
+                                &lora,
+                                motor_1based,
+                                throttle_pct,
+                                duration_s,
+                            );
                         }
-                        BenchCommand::SetServo { servo_1based, pwm_us } => {
+                        BenchCommand::SetServo {
+                            servo_1based,
+                            pwm_us,
+                        } => {
                             let _ = mav_udp.send_servo_set(mode, servo_1based, pwm_us);
                         }
                         BenchCommand::SetEdgeModeB(b) => {
@@ -361,16 +415,46 @@ fn main() -> eframe::Result<()> {
                             let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
                             mav_udp.send_param_request_read(&refs);
                         }
+                        BenchCommand::PingLora => {
+                            let _ = lora_cmd_tx.send(LoraThreadCmd::Ping);
+                        }
+                        BenchCommand::RescanLora => {
+                            let _ = lora_cmd_tx.send(LoraThreadCmd::Rescan);
+                        }
+                        BenchCommand::SendLoraCmd(s) => {
+                            let _ = lora_cmd_tx.send(LoraThreadCmd::Send(s));
+                        }
                     }
                 }
                 if !auto_pid_requested && mav_udp.packets_rx > 0 {
                     auto_pid_requested = true;
                     mav_udp.send_param_request_read(&[
-                        "ATC_RAT_RLL_P", "ATC_RAT_RLL_I", "ATC_RAT_RLL_D", "ATC_RAT_RLL_FLTD",
-                        "ATC_RAT_PIT_P", "ATC_RAT_PIT_I", "ATC_RAT_PIT_D", "ATC_RAT_PIT_FLTD",
-                        "ATC_RAT_YAW_P", "ATC_RAT_YAW_I", "ATC_RAT_YAW_D", "ATC_RAT_YAW_FLTE",
-                        "ATC_ANG_RLL_P", "ATC_ANG_PIT_P", "ATC_ANG_YAW_P", "GCS_PID_MASK",
-                        "FLTMODE1", "FLTMODE2", "FLTMODE3", "FLTMODE4", "FLTMODE5", "FLTMODE6",
+                        "ATC_RAT_RLL_P",
+                        "ATC_RAT_RLL_I",
+                        "ATC_RAT_RLL_D",
+                        "ATC_RAT_RLL_FLTD",
+                        "ATC_RAT_PIT_P",
+                        "ATC_RAT_PIT_I",
+                        "ATC_RAT_PIT_D",
+                        "ATC_RAT_PIT_FLTD",
+                        "ATC_RAT_YAW_P",
+                        "ATC_RAT_YAW_I",
+                        "ATC_RAT_YAW_D",
+                        "ATC_RAT_YAW_FLTE",
+                        "ATC_ANG_RLL_P",
+                        "ATC_ANG_PIT_P",
+                        "ATC_ANG_YAW_P",
+                        "GCS_PID_MASK",
+                        "FLTMODE1",
+                        "FLTMODE2",
+                        "FLTMODE3",
+                        "FLTMODE4",
+                        "FLTMODE5",
+                        "FLTMODE6",
+                        "RC5_OPTION",
+                        "RC6_OPTION",
+                        "RC7_OPTION",
+                        "RC8_OPTION",
                     ]);
                 }
                 if telem.armed && mode != OperatingMode::CompetitionReadOnly {
@@ -387,9 +471,7 @@ fn main() -> eframe::Result<()> {
                     }
                 }
                 if let Ok(lp) = lora_port_worker.lock() {
-                    if let Some(ref p) = *lp {
-                        mav_udp.set_excluded_lora_ports(vec![p.clone()]);
-                    }
+                    mav_udp.set_excluded_lora_ports(lp.clone());
                 }
                 {
                     let mut claimed = Vec::new();
@@ -409,16 +491,42 @@ fn main() -> eframe::Result<()> {
                     panel_hz = query_display_refresh_hz();
                 }
 
-                let (lora, lora_usb_live) = if let Ok(g) = latest_lora.lock() {
-                    let fresh = g.1.map(|t| t.elapsed() < Duration::from_secs(5)).unwrap_or(false);
-                    let mut f = g.0.clone();
-                    if !fresh {
-                        f.link_healthy = false;
+                let (mut lora, mut lora_usb_live, mut lora_devices, rf_hits) =
+                    if let Ok(g) = latest_lora.lock() {
+                        (
+                            g.interlock.clone(),
+                            g.usb_connected,
+                            g.devices.clone(),
+                            g.rf_hits.clone(),
+                        )
+                    } else {
+                        (LoraInterlockFrame::default(), false, Vec::new(), Vec::new())
+                    };
+                if !lora_usb_live {
+                    if let Some(bridged) = mav_udp.fresh_mavlink_lora() {
+                        lora = bridged.clone();
+                        lora_usb_live = true;
+                        let (band_lbl, wpc_ok) = gcs_lora_bridge::classify_band(bridged.freq_mhz);
+                        lora_devices.push(LoraDeviceSummary {
+                            port_name: "MAVLink Bridge".to_string(),
+                            adapter_label: mav_udp.active_link_label.clone(),
+                            vid: None,
+                            pid: None,
+                            baud: mav_udp.active_serial_baud.unwrap_or(0),
+                            module_type: gcs_protocol::LoraModuleType::IsdcEsp32Kill,
+                            freq_mhz: bridged.freq_mhz,
+                            band_label: band_lbl.to_string(),
+                            wpc_compliant: wpc_ok,
+                            rssi_dbm: bridged.rssi_dbm,
+                            snr_db: bridged.snr_db,
+                            state: bridged.state,
+                            rx_frames: 1,
+                            tx_frames: 0,
+                            connected: true,
+                            last_rx_age_ms: 0,
+                        });
                     }
-                    (f, fresh)
-                } else {
-                    (LoraInterlockFrame::default(), false)
-                };
+                }
 
                 let (gpu_name, gpu_tier) = gpu_slot_worker
                     .lock()
@@ -432,13 +540,23 @@ fn main() -> eframe::Result<()> {
                 if let Some(ref sp) = mav_udp.active_serial_port {
                     let b = mav_udp.active_serial_baud.unwrap_or(57_600);
                     active_links.push(format!("MAVLink {} @ {}", sp, b));
-                } else if matches!(mav_udp.link_mode, LinkMode::Tcp { .. }) && mav_udp.stream_packets_rx > 0 {
+                } else if matches!(mav_udp.link_mode, LinkMode::Tcp { .. })
+                    && mav_udp.stream_packets_rx > 0
+                {
                     active_links.push(mav_udp.active_link_label.clone());
                 }
-                if edge_front.packets_rx.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+                if edge_front
+                    .packets_rx
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    > 0
+                {
                     active_links.push("Front Cam :5600".to_string());
                 }
-                if edge_nadir.packets_rx.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+                if edge_nadir
+                    .packets_rx
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    > 0
+                {
                     active_links.push("Nadir Cam :5601".to_string());
                 }
                 if lora_usb_live {
@@ -469,15 +587,51 @@ fn main() -> eframe::Result<()> {
                 let front_frame = edge_front.latest_frame.lock().ok().and_then(|g| g.clone());
                 let nadir_frame = edge_nadir.latest_frame.lock().ok().and_then(|g| g.clone());
 
-                let (cam1_label, cam1_frame, cam2_label, cam2_frame) = match (swapped, front_frame, nadir_frame) {
-                    (false, Some(ff), Some(nf)) => ("FRONT FPV".to_string(), Some(ff), "NADIR CAM".to_string(), Some(nf)),
-                    (false, Some(ff), None) => ("FRONT FPV".to_string(), Some(ff), "NADIR OFFLINE".to_string(), None),
-                    (false, None, Some(nf)) => ("NADIR CAM".to_string(), Some(nf), "FRONT OFFLINE".to_string(), None),
-                    (true, Some(ff), Some(nf)) => ("NADIR CAM".to_string(), Some(nf), "FRONT FPV".to_string(), Some(ff)),
-                    (true, None, Some(nf)) => ("NADIR CAM".to_string(), Some(nf), "FRONT OFFLINE".to_string(), None),
-                    (true, Some(ff), None) => ("FRONT FPV".to_string(), Some(ff), "NADIR OFFLINE".to_string(), None),
-                    (_, None, None) => ("FRONT OFFLINE (:5600)".to_string(), None, "NADIR OFFLINE (:5601)".to_string(), None),
-                };
+                let (cam1_label, cam1_frame, cam2_label, cam2_frame) =
+                    match (swapped, front_frame, nadir_frame) {
+                        (false, Some(ff), Some(nf)) => (
+                            "FRONT FPV".to_string(),
+                            Some(ff),
+                            "NADIR CAM".to_string(),
+                            Some(nf),
+                        ),
+                        (false, Some(ff), None) => (
+                            "FRONT FPV".to_string(),
+                            Some(ff),
+                            "NADIR OFFLINE".to_string(),
+                            None,
+                        ),
+                        (false, None, Some(nf)) => (
+                            "NADIR CAM".to_string(),
+                            Some(nf),
+                            "FRONT OFFLINE".to_string(),
+                            None,
+                        ),
+                        (true, Some(ff), Some(nf)) => (
+                            "NADIR CAM".to_string(),
+                            Some(nf),
+                            "FRONT FPV".to_string(),
+                            Some(ff),
+                        ),
+                        (true, None, Some(nf)) => (
+                            "NADIR CAM".to_string(),
+                            Some(nf),
+                            "FRONT OFFLINE".to_string(),
+                            None,
+                        ),
+                        (true, Some(ff), None) => (
+                            "FRONT FPV".to_string(),
+                            Some(ff),
+                            "NADIR OFFLINE".to_string(),
+                            None,
+                        ),
+                        (_, None, None) => (
+                            "FRONT OFFLINE (:5600)".to_string(),
+                            None,
+                            "NADIR OFFLINE (:5601)".to_string(),
+                            None,
+                        ),
+                    };
 
                 if let Some(ref f) = cam1_frame {
                     if f.seq != c1_last_seq {
@@ -540,6 +694,9 @@ fn main() -> eframe::Result<()> {
                     telemetry: telem.clone(),
                     detections,
                     lora,
+                    lora_usb_connected: lora_usb_live,
+                    lora_devices,
+                    rf_hits,
                     nodes,
                     assignments,
                     mode,
@@ -623,7 +780,9 @@ fn main() -> eframe::Result<()> {
                     *g = (format!("{} ({:?})", info.name, info.backend), tier);
                 }
             }
-            Ok(Box::new(GcsApp::new(cc, buf_rx, pwr_tx, swap_tx, bench_tx, hud_active)))
+            Ok(Box::new(GcsApp::new(
+                cc, buf_rx, pwr_tx, swap_tx, bench_tx, hud_active,
+            )))
         }),
     )
 }

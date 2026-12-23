@@ -26,7 +26,10 @@ pub fn distance_to_fence_m(lat: f64, lon: f64, fence: &[(f64, f64)]) -> Option<f
     let mut best = f64::MAX;
     for i in 0..fence.len() {
         let a = to_xy(fence[i].0, fence[i].1);
-        let b = to_xy(fence[(i + 1) % fence.len()].0, fence[(i + 1) % fence.len()].1);
+        let b = to_xy(
+            fence[(i + 1) % fence.len()].0,
+            fence[(i + 1) % fence.len()].1,
+        );
         let abx = b.0 - a.0;
         let aby = b.1 - a.1;
         let len2 = abx * abx + aby * aby;
@@ -110,7 +113,11 @@ pub fn compute_param_delta(
 ) -> Result<Vec<(String, f32)>, AutopilotError> {
     let mut diff = Vec::new();
     for (k, &v) in &target.params {
-        if current.get(k).map(|&c| (c - v).abs() > 1e-5).unwrap_or(true) {
+        if current
+            .get(k)
+            .map(|&c| (c - v).abs() > 1e-5)
+            .unwrap_or(true)
+        {
             diff.push((k.clone(), v));
         }
     }
@@ -125,7 +132,9 @@ pub fn guard_fc_write(
     if mode == OperatingMode::CompetitionReadOnly {
         return Err(AutopilotError::CompetitionWriteBlocked);
     }
-    if requires_arm_safety && (!interlock.link_healthy || interlock.state != KillSwitchState::ArmedOk) {
+    if requires_arm_safety
+        && (!interlock.link_healthy || interlock.state != KillSwitchState::ArmedOk)
+    {
         return Err(AutopilotError::LoraInterlockBlocked);
     }
     Ok(())
@@ -212,9 +221,27 @@ pub fn parse_flight_log_header(bytes: &[u8]) -> Result<LogAnomalyReport, Autopil
                 packets += 1;
                 if let Some(name) = fmt_names.get(&msg_id) {
                     if name == "VIBE" && step >= 23 {
-                        let vx = f32::from_le_bytes([bytes[idx + 11], bytes[idx + 12], bytes[idx + 13], bytes[idx + 14]]).abs();
-                        let vy = f32::from_le_bytes([bytes[idx + 15], bytes[idx + 16], bytes[idx + 17], bytes[idx + 18]]).abs();
-                        let vz = f32::from_le_bytes([bytes[idx + 19], bytes[idx + 20], bytes[idx + 21], bytes[idx + 22]]).abs();
+                        let vx = f32::from_le_bytes([
+                            bytes[idx + 11],
+                            bytes[idx + 12],
+                            bytes[idx + 13],
+                            bytes[idx + 14],
+                        ])
+                        .abs();
+                        let vy = f32::from_le_bytes([
+                            bytes[idx + 15],
+                            bytes[idx + 16],
+                            bytes[idx + 17],
+                            bytes[idx + 18],
+                        ])
+                        .abs();
+                        let vz = f32::from_le_bytes([
+                            bytes[idx + 19],
+                            bytes[idx + 20],
+                            bytes[idx + 21],
+                            bytes[idx + 22],
+                        ])
+                        .abs();
                         if vx.is_finite() && vx < 200.0 {
                             max_vibe = max_vibe.max(vx);
                         }
@@ -245,7 +272,9 @@ pub fn parse_flight_log_header(bytes: &[u8]) -> Result<LogAnomalyReport, Autopil
             magfit_offsets: [0.0; 3],
         });
     }
-    Err(AutopilotError::InvalidLog("Unrecognized .bin or .ulg magic".to_string()))
+    Err(AutopilotError::InvalidLog(
+        "Unrecognized .bin or .ulg magic".to_string(),
+    ))
 }
 
 /// Legal ISDC 2027 Science & Tech Mission Assistant state (strictly advisory).
@@ -346,12 +375,23 @@ mod tests {
             Err(AutopilotError::CompetitionWriteBlocked)
         ));
         assert!(matches!(
-            reader.send_preflight_cal(OperatingMode::CompetitionReadOnly, true, false, false, false),
+            reader.send_preflight_cal(
+                OperatingMode::CompetitionReadOnly,
+                true,
+                false,
+                false,
+                false
+            ),
             Err(AutopilotError::CompetitionWriteBlocked)
         ));
-        assert!(reader.send_param_set(OperatingMode::BenchAndPitStop, "ATC_RAT_RLL_P", 0.14).is_ok());
+        assert!(reader
+            .send_param_set(OperatingMode::BenchAndPitStop, "ATC_RAT_RLL_P", 0.14)
+            .is_ok());
         assert!(matches!(
-            reader.send_mission_upload(OperatingMode::CompetitionReadOnly, &[(12.8231, 77.5102, 20.0)]),
+            reader.send_mission_upload(
+                OperatingMode::CompetitionReadOnly,
+                &[(12.8231, 77.5102, 20.0)]
+            ),
             Err(AutopilotError::CompetitionWriteBlocked)
         ));
     }
@@ -367,7 +407,12 @@ mod tests {
         let mult = compute_batt_volt_mult(10.1, 16.0, 16.4);
         assert!((mult - 10.3525).abs() < 1e-2);
 
-        let fence = vec![(12.8230, 77.5100), (12.8240, 77.5100), (12.8240, 77.5110), (12.8230, 77.5110)];
+        let fence = vec![
+            (12.8230, 77.5100),
+            (12.8240, 77.5100),
+            (12.8240, 77.5110),
+            (12.8230, 77.5110),
+        ];
         let d = distance_to_fence_m(12.8235, 77.5105, &fence).unwrap();
         assert!(d > 30.0 && d < 80.0);
     }

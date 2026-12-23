@@ -29,6 +29,7 @@ public:
     odom_sub_ = this->create_subscription<nav_msgs::msg::Odometry>(
       "/odom", rclcpp::QoS(rclcpp::KeepLast(5)).best_effort(),
       [this](const nav_msgs::msg::Odometry::SharedPtr msg) {
+        airborne_ = msg->pose.pose.position.z > 0.25;
         const auto & q = msg->pose.pose.orientation;
         const double siny = 2.0 * (q.w * q.z + q.x * q.y);
         const double cosy = 1.0 - 2.0 * (q.y * q.y + q.z * q.z);
@@ -39,8 +40,7 @@ public:
       "/cmd_vel", 10,
       [this](const geometry_msgs::msg::TwistStamped & msg) {
         geometry_msgs::msg::Twist out = msg.twist;
-        const bool airborne =
-          (std::abs(out.linear.x) + std::abs(out.linear.y) + std::abs(out.linear.z)) > 0.02;
+        const bool airborne = airborne_ || std::abs(out.linear.z) > 0.02;
         if (airborne && (wind_speed_mps_ > 0.01 || gust_amp_mps_ > 0.01)) {
           double wx = 0.0, wy = 0.0;
           computeWind(this->now().seconds(), wx, wy);
@@ -85,6 +85,7 @@ private:
   double wind_dir_deg_ = 35.0;
   double gust_amp_mps_ = 0.0;
   double yaw_rad_ = 0.0;
+  bool airborne_ = false;
 };
 
 int main(int argc, char * argv[])

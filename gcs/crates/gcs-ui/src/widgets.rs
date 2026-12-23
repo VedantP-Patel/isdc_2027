@@ -4,12 +4,25 @@ use crate::{theme, ActiveTab};
 use eframe::egui;
 use gcs_protocol::PowerProfile;
 
-pub(crate) fn draw_pill_label(painter: &egui::Painter, pos: egui::Pos2, text: &str, text_col: egui::Color32) {
+pub(crate) fn draw_pill_label(
+    painter: &egui::Painter,
+    pos: egui::Pos2,
+    text: &str,
+    text_col: egui::Color32,
+) {
     let font = egui::FontId::monospace(10.5);
     let galley = painter.layout_no_wrap(text.to_string(), font, text_col);
     let rect = egui::Rect::from_min_size(pos, galley.size() + egui::vec2(10.0, 5.0));
-    painter.rect_filled(rect, 4.0, egui::Color32::from_rgba_unmultiplied(13, 14, 16, 210));
-    painter.rect_stroke(rect, 4.0, egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE));
+    painter.rect_filled(
+        rect,
+        4.0,
+        egui::Color32::from_rgba_unmultiplied(13, 14, 16, 210),
+    );
+    painter.rect_stroke(
+        rect,
+        4.0,
+        egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE),
+    );
     painter.galley(pos + egui::vec2(5.0, 2.5), galley, text_col);
 }
 
@@ -21,7 +34,14 @@ pub(crate) fn bento_card() -> egui::Frame {
         .inner_margin(14.0)
 }
 
-pub(crate) fn draw_arc(painter: &egui::Painter, center: egui::Pos2, radius: f32, start_deg: f32, end_deg: f32, stroke: egui::Stroke) {
+pub(crate) fn draw_arc(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    radius: f32,
+    start_deg: f32,
+    end_deg: f32,
+    stroke: egui::Stroke,
+) {
     let steps = 36usize;
     let mut pts = Vec::with_capacity(steps + 1);
     for i in 0..=steps {
@@ -52,7 +72,12 @@ pub(crate) fn wind_cardinal(deg: f32) -> &'static str {
     ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][idx]
 }
 
-pub(crate) fn draw_micro_icon(p: &egui::Painter, c: egui::Pos2, icon: MicroIcon, col: egui::Color32) {
+pub(crate) fn draw_micro_icon(
+    p: &egui::Painter,
+    c: egui::Pos2,
+    icon: MicroIcon,
+    col: egui::Color32,
+) {
     let st = egui::Stroke::new(1.3_f32, col);
     match icon {
         MicroIcon::Hud => {
@@ -85,7 +110,11 @@ pub(crate) fn draw_micro_icon(p: &egui::Painter, c: egui::Pos2, icon: MicroIcon,
             p.line_segment([pts[7], pts[0]], st);
         }
         MicroIcon::Log | MicroIcon::Facade => {
-            p.rect_stroke(egui::Rect::from_center_size(c, egui::vec2(9.5, 11.0)), 1.5, st);
+            p.rect_stroke(
+                egui::Rect::from_center_size(c, egui::vec2(9.5, 11.0)),
+                1.5,
+                st,
+            );
             p.line_segment([c + egui::vec2(-2.5, -2.5), c + egui::vec2(2.5, -2.5)], st);
             p.line_segment([c + egui::vec2(-2.5, 0.5), c + egui::vec2(2.5, 0.5)], st);
             p.line_segment([c + egui::vec2(-2.5, 3.2), c + egui::vec2(1.0, 3.2)], st);
@@ -107,7 +136,11 @@ pub(crate) fn draw_micro_icon(p: &egui::Painter, c: egui::Pos2, icon: MicroIcon,
             p.line_segment([c + egui::vec2(2.6, 1.2), c + egui::vec2(0.0, 5.2)], st);
         }
         MicroIcon::Camera => {
-            p.rect_stroke(egui::Rect::from_center_size(c + egui::vec2(0.0, 1.0), egui::vec2(11.5, 8.0)), 1.8, st);
+            p.rect_stroke(
+                egui::Rect::from_center_size(c + egui::vec2(0.0, 1.0), egui::vec2(11.5, 8.0)),
+                1.8,
+                st,
+            );
             p.line_segment([c + egui::vec2(-2.5, -3.2), c + egui::vec2(2.5, -3.2)], st);
             p.circle_stroke(c + egui::vec2(0.0, 1.0), 2.3, st);
         }
@@ -123,19 +156,36 @@ pub(crate) fn draw_micro_icon(p: &egui::Painter, c: egui::Pos2, icon: MicroIcon,
             p.circle_filled(c, 1.8, col);
         }
         MicroIcon::Battery(frac) => {
-            let body = egui::Rect::from_center_size(c + egui::vec2(-1.0, 0.0), egui::vec2(15.0, 9.0));
+            let body =
+                egui::Rect::from_center_size(c + egui::vec2(-1.0, 0.0), egui::vec2(15.0, 9.0));
             p.rect_stroke(body, 2.0, egui::Stroke::new(1.1_f32, col));
-            let nub = egui::Rect::from_min_size(egui::pos2(body.right(), c.y - 2.0), egui::vec2(2.0, 4.0));
+            let nub = egui::Rect::from_min_size(
+                egui::pos2(body.right(), c.y - 2.0),
+                egui::vec2(2.0, 4.0),
+            );
             p.rect_filled(nub, 0.5, col);
             let fill_w = ((body.width() - 4.0) * frac.clamp(0.08, 1.0)).max(2.0);
-            p.rect_filled(egui::Rect::from_min_size(body.min + egui::vec2(2.0, 2.0), egui::vec2(fill_w, 5.0)), 1.0, col);
+            p.rect_filled(
+                egui::Rect::from_min_size(body.min + egui::vec2(2.0, 2.0), egui::vec2(fill_w, 5.0)),
+                1.0,
+                col,
+            );
         }
     }
 }
 
-pub(crate) fn draw_quadrotor_icon(p: &egui::Painter, c: egui::Pos2, yaw_rad: f32, r: f32, col: egui::Color32) {
+pub(crate) fn draw_quadrotor_icon(
+    p: &egui::Painter,
+    c: egui::Pos2,
+    yaw_rad: f32,
+    r: f32,
+    col: egui::Color32,
+) {
     let rot = |v: egui::Vec2| -> egui::Pos2 {
-        c + egui::vec2(v.x * yaw_rad.cos() - v.y * yaw_rad.sin(), v.x * yaw_rad.sin() + v.y * yaw_rad.cos())
+        c + egui::vec2(
+            v.x * yaw_rad.cos() - v.y * yaw_rad.sin(),
+            v.x * yaw_rad.sin() + v.y * yaw_rad.cos(),
+        )
     };
     let arm_st = egui::Stroke::new((r * 0.22).max(1.5), col);
     for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
@@ -144,13 +194,22 @@ pub(crate) fn draw_quadrotor_icon(p: &egui::Painter, c: egui::Pos2, yaw_rad: f32
         p.circle_stroke(tip, r * 0.34, egui::Stroke::new(1.3_f32, col));
     }
     p.add(egui::Shape::convex_polygon(
-        vec![rot(egui::vec2(0.0, -r * 0.52)), rot(egui::vec2(r * 0.26, r * 0.30)), rot(egui::vec2(-r * 0.26, r * 0.30))],
+        vec![
+            rot(egui::vec2(0.0, -r * 0.52)),
+            rot(egui::vec2(r * 0.26, r * 0.30)),
+            rot(egui::vec2(-r * 0.26, r * 0.30)),
+        ],
         col,
         egui::Stroke::NONE,
     ));
 }
 
-pub(crate) fn draw_corner_brackets(p: &egui::Painter, rect: egui::Rect, len: f32, st: egui::Stroke) {
+pub(crate) fn draw_corner_brackets(
+    p: &egui::Painter,
+    rect: egui::Rect,
+    len: f32,
+    st: egui::Stroke,
+) {
     let corners = [
         (rect.left_top(), 1.0, 1.0),
         (rect.right_top(), -1.0, 1.0),
@@ -172,10 +231,34 @@ pub(crate) fn draw_floating_capsule_dock(
     let dp = ui.painter();
     theme::paint_glass_card(dp, dock_rect, 14.0);
     let tabs = [
-        (ActiveTab::FlightHud, 0usize, "HUD", MicroIcon::Hud, "Flight HUD"),
-        (ActiveTab::MapAndMission, 1usize, "MAP", MicroIcon::Map, "Mission Planner"),
-        (ActiveTab::BenchAndLogs, 2usize, "LOG", MicroIcon::Log, "Calibration & Logs"),
-        (ActiveTab::Settings, 3usize, "CFG", MicroIcon::Cfg, "Vision & Mesh Settings"),
+        (
+            ActiveTab::FlightHud,
+            0usize,
+            "HUD",
+            MicroIcon::Hud,
+            "Flight HUD",
+        ),
+        (
+            ActiveTab::MapAndMission,
+            1usize,
+            "MAP",
+            MicroIcon::Map,
+            "Mission Planner",
+        ),
+        (
+            ActiveTab::BenchAndLogs,
+            2usize,
+            "LOG",
+            MicroIcon::Log,
+            "Calibration & Logs",
+        ),
+        (
+            ActiveTab::Settings,
+            3usize,
+            "CFG",
+            MicroIcon::Cfg,
+            "Vision & Mesh Settings",
+        ),
     ];
     let slot_w = (dock_rect.width() - 16.0) / 4.0;
     let start_x = dock_rect.left() + 8.0 + slot_w * 0.5;
@@ -186,14 +269,26 @@ pub(crate) fn draw_floating_capsule_dock(
         theme::ACCENT_CYAN
     };
     dp.rect_filled(
-        egui::Rect::from_center_size(egui::pos2(pill_cx, dock_rect.center().y), egui::vec2(slot_w - 6.0, dock_rect.height() - 10.0)),
+        egui::Rect::from_center_size(
+            egui::pos2(pill_cx, dock_rect.center().y),
+            egui::vec2(slot_w - 6.0, dock_rect.height() - 10.0),
+        ),
         9.0,
         pill_col,
     );
     for (tab, idx, lbl, icon, tip) in tabs {
         let cx = start_x + idx as f32 * slot_w;
-        let btn_rect = egui::Rect::from_center_size(egui::pos2(cx, dock_rect.center().y), egui::vec2(slot_w, dock_rect.height()));
-        let resp = ui.interact(btn_rect, ui.id().with(("capsule_tab", idx)), egui::Sense::click()).on_hover_text(tip);
+        let btn_rect = egui::Rect::from_center_size(
+            egui::pos2(cx, dock_rect.center().y),
+            egui::vec2(slot_w, dock_rect.height()),
+        );
+        let resp = ui
+            .interact(
+                btn_rect,
+                ui.id().with(("capsule_tab", idx)),
+                egui::Sense::click(),
+            )
+            .on_hover_text(tip);
         if resp.clicked() {
             *active_tab = tab;
         }
@@ -206,12 +301,24 @@ pub(crate) fn draw_floating_capsule_dock(
             egui::Color32::from_rgba_unmultiplied(220, 226, 236, 200)
         };
         draw_micro_icon(dp, egui::pos2(cx - 17.0, dock_rect.center().y), icon, fg);
-        dp.text(egui::pos2(cx + 9.0, dock_rect.center().y), egui::Align2::CENTER_CENTER, lbl, egui::FontId::proportional(11.5), fg);
+        dp.text(
+            egui::pos2(cx + 9.0, dock_rect.center().y),
+            egui::Align2::CENTER_CENTER,
+            lbl,
+            egui::FontId::proportional(11.5),
+            fg,
+        );
         if idx < 3 {
             let sx = dock_rect.left() + 8.0 + (idx + 1) as f32 * slot_w;
             dp.line_segment(
-                [egui::pos2(sx, dock_rect.top() + 10.0), egui::pos2(sx, dock_rect.bottom() - 10.0)],
-                egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
+                [
+                    egui::pos2(sx, dock_rect.top() + 10.0),
+                    egui::pos2(sx, dock_rect.bottom() - 10.0),
+                ],
+                egui::Stroke::new(
+                    1.0_f32,
+                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+                ),
             );
         }
     }
@@ -228,8 +335,19 @@ pub(crate) fn draw_bottom_dock(
 ) {
     let dp = ui.painter();
     if translucent {
-        dp.rect_filled(dock_rect, 14.0, egui::Color32::from_rgba_unmultiplied(11, 13, 17, 135));
-        dp.rect_stroke(dock_rect, 14.0, egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28)));
+        dp.rect_filled(
+            dock_rect,
+            14.0,
+            egui::Color32::from_rgba_unmultiplied(11, 13, 17, 135),
+        );
+        dp.rect_stroke(
+            dock_rect,
+            14.0,
+            egui::Stroke::new(
+                1.0_f32,
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28),
+            ),
+        );
     }
 
     // Left: Folded-wing white geometric emblem + ISDC-GCS
@@ -274,19 +392,34 @@ pub(crate) fn draw_bottom_dock(
     // Smoothly gliding active white pill behind the selected icon
     let pill_x = start_x + pill_idx_anim * spacing;
     dp.rect_filled(
-        egui::Rect::from_center_size(egui::pos2(pill_x, dock_rect.center().y), egui::vec2(26.0, 26.0)),
+        egui::Rect::from_center_size(
+            egui::pos2(pill_x, dock_rect.center().y),
+            egui::vec2(26.0, 26.0),
+        ),
         7.0,
         egui::Color32::WHITE,
     );
     for (tab, idx, tip) in tabs {
         let ic = egui::pos2(start_x + idx as f32 * spacing, dock_rect.center().y);
         let btn_rect = egui::Rect::from_center_size(ic, egui::vec2(30.0, 30.0));
-        let resp = ui.interact(btn_rect, ui.id().with(("dock_tab", idx)), egui::Sense::click()).on_hover_text(tip);
+        let resp = ui
+            .interact(
+                btn_rect,
+                ui.id().with(("dock_tab", idx)),
+                egui::Sense::click(),
+            )
+            .on_hover_text(tip);
         if resp.clicked() {
             *active_tab = tab;
         }
         let active = *active_tab == tab;
-        let fg = if active { theme::BG_DOCK } else if resp.hovered() { egui::Color32::WHITE } else { egui::Color32::from_rgba_unmultiplied(220, 226, 236, 185) };
+        let fg = if active {
+            theme::BG_DOCK
+        } else if resp.hovered() {
+            egui::Color32::WHITE
+        } else {
+            egui::Color32::from_rgba_unmultiplied(220, 226, 236, 185)
+        };
         match idx {
             0 => {
                 dp.add(egui::Shape::convex_polygon(
@@ -305,11 +438,21 @@ pub(crate) fn draw_bottom_dock(
             }
             1 => {
                 dp.circle_stroke(ic, 7.0, egui::Stroke::new(1.8_f32, fg));
-                dp.line_segment([ic, ic + egui::vec2(0.0, -7.0)], egui::Stroke::new(1.8_f32, fg));
-                dp.line_segment([ic, ic + egui::vec2(6.0, 3.0)], egui::Stroke::new(1.8_f32, fg));
+                dp.line_segment(
+                    [ic, ic + egui::vec2(0.0, -7.0)],
+                    egui::Stroke::new(1.8_f32, fg),
+                );
+                dp.line_segment(
+                    [ic, ic + egui::vec2(6.0, 3.0)],
+                    egui::Stroke::new(1.8_f32, fg),
+                );
             }
             2 => {
-                dp.rect_stroke(egui::Rect::from_center_size(ic, egui::vec2(12.0, 12.0)), 3.0, egui::Stroke::new(1.8_f32, fg));
+                dp.rect_stroke(
+                    egui::Rect::from_center_size(ic, egui::vec2(12.0, 12.0)),
+                    3.0,
+                    egui::Stroke::new(1.8_f32, fg),
+                );
                 dp.circle_filled(ic, 2.5, fg);
             }
             _ => {
@@ -328,19 +471,51 @@ pub(crate) fn draw_bottom_dock(
     }
 
     // Right: Fullscreen toggle [FS] + Pilot label + rounded-square avatar badge
-    let av_rect = egui::Rect::from_center_size(egui::pos2(dock_rect.right() - 24.0, dock_rect.center().y), egui::vec2(28.0, 28.0));
+    let av_rect = egui::Rect::from_center_size(
+        egui::pos2(dock_rect.right() - 24.0, dock_rect.center().y),
+        egui::vec2(28.0, 28.0),
+    );
     dp.rect_filled(av_rect, 7.0, theme::BG_ELEVATED);
     dp.rect_stroke(av_rect, 7.0, egui::Stroke::new(1.2_f32, theme::ACCENT_LIME));
-    dp.text(av_rect.center(), egui::Align2::CENTER_CENTER, "P1", egui::FontId::monospace(10.5), theme::ACCENT_LIME);
-    let fs_rect = egui::Rect::from_center_size(egui::pos2(av_rect.left() - 22.0, dock_rect.center().y), egui::vec2(26.0, 26.0));
-    let fs_resp = ui.interact(fs_rect, ui.id().with("dock_fs_btn"), egui::Sense::click()).on_hover_text("Toggle Fullscreen (F11)");
+    dp.text(
+        av_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "P1",
+        egui::FontId::monospace(10.5),
+        theme::ACCENT_LIME,
+    );
+    let fs_rect = egui::Rect::from_center_size(
+        egui::pos2(av_rect.left() - 22.0, dock_rect.center().y),
+        egui::vec2(26.0, 26.0),
+    );
+    let fs_resp = ui
+        .interact(fs_rect, ui.id().with("dock_fs_btn"), egui::Sense::click())
+        .on_hover_text("Toggle Fullscreen (F11)");
     dp.rect_filled(fs_rect, 6.0, theme::BG_ELEVATED);
-    dp.rect_stroke(fs_rect, 6.0, egui::Stroke::new(1.0_f32, if fs_resp.hovered() { theme::ACCENT_LIME } else { theme::BORDER_HAIRLINE }));
-    dp.text(fs_rect.center(), egui::Align2::CENTER_CENTER, "FS", egui::FontId::monospace(9.5), theme::TEXT_PRIMARY);
+    dp.rect_stroke(
+        fs_rect,
+        6.0,
+        egui::Stroke::new(
+            1.0_f32,
+            if fs_resp.hovered() {
+                theme::ACCENT_LIME
+            } else {
+                theme::BORDER_HAIRLINE
+            },
+        ),
+    );
+    dp.text(
+        fs_rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "FS",
+        egui::FontId::monospace(9.5),
+        theme::TEXT_PRIMARY,
+    );
     if fs_resp.clicked() {
-        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(
-            !ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false)),
-        ));
+        ui.ctx()
+            .send_viewport_cmd(egui::ViewportCommand::Fullscreen(
+                !ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false)),
+            ));
     }
     let pwr_lbl = match power_profile {
         PowerProfile::CompetitionMax => "COMP MAX",
@@ -355,4 +530,3 @@ pub(crate) fn draw_bottom_dock(
         theme::TEXT_PRIMARY,
     );
 }
-

@@ -9,15 +9,28 @@ Hardware-first, stage-by-stage ROS 2 + Rust WGPU Ground Control Station + ESP32 
   - `drone_interfaces/` — Custom ROS 2 messages (`Detections`, `WorldObjects`, `TerrainStatus`, `IsdcMissionStatus`, `FlowStatus`, `AtmosphereSample`).
   - `mars_autonomy/` — Headless flight & vision stack (`include/mars_autonomy/{core,vision}/`, `src/nodes/`, `config/`, `launch/`, `test/`). Zero Gazebo build dependencies so Raspberry Pi 4B / Pi 5 builds cleanly.
   - `sim_testbed/` — Gazebo Harmonic Sproscape worlds (`sproscape_organic.sdf` with non-square `.stl` terrain, `sproscape_minecraft.sdf`, `sproscape_mars.sdf`), procedural generator (`generate_mars_world.py`), `sim_twist_relay`, and `gcs_telemetry_bridge.py`.
-- `gcs/` — Native Windows Rust WGPU/egui Ground Control Station (`isdc-gcs.exe`, 1-pass direct live dual-cam HUD) + post-flight Science Report Exporter (`gcs/exporter/`).
-- `firmware/` — Anti-replay IN865 (`865.2 MHz`) ESP32-S3 SX1262 LoRa Spotter Kill Switch (`esp32-kill-tx`, `esp32-kill-rx`).
+- `gcs/` — Native Windows Rust WGPU/egui Ground Control Station (`isdc-gcs.exe`, 1-pass direct live dual-cam HUD, multi-band LoRa & MAVLink AUTO link manager) + post-flight Science Report Exporter (`gcs/exporter/`).
+- `firmware/` — Anti-replay IN865 (`865.2 MHz`) ESP32-S3 SX1262 LoRa Spotter Kill Switch (`esp32-kill-tx`, `esp32-kill-rx`) + sub-GHz CAD RF frequency catcher (`esp32-rf-scanner`).
+- `scripts/` — 1-click Windows RPi 5 Desktop Display launcher (`RPi5_Desktop.bat`, `connect_rpi5_display.ps1`, `setup_rpi5_display.sh`), `diagnose_drone_link.py`, and `run_sim_regression.py`.
 - `docs/` — Developer onboarding, code map, and hardware wiring guides (`docs/ONBOARDING.md`, `docs/CODE_MAP.md`, `docs/HARDWARE_SETUP.md`).
 
 > **New to this repo?** Start with [`docs/ONBOARDING.md`](docs/ONBOARDING.md) for the full start-to-finish reading order and architecture graph.
 
-## Quick Start
+## Download & Run (Zero-Config Quick Start)
 
-### 1. Build & Test (Single Command)
+### Option A — Prebuilt Windows GCS (No Rust Install Needed)
+1. Open the GitHub **Actions** tab on the latest green `ISDC 2027 CI` run and download the **`isdc-gcs-windows-x64`** artifact `.zip`.
+2. Extract anywhere and double-click **`Launch_ISDC_2027_GCS.bat`** (or **`RPi5_Desktop.bat`** to open your Raspberry Pi 5 full Linux desktop over Wi-Fi/hotspot/Ethernet).
+
+### Option B — Windows Source Clone (`git clone`)
+```powershell
+git clone https://github.com/VedantP-Patel/isdc_2027.git
+cd isdc_2027
+```
+1. **Launch GCS:** Double-click **`gcs\Build_And_Run_GCS.bat`** (auto-detects Cargo, compiles release `isdc-gcs.exe`, and starts in `AUTO` link discovery mode for Pixhawk/SiK/RPi UDP/USB + Multi-Band LoRa).
+2. **Open RPi 5 Desktop (`pi`):** Double-click **`scripts\RPi5_Desktop.bat`** (discovers the Pi IP automatically on any phone hotspot, Wi-Fi, or Ethernet, sets up `xrdp` on first run, and opens Windows Remote Desktop).
+
+### 1. Build & Test ROS 2 (Ubuntu 22.04 / 24.04 / 26.04)
 ```bash
 make build-sim
 make test          # Runs ROS 2 GTests + Python exporter & world generator checks
@@ -41,7 +54,7 @@ ros2 launch mars_autonomy sim_organic.launch.py target_altitudes_ft:="[10.0, 15.
 See [`docs/CODE_MAP.md`](docs/CODE_MAP.md) for a 1-page module map.
 
 ### 3. Launch Windows Ground Control Station
-Run `Launch_ISDC_2027_GCS.bat` from `C:\D Folder\Projects\isdc_2027_win` (or build with `cargo build --release --bin isdc-gcs`).
-- **MAVLink v2 UDP**: `:14550`
+Double-click `gcs\Build_And_Run_GCS.bat` (or `Launch_ISDC_2027_GCS.bat` from `C:\D Folder\Projects\isdc_2027_win`).
+- **MAVLink v2 UDP / Serial / TCP**: `:14550` + automatic COM/USB-C/SiK/RPi probing
 - **Front Camera (`Cam 1`)**: `:5600` (`"ISDC"` chunked JPEG)
 - **Downward Camera (`Cam 2`) + Detection Boxes**: `:5601` (`"ISDC"` chunked JPEG + JSON)

@@ -51,6 +51,13 @@ EK3_SRC1_VELXY,3
 EK3_SRC1_POSZ,1
 GPS1_TYPE,1
 
+# Multicopter EKF3 Wind Estimation (body + rotor momentum drag; default 0 disables WIND msg #168)
+# Starter values for ~1.5-2.0 kg ISDC quad; tune EK3_DRAG_BCOEF_X/Y (mass/area) & EK3_DRAG_MCOEF in CFG
+EK3_DRAG_BCOEF_X,18.0
+EK3_DRAG_BCOEF_Y,18.0
+EK3_DRAG_MCOEF,0.18
+BARO1_WCF_ENABLE,1
+
 # Pilot B Spotter Kill Switch (RC7 = Motor Emergency Stop) & RTL (RC8)
 RC7_OPTION,31
 RC8_OPTION,4

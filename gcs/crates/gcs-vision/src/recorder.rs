@@ -42,7 +42,8 @@ pub struct FlightRecorder {
 
 impl FlightRecorder {
     pub fn spawn(output_jsonl: PathBuf) -> Self {
-        let (tx, mut rx): (Producer<BookmarkRecord>, Consumer<BookmarkRecord>) = RingBuffer::new(256);
+        let (tx, mut rx): (Producer<BookmarkRecord>, Consumer<BookmarkRecord>) =
+            RingBuffer::new(256);
         thread::Builder::new()
             .name("gcs-flight-recorder".to_string())
             .spawn(move || {
@@ -75,7 +76,13 @@ impl FlightRecorder {
 }
 
 /// Formats one `.srt` telemetry subtitle block (DJI/MP playback compatible).
-pub fn format_srt_cue(seq: usize, sec_start: u64, t: &NormalizedTelemetry, wind_mps: f32, det_count: usize) -> String {
+pub fn format_srt_cue(
+    seq: usize,
+    sec_start: u64,
+    t: &NormalizedTelemetry,
+    wind_mps: f32,
+    det_count: usize,
+) -> String {
     let format_ts = |s: u64| -> String {
         let h = s / 3600;
         let m = (s % 3600) / 60;

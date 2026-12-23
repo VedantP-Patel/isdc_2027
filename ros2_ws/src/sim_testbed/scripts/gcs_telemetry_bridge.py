@@ -499,9 +499,9 @@ class IsdcGcsBridge(Node):
         # VFR_HUD (id=74)
         self._send_mav(74, struct.pack("<ffffhH", self.speed_mps, self.speed_mps, agl, 0.0, hdg_cdeg // 100, 45))
 
-        # WIND (id=168): direction(deg, 0=N/90=E), speed(m/s), speed_z(m/s)
+        # WIND (id=168): ArduPilot direction is meteorological FROM (deg, 0=N/90=E), speed(m/s), speed_z(m/s)
         wind_spd = math.hypot(self.wind_vx, self.wind_vy)
-        wind_dir = (90.0 - math.degrees(math.atan2(self.wind_vy, self.wind_vx))) % 360.0 if wind_spd > 0.05 else 0.0
+        wind_dir = (270.0 - math.degrees(math.atan2(self.wind_vy, self.wind_vx))) % 360.0 if wind_spd > 0.05 else 0.0
         self._send_mav(168, struct.pack("<fff", wind_dir, wind_spd, 0.0))
 
         # RANGEFINDER (id=173)

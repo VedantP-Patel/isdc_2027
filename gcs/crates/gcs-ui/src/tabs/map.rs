@@ -5,16 +5,12 @@ use crate::mission_geo::{
     haversine_m, latlon_to_screen, screen_to_latlon,
 };
 use crate::widgets::{
-    bento_card, draw_corner_brackets, draw_floating_capsule_dock, draw_micro_icon,
-    draw_pill_label, draw_quadrotor_icon, MicroIcon,
+    bento_card, draw_corner_brackets, draw_floating_capsule_dock, draw_micro_icon, draw_pill_label,
+    draw_quadrotor_icon, MicroIcon,
 };
-use crate::{
-    theme, BenchCommand, GcsApp, HudSnapshot, MapEditMode, WaypointItem,
-};
+use crate::{theme, BenchCommand, GcsApp, HudSnapshot, MapEditMode, WaypointItem};
 use eframe::egui;
-use gcs_autopilot::{
-    is_valid_gps_coord, predict_hover_seconds_remaining, OperatingMode,
-};
+use gcs_autopilot::{is_valid_gps_coord, predict_hover_seconds_remaining, OperatingMode};
 use gcs_vision::postprocess::build_mars_report;
 use gcs_vision::recorder::BookmarkRecord;
 use std::path::PathBuf;
@@ -29,8 +25,8 @@ impl GcsApp {
         speed_smooth: f32,
         dock_pill_x_unused: f32,
     ) {
-                // Concept 4: Spatial MAP & Mission Planner Studio (72% Interactive Map Canvas + 28% Frosted Inspector)
-                egui::CentralPanel::default()
+        // Concept 4: Spatial MAP & Mission Planner Studio (72% Interactive Map Canvas + 28% Frosted Inspector)
+        egui::CentralPanel::default()
                     .frame(egui::Frame::none().fill(theme::BG_CANVAS).inner_margin(egui::Margin::symmetric(12.0, 8.0)))
                     .show(ctx, |ui| {
                         ui.set_opacity(tab_t.clamp(0.15, 1.0));
