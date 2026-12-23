@@ -1,7 +1,7 @@
 use crate::anim::SpringF32;
 use crate::calibration_3d::{
-    draw_3d_compass_sphere, draw_3d_quadcopter, draw_dual_stick_gimbals, draw_pid_step_response,
-    AccelPose, CalSubTab, ACCEL_POSES,
+    draw_3d_compass_sphere, draw_3d_quadcopter, draw_dual_stick_gimbals,
+    draw_live_pid_tuning_plot, draw_pid_step_response, AccelPose, CalSubTab, ACCEL_POSES,
 };
 use crate::widgets::bento_card;
 use crate::{
@@ -103,9 +103,33 @@ impl GcsApp {
                                     self.fltmodes[i] = v.round().clamp(0.0, 27.0) as u8;
                                 }
                             }
-                            if let Some(&rp) = snap.fc_params.get("ATC_RAT_RLL_P") { self.cal_3d.pid_p = rp; }
-                            if let Some(&ri) = snap.fc_params.get("ATC_RAT_RLL_I") { self.cal_3d.pid_i = ri; }
-                            if let Some(&rd) = snap.fc_params.get("ATC_RAT_RLL_D") { self.cal_3d.pid_d = rd; }
+                            if let Some(&rp) = snap.fc_params.get("ATC_RAT_RLL_P") { self.cal_3d.pid_p = rp; self.cal_3d.rat_p[0] = rp; }
+                            if let Some(&ri) = snap.fc_params.get("ATC_RAT_RLL_I") { self.cal_3d.pid_i = ri; self.cal_3d.rat_i[0] = ri; }
+                            if let Some(&rd) = snap.fc_params.get("ATC_RAT_RLL_D") { self.cal_3d.pid_d = rd; self.cal_3d.rat_d[0] = rd; }
+                            if let Some(&rf) = snap.fc_params.get("ATC_RAT_RLL_FLTD") { self.cal_3d.rat_fltd[0] = rf; }
+                            if let Some(&ap) = snap.fc_params.get("ATC_ANG_RLL_P") { self.cal_3d.ang_p[0] = ap; }
+
+                            if let Some(&pp) = snap.fc_params.get("ATC_RAT_PIT_P") { self.cal_3d.rat_p[1] = pp; }
+                            if let Some(&pi) = snap.fc_params.get("ATC_RAT_PIT_I") { self.cal_3d.rat_i[1] = pi; }
+                            if let Some(&pd) = snap.fc_params.get("ATC_RAT_PIT_D") { self.cal_3d.rat_d[1] = pd; }
+                            if let Some(&pf) = snap.fc_params.get("ATC_RAT_PIT_FLTD") { self.cal_3d.rat_fltd[1] = pf; }
+                            if let Some(&ap) = snap.fc_params.get("ATC_ANG_PIT_P") { self.cal_3d.ang_p[1] = ap; }
+
+                            if let Some(&yp) = snap.fc_params.get("ATC_RAT_YAW_P") { self.cal_3d.rat_p[2] = yp; }
+                            if let Some(&yi) = snap.fc_params.get("ATC_RAT_YAW_I") { self.cal_3d.rat_i[2] = yi; }
+                            if let Some(&yd) = snap.fc_params.get("ATC_RAT_YAW_D") { self.cal_3d.rat_d[2] = yd; }
+                            if let Some(&yf) = snap.fc_params.get("ATC_RAT_YAW_FLTE") { self.cal_3d.rat_fltd[2] = yf; }
+                            if let Some(&ap) = snap.fc_params.get("ATC_ANG_YAW_P") { self.cal_3d.ang_p[2] = ap; }
+
+                            if self.cal_3d.pid_backup.is_none() && snap.fc_params.contains_key("ATC_RAT_RLL_P") {
+                                self.cal_3d.pid_backup = Some((
+                                    self.cal_3d.rat_p,
+                                    self.cal_3d.rat_i,
+                                    self.cal_3d.rat_d,
+                                    self.cal_3d.rat_fltd,
+                                    self.cal_3d.ang_p,
+                                ));
+                            }
                         }
                         ui.add_space(6.0);
                         ui.set_opacity((tab_t * sub_t).clamp(0.2, 1.0));
@@ -433,46 +457,127 @@ impl GcsApp {
                                 });
                             }
                             CalSubTab::PidTune => {
+                                let ax = self.cal_3d.pid_axis.min(2) as usize;
+                                let axis_names = ["Roll", "Pitch", "Yaw"];
+                                let axis_prefixes = ["RLL", "PIT", "YAW"];
+                                let flt_keys = ["ATC_RAT_RLL_FLTD", "ATC_RAT_PIT_FLTD", "ATC_RAT_YAW_FLTE"];
+                                let mask_val = snap.fc_params.get("GCS_PID_MASK").copied().unwrap_or(0.0);
+                                let pid_target_names: Vec<String> = [
+                                    "ATC_RAT_RLL_P", "ATC_RAT_RLL_I", "ATC_RAT_RLL_D", "ATC_RAT_RLL_FLTD",
+                                    "ATC_RAT_PIT_P", "ATC_RAT_PIT_I", "ATC_RAT_PIT_D", "ATC_RAT_PIT_FLTD",
+                                    "ATC_RAT_YAW_P", "ATC_RAT_YAW_I", "ATC_RAT_YAW_D", "ATC_RAT_YAW_FLTE",
+                                    "ATC_ANG_RLL_P", "ATC_ANG_PIT_P", "ATC_ANG_YAW_P", "GCS_PID_MASK",
+                                ].iter().map(|s| (*s).to_string()).collect();
+
                                 ui.columns(2, |cols| {
                                     bento_card().show(&mut cols[0], |ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.heading("PID Tuning (ATC_RAT_RLL / PIT)");
-                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                if ui.add_enabled(bench_unlocked && fc_connected, egui::Button::new("Write PIDs to FC")).clicked() {
-                                                    for (k, v) in [
-                                                        ("ATC_RAT_RLL_P", self.cal_3d.pid_p),
-                                                        ("ATC_RAT_RLL_I", self.cal_3d.pid_i),
-                                                        ("ATC_RAT_RLL_D", self.cal_3d.pid_d),
-                                                        ("ATC_RAT_PIT_P", self.cal_3d.pid_p),
-                                                        ("ATC_RAT_PIT_I", self.cal_3d.pid_i),
-                                                        ("ATC_RAT_PIT_D", self.cal_3d.pid_d),
-                                                    ] {
-                                                        let _ = self.bench_tx.send(BenchCommand::SetParam(k.to_string(), v));
-                                                    }
-                                                    self.bench_status = Some("Wrote Roll/Pitch Rate P/I/D to FC".to_string());
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.heading("PID Tuning");
+                                            for (i, &lbl) in axis_names.iter().enumerate() {
+                                                if ui.selectable_label(ax == i, lbl).clicked() {
+                                                    self.cal_3d.pid_axis = i as u8;
                                                 }
-                                                if ui.add_enabled(fc_connected, egui::Button::new("Load FC PIDs")).clicked() {
-                                                    let _ = self.bench_tx.send(BenchCommand::RequestReadonlyParams);
-                                                }
-                                            });
+                                            }
+                                            ui.checkbox(&mut self.cal_3d.pid_link_rp, "Link Roll=Pitch");
                                         });
-                                        ui.add(egui::Slider::new(&mut self.cal_3d.pid_p, 0.04..=0.30).text("Rate P Gain"));
-                                        ui.add(egui::Slider::new(&mut self.cal_3d.pid_i, 0.00..=0.30).text("Rate I Gain"));
-                                        ui.add(egui::Slider::new(&mut self.cal_3d.pid_d, 0.005..=0.09).text("Rate D Gain"));
-                                        let (prect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 220.0), egui::Sense::hover());
+                                        ui.horizontal_wrapped(|ui| {
+                                            if ui.add_enabled(fc_connected, egui::Button::new("Load FC PIDs (Fast)")).clicked() {
+                                                let _ = self.bench_tx.send(BenchCommand::RequestNamedParams(pid_target_names.clone()));
+                                                self.bench_status = Some("Requested targeted PID & Angle params from FC".to_string());
+                                            }
+                                            if ui.add_enabled(bench_unlocked && fc_connected, egui::Button::new(format!("Write {} PIDs", axis_names[ax]))).clicked() {
+                                                let write_one = |i: usize| {
+                                                    let pfx = axis_prefixes[i];
+                                                    let _ = self.bench_tx.send(BenchCommand::SetParam(format!("ATC_RAT_{pfx}_P"), self.cal_3d.rat_p[i]));
+                                                    let _ = self.bench_tx.send(BenchCommand::SetParam(format!("ATC_RAT_{pfx}_I"), self.cal_3d.rat_i[i]));
+                                                    let _ = self.bench_tx.send(BenchCommand::SetParam(format!("ATC_RAT_{pfx}_D"), self.cal_3d.rat_d[i]));
+                                                    let _ = self.bench_tx.send(BenchCommand::SetParam(flt_keys[i].to_string(), self.cal_3d.rat_fltd[i]));
+                                                    let _ = self.bench_tx.send(BenchCommand::SetParam(format!("ATC_ANG_{pfx}_P"), self.cal_3d.ang_p[i]));
+                                                };
+                                                write_one(ax);
+                                                if self.cal_3d.pid_link_rp && ax < 2 {
+                                                    write_one(1 - ax);
+                                                }
+                                                self.bench_status = Some(format!("Wrote {} PIDs to FC", axis_names[ax]));
+                                            }
+                                            if ui.add_enabled(bench_unlocked && fc_connected && self.cal_3d.pid_backup.is_some(), egui::Button::new("Revert Backup")).clicked() {
+                                                if let Some((rp, ri, rd, rf, ap)) = self.cal_3d.pid_backup {
+                                                    self.cal_3d.rat_p = rp;
+                                                    self.cal_3d.rat_i = ri;
+                                                    self.cal_3d.rat_d = rd;
+                                                    self.cal_3d.rat_fltd = rf;
+                                                    self.cal_3d.ang_p = ap;
+                                                    for i in 0..3 {
+                                                        let pfx = axis_prefixes[i];
+                                                        let _ = self.bench_tx.send(BenchCommand::SetParam(format!("ATC_RAT_{pfx}_P"), rp[i]));
+                                                        let _ = self.bench_tx.send(BenchCommand::SetParam(format!("ATC_RAT_{pfx}_I"), ri[i]));
+                                                        let _ = self.bench_tx.send(BenchCommand::SetParam(format!("ATC_RAT_{pfx}_D"), rd[i]));
+                                                        let _ = self.bench_tx.send(BenchCommand::SetParam(flt_keys[i].to_string(), rf[i]));
+                                                        let _ = self.bench_tx.send(BenchCommand::SetParam(format!("ATC_ANG_{pfx}_P"), ap[i]));
+                                                    }
+                                                    self.bench_status = Some("Reverted & wrote original FC PID backup".to_string());
+                                                }
+                                            }
+                                        });
+
+                                        ui.add(egui::Slider::new(&mut self.cal_3d.rat_p[ax], 0.005..=0.50).max_decimals(4).text(format!("{} Rate P", axis_names[ax])));
+                                        ui.add(egui::Slider::new(&mut self.cal_3d.rat_i[ax], 0.0..=0.60).max_decimals(4).text(format!("{} Rate I", axis_names[ax])));
+                                        ui.add(egui::Slider::new(&mut self.cal_3d.rat_d[ax], 0.0..=0.05).max_decimals(5).text(format!("{} Rate D", axis_names[ax])));
+                                        ui.add(egui::Slider::new(&mut self.cal_3d.rat_fltd[ax], 0.0..=120.0).max_decimals(1).text(if ax == 2 { "Yaw FLTE (Hz)" } else { "D-Term FLTD (Hz)" }));
+                                        ui.add(egui::Slider::new(&mut self.cal_3d.ang_p[ax], 1.0..=12.0).max_decimals(2).text(format!("{} Angle P", axis_names[ax])));
+                                        if self.cal_3d.pid_link_rp && ax < 2 {
+                                            self.cal_3d.rat_p[1 - ax] = self.cal_3d.rat_p[ax];
+                                            self.cal_3d.rat_i[1 - ax] = self.cal_3d.rat_i[ax];
+                                            self.cal_3d.rat_d[1 - ax] = self.cal_3d.rat_d[ax];
+                                            self.cal_3d.rat_fltd[1 - ax] = self.cal_3d.rat_fltd[ax];
+                                            self.cal_3d.ang_p[1 - ax] = self.cal_3d.ang_p[ax];
+                                        }
+                                        self.cal_3d.pid_p = self.cal_3d.rat_p[ax];
+                                        self.cal_3d.pid_i = self.cal_3d.rat_i[ax];
+                                        self.cal_3d.pid_d = self.cal_3d.rat_d[ax];
+
+                                        ui.horizontal_wrapped(|ui| {
+                                            if ui.add_enabled(bench_unlocked && fc_connected, egui::Button::new(format!("Stream Live PID_TUNING ({})", axis_names[ax]))).clicked() {
+                                                let bit = (1u32 << ax) as f32;
+                                                let _ = self.bench_tx.send(BenchCommand::SetParam("GCS_PID_MASK".to_string(), bit));
+                                                self.bench_status = Some(format!("Enabled GCS_PID_MASK={bit:.0} for live PID_TUNING"));
+                                            }
+                                            if ui.add_enabled(bench_unlocked && fc_connected && mask_val > 0.5, egui::Button::new("Stop PID Stream (0)")).clicked() {
+                                                let _ = self.bench_tx.send(BenchCommand::SetParam("GCS_PID_MASK".to_string(), 0.0));
+                                                self.bench_status = Some("Disabled GCS_PID_MASK=0".to_string());
+                                            }
+                                            ui.monospace(format!("GCS_PID_MASK={mask_val:.0}"));
+                                        });
+
+                                        let axis_samples: Vec<&_> = snap.pid_history.iter().filter(|s| s.axis == (ax as u8 + 1)).collect();
+                                        let (prect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 190.0), egui::Sense::hover());
                                         let pp = ui.painter_at(prect);
-                                        draw_pid_step_response(&pp, prect, self.cal_3d.pid_p, self.cal_3d.pid_i, self.cal_3d.pid_d, self.start_time.elapsed().as_secs_f32());
+                                        if !axis_samples.is_empty() {
+                                            draw_live_pid_tuning_plot(&pp, prect, &axis_samples, axis_names[ax]);
+                                        } else {
+                                            draw_pid_step_response(&pp, prect, self.cal_3d.rat_p[ax], self.cal_3d.rat_i[ax], self.cal_3d.rat_d[ax], self.start_time.elapsed().as_secs_f32());
+                                        }
                                     });
                                     bento_card().show(&mut cols[1], |ui| {
-                                        ui.strong("3D Step-Impulse Attitude Preview");
-                                        let t = (self.start_time.elapsed().as_secs_f32() * 0.8).fract();
-                                        let step_roll = (t * std::f32::consts::TAU).sin() * 0.28;
+                                        let live_hdr = if fc_connected { "Live FC 3D Attitude (Real IMU)" } else { "3D Step-Impulse Attitude Preview (Offline)" };
+                                        ui.strong(live_hdr);
                                         for ph in &mut self.cal_3d.motor_spin_phases {
                                             *ph += dt * 14.0;
                                         }
-                                        let (mrect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 280.0), egui::Sense::hover());
+                                        let (r3, p3, y3) = if fc_connected {
+                                            (snap.telemetry.roll_rad, snap.telemetry.pitch_rad, snap.telemetry.yaw_rad)
+                                        } else {
+                                            let t = (self.start_time.elapsed().as_secs_f32() * 0.8).fract();
+                                            ((t * std::f32::consts::TAU).sin() * 0.28, 0.0, 0.3)
+                                        };
+                                        let (mrect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 320.0), egui::Sense::drag());
+                                        if resp.dragged() {
+                                            let d = resp.drag_delta();
+                                            self.cal_3d.cam_yaw -= d.x * 0.01;
+                                            self.cal_3d.cam_pitch = (self.cal_3d.cam_pitch + d.y * 0.01).clamp(-1.2, 1.35);
+                                        }
                                         let mp = ui.painter_at(mrect);
-                                        draw_3d_quadcopter(&mp, mrect, step_roll, 0.0, 0.3, self.cal_3d.cam_pitch, self.cal_3d.cam_yaw, self.cal_3d.motor_spin_phases);
+                                        draw_3d_quadcopter(&mp, mrect, r3, p3, y3, self.cal_3d.cam_pitch, self.cal_3d.cam_yaw, self.cal_3d.motor_spin_phases);
                                     });
                                 });
                             }

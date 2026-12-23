@@ -18,8 +18,8 @@ use eframe::egui;
 use gcs_autopilot::{
     core_param_metadata, is_valid_gps_coord, AdsbTarget, DetectedSerialPort, FcLogDownloadStatus,
     FcLogEntry, LinkMode, MagCalFeedback, MavlinkMsgStat, MissionAssistantState,
-    MultiSourcePositions, OperatingMode, ParamMetaEntry, ParamMetaItem, RadioLinkHealth,
-    StreamRateProfile, TelemetrySample, WindState,
+    MultiSourcePositions, OperatingMode, ParamMetaEntry, ParamMetaItem, PidTuningSample,
+    RadioLinkHealth, StreamRateProfile, TelemetrySample, WindState,
 };
 use std::collections::{HashMap, VecDeque};
 use gcs_protocol::{
@@ -106,6 +106,7 @@ pub enum BenchCommand {
     StartAccelCal(bool),
     ConfirmAccelPose(u8),
     MagCalCmd(u8),
+    RequestNamedParams(Vec<String>),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -219,6 +220,7 @@ pub struct HudSnapshot {
     pub fc_logs: Vec<FcLogEntry>,
     pub log_dl_status: FcLogDownloadStatus,
     pub mag_cal: MagCalFeedback,
+    pub pid_history: Vec<PidTuningSample>,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq)]

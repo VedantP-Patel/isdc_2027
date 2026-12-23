@@ -3,6 +3,7 @@
 use crate::anim::SpringF32;
 use crate::theme;
 use eframe::egui;
+use gcs_autopilot::PidTuningSample;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CalSubTab {
@@ -81,6 +82,14 @@ pub struct Calibration3DState {
     pub pid_p: f32,
     pub pid_i: f32,
     pub pid_d: f32,
+    pub pid_axis: u8,
+    pub pid_link_rp: bool,
+    pub rat_p: [f32; 3],
+    pub rat_i: [f32; 3],
+    pub rat_d: [f32; 3],
+    pub rat_fltd: [f32; 3],
+    pub ang_p: [f32; 3],
+    pub pid_backup: Option<([f32; 3], [f32; 3], [f32; 3], [f32; 3], [f32; 3])>,
 }
 
 impl Default for Calibration3DState {
@@ -109,9 +118,17 @@ impl Default for Calibration3DState {
             motor_test_pct: [0.0; 4],
             motor_spin_phases: [0.0; 4],
             mode_names: ["Stabilize", "AltHold", "Loiter", "RTL", "Auto", "Land"],
-            pid_p: 0.14,
-            pid_i: 0.10,
-            pid_d: 0.04,
+            pid_p: 0.135,
+            pid_i: 0.135,
+            pid_d: 0.0036,
+            pid_axis: 0,
+            pid_link_rp: true,
+            rat_p: [0.135, 0.135, 0.18],
+            rat_i: [0.135, 0.135, 0.018],
+            rat_d: [0.0036, 0.0036, 0.0],
+            rat_fltd: [20.0, 20.0, 20.0],
+            ang_p: [4.5, 4.5, 4.5],
+            pid_backup: None,
         }
     }
 }
@@ -412,7 +429,60 @@ pub fn draw_dual_stick_gimbals(p: &egui::Painter, rect: egui::Rect, ch: &[u16; 8
     }
 }
 
-/// Animated PID Step-Response Curve (Full P + I + D closed-loop simulation).
+/// Live Pixhawk `PID_TUNING` (msg 194) closed-loop Desired vs Achieved oscilloscope.
+pub fn draw_live_pid_tuning_plot(
+    p: &egui::Painter,
+    rect: egui::Rect,
+    samples: &[&PidTuningSample],
+    axis_label: &str,
+) {
+    p.rect_filled(rect, 10.0, theme::BG_CANVAS);
+    p.rect_stroke(rect, 10.0, egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE));
+
+    let inner = rect.shrink(16.0);
+    let mut max_abs = 20.0_f32;
+    for s in samples {
+        max_abs = max_abs.max(s.desired.abs()).max(s.achieved.abs());
+    }
+    let mid_y = inner.center().y;
+    p.line_segment(
+        [egui::pos2(inner.left(), mid_y), egui::pos2(inner.right(), mid_y)],
+        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(132, 140, 154, 65)),
+    );
+
+    let n = samples.len().max(2);
+    let mut des_pts = Vec::with_capacity(n);
+    let mut ach_pts = Vec::with_capacity(n);
+    for (i, s) in samples.iter().enumerate() {
+        let x = inner.left() + (i as f32 / (n - 1).max(1) as f32) * inner.width();
+        let dy = mid_y - (s.desired / max_abs).clamp(-1.0, 1.0) * (inner.height() * 0.42);
+        let ay = mid_y - (s.achieved / max_abs).clamp(-1.0, 1.0) * (inner.height() * 0.42);
+        des_pts.push(egui::pos2(x, dy));
+        ach_pts.push(egui::pos2(x, ay));
+    }
+    if des_pts.len() >= 2 {
+        p.add(egui::Shape::line(des_pts, egui::Stroke::new(2.0_f32, theme::ACCENT_CYAN)));
+        p.add(egui::Shape::line(ach_pts, egui::Stroke::new(2.2_f32, theme::ACCENT_LIME)));
+    }
+    p.text(
+        rect.min + egui::vec2(10.0, 8.0),
+        egui::Align2::LEFT_TOP,
+        format!("LIVE FC PID_TUNING ({axis_label}) • CYAN: Desired • LIME: Achieved (±{max_abs:.0} deg/s)"),
+        egui::FontId::monospace(9.5),
+        theme::TEXT_MUTED,
+    );
+    if let Some(last) = samples.last() {
+        p.text(
+            egui::pos2(rect.right() - 10.0, rect.bottom() - 8.0),
+            egui::Align2::RIGHT_BOTTOM,
+            format!("P:{:.3}  I:{:.3}  D:{:.3}  FF:{:.3}", last.p, last.i, last.d, last.ff),
+            egui::FontId::monospace(9.5),
+            theme::ACCENT_CYAN,
+        );
+    }
+}
+
+/// Animated PID Step-Response Curve (Offline P + I + D simulator when `PID_TUNING` is not streaming).
 pub fn draw_pid_step_response(p: &egui::Painter, rect: egui::Rect, pid_p: f32, pid_i: f32, pid_d: f32, time_sec: f32) {
     p.rect_filled(rect, 10.0, theme::BG_CANVAS);
     p.rect_stroke(rect, 10.0, egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE));

@@ -149,6 +149,7 @@ fn main() -> eframe::Result<()> {
             fc_logs: Vec::new(),
             log_dl_status: FcLogDownloadStatus::default(),
             mag_cal: MagCalFeedback::default(),
+            pid_history: Vec::new(),
         }
     };
 
@@ -251,6 +252,7 @@ fn main() -> eframe::Result<()> {
                 }
             }
             let mut last_hello_tx = Instant::now() - Duration::from_secs(5);
+            let mut auto_pid_requested = false;
             let mut power_profile = initial_power;
             let mut swapped = false;
             let mut edge_mode_b = false;
@@ -355,7 +357,21 @@ fn main() -> eframe::Result<()> {
                         BenchCommand::MagCalCmd(action) => {
                             let _ = mav_udp.send_mag_cal_cmd(mode, action);
                         }
+                        BenchCommand::RequestNamedParams(names) => {
+                            let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+                            mav_udp.send_param_request_read(&refs);
+                        }
                     }
+                }
+                if !auto_pid_requested && mav_udp.packets_rx > 0 {
+                    auto_pid_requested = true;
+                    mav_udp.send_param_request_read(&[
+                        "ATC_RAT_RLL_P", "ATC_RAT_RLL_I", "ATC_RAT_RLL_D", "ATC_RAT_RLL_FLTD",
+                        "ATC_RAT_PIT_P", "ATC_RAT_PIT_I", "ATC_RAT_PIT_D", "ATC_RAT_PIT_FLTD",
+                        "ATC_RAT_YAW_P", "ATC_RAT_YAW_I", "ATC_RAT_YAW_D", "ATC_RAT_YAW_FLTE",
+                        "ATC_ANG_RLL_P", "ATC_ANG_PIT_P", "ATC_ANG_YAW_P", "GCS_PID_MASK",
+                        "FLTMODE1", "FLTMODE2", "FLTMODE3", "FLTMODE4", "FLTMODE5", "FLTMODE6",
+                    ]);
                 }
                 if telem.armed && mode != OperatingMode::CompetitionReadOnly {
                     mode = OperatingMode::CompetitionReadOnly;
@@ -571,6 +587,7 @@ fn main() -> eframe::Result<()> {
                     fc_logs: mav_udp.fc_logs.clone(),
                     log_dl_status: mav_udp.log_dl_status.clone(),
                     mag_cal: mav_udp.mag_cal.clone(),
+                    pid_history: mav_udp.pid_history.iter().copied().collect(),
                 });
                 frame_id += 1;
                 std::thread::sleep(Duration::from_millis(8));

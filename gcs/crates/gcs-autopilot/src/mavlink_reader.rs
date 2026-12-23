@@ -226,6 +226,19 @@ pub struct MagCalFeedback {
     pub success: bool,
 }
 
+/// Real-time closed-loop PID telemetry sample from ArduPilot `PID_TUNING` (ID `194`).
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct PidTuningSample {
+    pub t_s: f32,
+    pub axis: u8,
+    pub desired: f32,
+    pub achieved: f32,
+    pub ff: f32,
+    pub p: f32,
+    pub i: f32,
+    pub d: f32,
+}
+
 /// Streaming ring accumulator decoding fragmented MAVLink v1 (`0xFE`) and v2 (`0xFD`) frames.
 #[derive(Default)]
 pub struct MavlinkStreamFramer {
@@ -435,6 +448,7 @@ pub struct MavlinkUdpReader {
     log_dl_out_dir: String,
     last_log_req_at: Instant,
     pub mag_cal: MagCalFeedback,
+    pub pid_history: VecDeque<PidTuningSample>,
     pub last_statustext: Option<String>,
     pub msg_stats: HashMap<String, MavlinkMsgStat>,
     pub history: VecDeque<TelemetrySample>,
@@ -547,6 +561,7 @@ impl MavlinkUdpReader {
             log_dl_out_dir: "./isdc_recordings".to_string(),
             last_log_req_at: now - Duration::from_secs(5),
             mag_cal: MagCalFeedback::default(),
+            pid_history: VecDeque::with_capacity(240),
             last_statustext: None,
             msg_stats: HashMap::new(),
             history: VecDeque::with_capacity(512),
@@ -1389,6 +1404,31 @@ impl MavlinkUdpReader {
                 self.last_command_ack = Some(s.clone());
                 self.record_msg_stat("COMMAND_ACK", hdr.system_id, hdr.component_id, s);
             }
+            MavMessage::PID_TUNING(pt) => {
+                let sample = PidTuningSample {
+                    t_s: self.start_time.elapsed().as_secs_f32(),
+                    axis: pt.axis as u8,
+                    desired: pt.desired,
+                    achieved: pt.achieved,
+                    ff: pt.FF,
+                    p: pt.P,
+                    i: pt.I,
+                    d: pt.D,
+                };
+                if self.pid_history.len() >= 240 {
+                    self.pid_history.pop_front();
+                }
+                self.pid_history.push_back(sample);
+                self.record_msg_stat(
+                    "PID_TUNING",
+                    hdr.system_id,
+                    hdr.component_id,
+                    format!(
+                        "ax={} des={:.1} ach={:.1} P={:.2} I={:.2} D={:.2}",
+                        sample.axis, sample.desired, sample.achieved, sample.p, sample.i, sample.d
+                    ),
+                );
+            }
             _ => {}
         }
         true
@@ -1656,6 +1696,25 @@ impl MavlinkUdpReader {
             target_component: 1,
         });
         self.send_raw_mav_msg(&msg);
+    }
+
+    /// Fast read-only targeted fetch (`PARAM_REQUEST_READ`, `param_index = -1`) for specific param names.
+    pub fn send_param_request_read(&mut self, names: &[&str]) {
+        for &name in names {
+            let mut param_id = [0u8; 16];
+            for (i, b) in name.as_bytes().iter().take(16).enumerate() {
+                param_id[i] = *b;
+            }
+            let msg = MavMessage::PARAM_REQUEST_READ(
+                mavlink::ardupilotmega::PARAM_REQUEST_READ_DATA {
+                    param_index: -1,
+                    target_system: 1,
+                    target_component: 1,
+                    param_id,
+                },
+            );
+            self.send_raw_mav_msg(&msg);
+        }
     }
 
     /// Read-only request for onboard FC DataFlash log directory (`LOG_REQUEST_LIST`).
@@ -2236,5 +2295,33 @@ mod tests {
         assert!(!reader.mag_cal.active);
         assert!(reader.mag_cal.success);
         assert_eq!(reader.mag_cal.ofs, [12.5, -8.0, 4.2]);
+    }
+
+    #[test]
+    fn pid_tuning_ring_buffer_and_targeted_param_read_work() {
+        let mut reader = MavlinkUdpReader::bind(0);
+        let mut telem = NormalizedTelemetry::default();
+        let hdr = mavlink::MavHeader { system_id: 1, component_id: 1, sequence: 1 };
+
+        // Should never panic or drop in read-only mode
+        reader.send_param_request_read(&["ATC_RAT_RLL_P", "ATC_RAT_PIT_P", "GCS_PID_MASK"]);
+
+        for k in 0..250u16 {
+            let pt = MavMessage::PID_TUNING(mavlink::ardupilotmega::PID_TUNING_DATA {
+                desired: 25.0,
+                achieved: 22.5 + (k as f32) * 0.01,
+                FF: 0.0,
+                P: 0.14,
+                I: 0.05,
+                D: -0.02,
+                axis: mavlink::ardupilotmega::PidTuningAxis::PID_TUNING_ROLL,
+            });
+            reader.handle_decoded_msg(2, hdr, pt, ActiveReplyPath::Serial, &mut telem);
+        }
+        assert_eq!(reader.pid_history.len(), 240);
+        let last = reader.pid_history.back().unwrap();
+        assert_eq!(last.axis, 1);
+        assert!((last.desired - 25.0).abs() < 1e-4);
+        assert!((last.p - 0.14).abs() < 1e-4);
     }
 }
