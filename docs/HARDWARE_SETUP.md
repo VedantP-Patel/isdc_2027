@@ -54,7 +54,7 @@
 - **Mode A — Native ArduPilot Driver (Zero Lua, Pressure + Temperature only):**
   - Set `BARO_EXT_BUS = -1`, `BARO_PROBE_EXT = 2` (`AP_Baro_BMP280`), `BARO_PRIMARY = 0`, and `SR*_RAW_SENS = 2` (included in [`configs/ardupilot_6c_mini.param`](file:///home/vedan/isdc_2027/configs/ardupilot_6c_mini.param)), then reboot.
   - Streams `SCALED_PRESSURE2` (`#137`) live to `isdc-gcs` (`BARO2 <T>°C • <P>hPa`), alongside internal MS5611 `Baro1 (#29)`. ArduPilot's native `AP_Baro_BMP280` does not read BME280 relative humidity.
-- **Mode B — Full Temperature + Pressure + Relative Humidity (%) via Lua:**
-  - Copy [`configs/ardupilot_scripts/bme280_atmo.lua`](file:///home/vedan/isdc_2027/configs/ardupilot_scripts/bme280_atmo.lua) to Pixhawk SD card `/APM/scripts/bme280_atmo.lua`.
-  - Set `SCR_ENABLE = 1`, `BARO_PROBE_EXT = 0` (avoids I2C contention with C++ driver; internal MS5611 remains primary baro), and reboot.
-  - Auto-detects `0x76`/`0x77` across I2C buses `0..3` and streams `temp_c`, `press_hpa`, and `hum_pct` to `isdc-gcs` (`BME <T>°C • <P>hPa • <RH>%`) over SiK, USB-C, or Pi.
+- **Mode B — Full Temperature + Pressure + Relative Humidity (%) via 1-Click GCS MAVFTP (or RPi I2C):**
+  - Open `isdc-gcs.exe` -> **Bench & Logs -> Health & Logs** -> **Unlock Bench Writes (Disarmed)** -> click **1-Click Deploy BME280 Humidity Lua -> Pixhawk SD (MAVFTP)**, then click **Reboot FC** *(or run `python3 scripts/deploy_bme280_lua.py --serial COM19 --reboot`)*.
+  - Automatically backs up Pixhawk parameters to `fc_backup_<epoch>.param`, uploads [`configs/ardupilot_scripts/bme280_atmo.lua`](file:///home/vedan/isdc_2027/configs/ardupilot_scripts/bme280_atmo.lua) to `APM/scripts/bme280_atmo.lua`, sets `SCR_ENABLE = 1` & `BARO_PROBE_EXT = 0`, scans I2C buses `0..4` (`0x76`/`0x77`), and verifies Chip ID (`0x60` BME280 vs `0x58` BMP280 clone publishing `100%` sentinel).
+  - Alternatively, wiring BME280 to Raspberry Pi 5 `/dev/i2c-1` (`GPIO 2/3`) is auto-detected by `gcs_telemetry_bridge.py` (`use_rpi_bme280:=true`).

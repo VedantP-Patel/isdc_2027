@@ -7,6 +7,8 @@ use serde::Serialize;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread;
 
 #[derive(Clone, Debug, Serialize)]
@@ -38,13 +40,17 @@ impl BookmarkRecord {
 
 pub struct FlightRecorder {
     tx: Producer<BookmarkRecord>,
+    stop: Arc<AtomicBool>,
+    worker: Option<thread::JoinHandle<()>>,
 }
 
 impl FlightRecorder {
     pub fn spawn(output_jsonl: PathBuf) -> Self {
         let (tx, mut rx): (Producer<BookmarkRecord>, Consumer<BookmarkRecord>) =
             RingBuffer::new(256);
-        thread::Builder::new()
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_w = Arc::clone(&stop);
+        let worker = thread::Builder::new()
             .name("gcs-flight-recorder".to_string())
             .spawn(move || {
                 if let Some(parent) = output_jsonl.parent() {
@@ -56,22 +62,41 @@ impl FlightRecorder {
                     .open(&output_jsonl)
                     .ok();
                 loop {
+                    let mut wrote = false;
                     while let Ok(rec) = rx.pop() {
                         if let Some(ref mut f) = file {
                             if let Ok(line) = serde_json::to_string(&rec) {
                                 let _ = writeln!(f, "{line}");
+                                wrote = true;
                             }
                         }
+                    }
+                    if wrote {
+                        if let Some(ref mut f) = file {
+                            let _ = f.flush();
+                        }
+                    }
+                    if stop_w.load(Ordering::Relaxed) {
+                        break;
                     }
                     thread::sleep(std::time::Duration::from_millis(25));
                 }
             })
             .ok();
-        Self { tx }
+        Self { tx, stop, worker }
     }
 
     pub fn push_bookmark(&mut self, rec: BookmarkRecord) -> bool {
         self.tx.push(rec).is_ok()
+    }
+}
+
+impl Drop for FlightRecorder {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.worker.take() {
+            let _ = h.join();
+        }
     }
 }
 

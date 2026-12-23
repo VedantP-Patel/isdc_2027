@@ -860,11 +860,20 @@ impl GcsApp {
                     s.count > 0
                         && (s.name == "HYGROMETER_SENSOR"
                             || (s.name == "NAMED_VALUE_FLOAT"
-                                && (s.last_fields.starts_with("temp_c=")
-                                    || s.last_fields.starts_with("hum_pct="))))
+                                && s.last_fields.starts_with("hum_pct=")))
                 });
-                let atmo_src = if snap.telemetry.esp_humidity_pct.is_some() || has_ext_hygro_src {
+                let is_no_rh_sentinel = snap.bme_chip_id == Some(0x58)
+                    || (snap
+                        .telemetry
+                        .esp_humidity_pct
+                        .map(|h| (h - 100.0).abs() < 0.05)
+                        .unwrap_or(false)
+                        && snap.bme_chip_id != Some(0x60)
+                        && !has_ext_hygro_src);
+                let atmo_src = if snap.bme_chip_id == Some(0x60) {
                     "BME"
+                } else if snap.bme_chip_id == Some(0x58) {
+                    "BMP"
                 } else if snap.baro2_press_temp.is_some() {
                     "BARO2"
                 } else if snap.baro1_press_temp.is_some() {
@@ -877,6 +886,10 @@ impl GcsApp {
                     snap.telemetry.esp_pressure_hpa,
                     snap.telemetry.esp_humidity_pct,
                 ) {
+                    (Some(t), Some(pr), Some(rh)) if is_no_rh_sentinel => (
+                        format!("{atmo_src} {t:.1}°C • {pr:.1}hPa • {rh:.0}%"),
+                        theme::SEMANTIC_WARN,
+                    ),
                     (Some(t), Some(pr), Some(rh)) => (
                         format!("{atmo_src} {t:.1}°C • {pr:.1}hPa • {rh:.0}%"),
                         theme::ACCENT_LIME,
@@ -898,8 +911,10 @@ impl GcsApp {
                     }
                     _ => ("ATMO NO DATA (I2C/PARAM)".to_string(), theme::TEXT_MUTED),
                 };
-                let atmo_dot_col = if atmo_src == "BME" || atmo_src == "BARO2" {
+                let atmo_dot_col = if snap.bme_chip_id == Some(0x60) {
                     theme::SEMANTIC_SAFE
+                } else if is_no_rh_sentinel {
+                    theme::SEMANTIC_WARN
                 } else {
                     atmo_col
                 };

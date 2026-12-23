@@ -1,16 +1,14 @@
--- ArduPilot Lua Driver for Bosch BME280 / BMP280 on Pixhawk 6C Mini External I2C
--- Streams compensated Temperature (temp_c), Pressure (press_hpa), and Relative Humidity (hum_pct)
--- over MAVLink NAMED_VALUE_FLOAT (#251) with zero external Lua module dependencies.
---
--- Setup on Pixhawk 6C Mini SD Card:
---   1. Copy this file to SD card: /APM/scripts/bme280_atmo.lua
---   2. Set SCR_ENABLE = 1 and BARO_PROBE_EXT = 0 (prevents C++ BMP280 I2C contention; internal MS5611 still handles flight EKF)
---   3. Reboot flight controller
+-- ArduPilot Lua Driver for Bosch BME280 / BMP280 on Pixhawk External I2C
+-- Streams compensated Temperature (temp_c), Pressure (press_hpa), Relative Humidity (hum_pct),
+-- and Chip ID diagnostic (bme_chip: 0x60=BME280, 0x58=BMP280, 0=not found) over MAVLink NAMED_VALUE_FLOAT (#251).
+-- When Chip ID is 0x58 (BMP280 without humidity hardware), publishes hum_pct = 100.0% as explicit sentinel.
+-- Uses 1 cached I2C handle per bus (<= 4 total, respecting ArduPilot SCRIPTING_MAX_NUM_I2C_DEVICE=4) + set_address().
 
 local POLL_MS = 1000
 local SCAN_BUSES = { 0, 1, 2, 3 }
 local SCAN_ADDRS = { 0x76, 0x77 }
 
+local bus_handles = {}
 local dev = nil
 local chip_id = 0
 local cal = {}
@@ -79,12 +77,31 @@ local function read_calibration()
     return true
 end
 
+local function get_cached_bus_dev(bus)
+    if bus_handles[bus] == false then
+        return nil
+    end
+    if bus_handles[bus] ~= nil then
+        return bus_handles[bus]
+    end
+    local ok, handle = pcall(function()
+        return i2c:get_device(bus, 0x76)
+    end)
+    if ok and handle then
+        handle:set_retries(3)
+        bus_handles[bus] = handle
+        return handle
+    end
+    bus_handles[bus] = false
+    return nil
+end
+
 local function probe_bme280()
     for _, bus in ipairs(SCAN_BUSES) do
-        for _, addr in ipairs(SCAN_ADDRS) do
-            local d = i2c:get_device(bus, addr)
-            if d then
-                d:set_retries(3)
+        local d = get_cached_bus_dev(bus)
+        if d then
+            for _, addr in ipairs(SCAN_ADDRS) do
+                d:set_address(addr)
                 local id = d:read_registers(0xD0)
                 if id == 0x60 or id == 0x58 then
                     dev = d
@@ -95,14 +112,20 @@ local function probe_bme280()
                         end
                         dev:write_register(0xF5, 0xA0) -- config: 1000ms standby, filter off
                         dev:write_register(0xF4, 0x27) -- ctrl_meas: 1x T, 1x P, normal mode
-                        local cname = (chip_id == 0x60) and "BME280" or "BMP280"
-                        gcs:send_text(6, string.format("%s detected on I2C bus %d addr 0x%02X", cname, bus, addr))
+                        gcs:send_named_float("bme_chip", chip_id)
+                        if chip_id == 0x60 then
+                            gcs:send_text(6, string.format("BME280 (0x60) T+P+RH active on bus %d 0x%02X", bus, addr))
+                        else
+                            gcs:send_text(4, string.format("BMP280 (0x58) on bus %d 0x%02X - NO RH, sending 100%%", bus, addr))
+                        end
                         return true
                     end
+                    dev = nil
                 end
             end
         end
     end
+    gcs:send_named_float("bme_chip", 0.0)
     gcs:send_text(4, "BME280/BMP280 not found on I2C buses 0..3 (0x76/0x77)")
     return false
 end
@@ -122,6 +145,7 @@ local function update()
     local t_lsb = read_u8(0xFB)
     local t_xlsb = read_u8(0xFC)
     if not (p_msb and p_lsb and p_xlsb and t_msb and t_lsb and t_xlsb) then
+        gcs:send_named_float("bme_chip", chip_id)
         return update, POLL_MS
     end
 
@@ -151,6 +175,7 @@ local function update()
         press_hpa = (p + (pv1 + pv2 + cal.P7) / 16.0) / 100.0
     end
 
+    gcs:send_named_float("bme_chip", chip_id)
     if temp_c > -55.0 and temp_c < 90.0 then
         gcs:send_named_float("temp_c", temp_c)
     end
@@ -168,9 +193,12 @@ local function update()
                 * (cal.H2 / 65536.0 * (1.0 + cal.H6 / 67108864.0 * h * (1.0 + cal.H3 / 67108864.0 * h)))
             h = h * (1.0 - cal.H1 * h / 524288.0)
             if h < 0.0 then h = 0.0 end
-            if h > 100.0 then h = 100.0 end
+            if h > 99.9 then h = 99.9 end
             gcs:send_named_float("hum_pct", h)
         end
+    else
+        -- BMP280 (0x58) lacks humidity sensor silicon: publish 100% sentinel
+        gcs:send_named_float("hum_pct", 100.0)
     end
 
     return update, POLL_MS

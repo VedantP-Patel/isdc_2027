@@ -4,8 +4,8 @@ use clap::{Parser, ValueEnum};
 use eframe::egui;
 use gcs_autopilot::{
     is_valid_baud, load_installed_mp_metadata, FcLogDownloadStatus, LinkMode, MagCalFeedback,
-    MavlinkUdpReader, MultiSourcePositions, OperatingMode, ParamMetaItem, RadioLinkHealth,
-    StreamRateProfile, WindState,
+    MavFtpUploadStatus, MavlinkUdpReader, MultiSourcePositions, OperatingMode, ParamMetaItem,
+    RadioLinkHealth, StreamRateProfile, WindState,
 };
 use gcs_protocol::{
     DetectionBoxSet, GpuTier, LoraDeviceSummary, LoraInterlockFrame, NodeCapabilityBeacon,
@@ -45,7 +45,7 @@ enum CliPowerProfile {
     Eco,
 }
 
-#[derive(Parser)]
+#[derive(Clone, Parser)]
 #[command(name = "isdc-gcs", about = "ISDC 2027 Tactical Ground Control Station")]
 struct Cli {
     #[arg(long)]
@@ -70,11 +70,160 @@ struct Cli {
     cam2_port: u16,
     #[arg(long, default_value = "auto")]
     stream_rate: String,
+    #[arg(long)]
+    deploy_bme280: bool,
+    #[arg(long)]
+    reboot: bool,
+}
+
+fn build_cli_mav_reader(cli: &Cli) -> MavlinkUdpReader {
+    let mut mav_udp = MavlinkUdpReader::bind(if cli.deploy_bme280 { 0 } else { cli.udp_port });
+    mav_udp.set_rate_profile(StreamRateProfile::from_str_arg(&cli.stream_rate));
+    if !cli.remote_host.eq_ignore_ascii_case("auto") && !cli.remote_host.trim().is_empty() {
+        mav_udp.set_udp_config(cli.udp_port, Some(cli.remote_host.clone()));
+    }
+    let parsed_baud = cli
+        .baud
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|&b| is_valid_baud(b));
+    if let Some(ref p) = cli.serial {
+        mav_udp.set_link_mode(LinkMode::Serial {
+            port: p.clone(),
+            baud: parsed_baud,
+        });
+    } else if let Some(ref t) = cli.tcp {
+        mav_udp.set_link_mode(LinkMode::Tcp { addr: t.clone() });
+    } else {
+        match cli.link_mode.trim().to_ascii_lowercase().as_str() {
+            "udp" => mav_udp.set_link_mode(LinkMode::UdpOnly),
+            "tcp" => mav_udp.set_link_mode(LinkMode::Tcp {
+                addr: "raspberrypi.local:5760".to_string(),
+            }),
+            _ => mav_udp.set_link_mode(LinkMode::Auto),
+        }
+    }
+    mav_udp
+}
+
+fn run_headless_bme280_deploy(cli: &Cli) -> i32 {
+    println!("=== ISDC Safe BME280 Lua Deployer (MAVFTP + Param Backup) ===");
+    let mut mav_udp = build_cli_mav_reader(cli);
+    let mut telem = NormalizedTelemetry::default();
+    let hb_wait = Instant::now();
+    while mav_udp.packets_rx == 0 && hb_wait.elapsed() < Duration::from_secs(10) {
+        mav_udp.poll_into(&mut telem);
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    if mav_udp.packets_rx == 0 {
+        eprintln!(
+            "[ERR] No MAVLink connection detected ({})",
+            mav_udp.active_link_label
+        );
+        return 2;
+    }
+    println!(
+        "[LINK] Connected via {} ({} pkts, armed={})",
+        mav_udp.active_link_label, mav_udp.packets_rx, telem.armed
+    );
+    if telem.armed {
+        eprintln!("[ERR] Vehicle is ARMED! Refusing FC write/deploy.");
+        return 3;
+    }
+    mav_udp.send_param_request_read(&[
+        "SCR_ENABLE",
+        "SCR_HEAP_SIZE",
+        "BARO_PROBE_EXT",
+        "BARO_EXT_BUS",
+        "BARO_PRIMARY",
+    ]);
+    let p_wait = Instant::now();
+    while p_wait.elapsed() < Duration::from_millis(900) {
+        mav_udp.poll_into(&mut telem);
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    println!(
+        "[PRE] SCR_ENABLE={:?} BARO_PROBE_EXT={:?} BARO_EXT_BUS={:?}",
+        mav_udp.params.get("SCR_ENABLE"),
+        mav_udp.params.get("BARO_PROBE_EXT"),
+        mav_udp.params.get("BARO_EXT_BUS")
+    );
+    if let Err(e) = mav_udp.start_bme280_lua_deploy(
+        OperatingMode::BenchAndPitStop,
+        telem.armed,
+        "./isdc_recordings",
+    ) {
+        eprintln!("[ERR] {e}");
+        return 4;
+    }
+    if let Some(ref bkp) = mav_udp.ftp_status.backup_path {
+        println!("[BACKUP] Saved FC parameter snapshot -> {bkp}");
+    }
+    let tx_wait = Instant::now();
+    while mav_udp.ftp_status.active && tx_wait.elapsed() < Duration::from_secs(20) {
+        mav_udp.poll_into(&mut telem);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if !mav_udp.ftp_status.completed {
+        eprintln!(
+            "[ERR] MAVFTP failed: {}",
+            mav_udp
+                .ftp_status
+                .error
+                .as_deref()
+                .unwrap_or(&mav_udp.ftp_status.stage)
+        );
+        return 5;
+    }
+    println!("[OK] {}", mav_udp.ftp_status.stage);
+    std::thread::sleep(Duration::from_millis(350));
+    mav_udp.poll_into(&mut telem);
+
+    if cli.reboot {
+        println!("[REBOOT] Rebooting Pixhawk cleanly so Lua starts...");
+        let _ = mav_udp.send_reboot_fc(OperatingMode::BenchAndPitStop);
+        std::thread::sleep(Duration::from_secs(3));
+        // Close & reopen after USB CDC re-enumerates
+        drop(mav_udp);
+        std::thread::sleep(Duration::from_secs(6));
+        let mut mav2 = build_cli_mav_reader(cli);
+        let mut t2 = NormalizedTelemetry::default();
+        let listen = Instant::now();
+        let mut last_msg = String::new();
+        while listen.elapsed() < Duration::from_secs(14) {
+            mav2.poll_into(&mut t2);
+            if let Some(ref st) = mav2.last_statustext {
+                if *st != last_msg {
+                    println!("[FC] {st}");
+                    last_msg = st.clone();
+                }
+            }
+            if mav2.bme_chip_id.is_some()
+                && (t2.esp_temp_c.is_some() || t2.esp_pressure_hpa.is_some())
+                && listen.elapsed() > Duration::from_secs(3)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        println!(
+            "[LIVE] bme_chip=0x{:02X} temp_c={:?} press_hpa={:?} hum_pct={:?}",
+            mav2.bme_chip_id.unwrap_or(0),
+            t2.esp_temp_c,
+            t2.esp_pressure_hpa,
+            t2.esp_humidity_pct
+        );
+    }
+    0
 }
 
 fn main() -> eframe::Result<()> {
     tracing_subscriber::fmt().init();
     let cli = Cli::parse();
+    if cli.deploy_bme280 {
+        std::process::exit(run_headless_bme280_deploy(&cli));
+    }
 
     let mut mode = if cli.bench_mode {
         OperatingMode::BenchAndPitStop
@@ -146,6 +295,8 @@ fn main() -> eframe::Result<()> {
             wind: WindState::default(),
             baro1_press_temp: None,
             baro2_press_temp: None,
+            bme_chip_id: None,
+            mavftp_status: MavFtpUploadStatus::default(),
             r_int_ohm: 0.025,
             link_latency_ms: 0.0,
             rangefinder_m: 0.0,
@@ -267,43 +418,12 @@ fn main() -> eframe::Result<()> {
     let gpu_slot_worker = Arc::clone(&gpu_info_slot);
     let mav_claims_worker = Arc::clone(&mav_claimed_ports);
     let lora_port_worker = Arc::clone(&lora_claimed_ports);
-    let cli_link_mode = cli.link_mode.clone();
-    let cli_serial = cli.serial.clone();
-    let cli_baud = cli.baud.clone();
-    let cli_tcp = cli.tcp.clone();
-    let cli_udp_port = cli.udp_port;
-    let cli_remote_host = cli.remote_host.clone();
-    let cli_stream_rate = cli.stream_rate.clone();
+    let cli_ref = cli.clone();
     std::thread::Builder::new()
         .name("gcs-telemetry-loop".to_string())
         .spawn(move || {
-            let mut mav_udp = MavlinkUdpReader::bind(cli_udp_port);
-            mav_udp.set_rate_profile(StreamRateProfile::from_str_arg(&cli_stream_rate));
-            let mut rpi_discovery_host = cli_remote_host.clone();
-            if !cli_remote_host.eq_ignore_ascii_case("auto") && !cli_remote_host.trim().is_empty() {
-                mav_udp.set_udp_config(cli_udp_port, Some(cli_remote_host));
-            }
-            let parsed_baud = cli_baud
-                .trim()
-                .parse::<u32>()
-                .ok()
-                .filter(|&b| is_valid_baud(b));
-            if let Some(ref p) = cli_serial {
-                mav_udp.set_link_mode(LinkMode::Serial {
-                    port: p.clone(),
-                    baud: parsed_baud,
-                });
-            } else if let Some(ref t) = cli_tcp {
-                mav_udp.set_link_mode(LinkMode::Tcp { addr: t.clone() });
-            } else {
-                match cli_link_mode.trim().to_ascii_lowercase().as_str() {
-                    "udp" => mav_udp.set_link_mode(LinkMode::UdpOnly),
-                    "tcp" => mav_udp.set_link_mode(LinkMode::Tcp {
-                        addr: "raspberrypi.local:5760".to_string(),
-                    }),
-                    _ => mav_udp.set_link_mode(LinkMode::Auto),
-                }
-            }
+            let mut mav_udp = build_cli_mav_reader(&cli_ref);
+            let mut rpi_discovery_host = cli_ref.remote_host.clone();
             let mut last_hello_tx = Instant::now() - Duration::from_secs(5);
             let mut auto_pid_requested = false;
             let mut power_profile = initial_power;
@@ -431,6 +551,14 @@ fn main() -> eframe::Result<()> {
                         BenchCommand::RequestNamedParams(names) => {
                             let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
                             mav_udp.send_param_request_read(&refs);
+                        }
+                        BenchCommand::DeployBme280Lua(out_dir) => {
+                            if let Err(e) =
+                                mav_udp.start_bme280_lua_deploy(mode, telem.armed, &out_dir)
+                            {
+                                mav_udp.ftp_status.failed = true;
+                                mav_udp.ftp_status.error = Some(e);
+                            }
                         }
                         BenchCommand::PingLora => {
                             let _ = lora_cmd_tx.send(LoraThreadCmd::Ping);
@@ -752,6 +880,8 @@ fn main() -> eframe::Result<()> {
                     wind: mav_udp.wind,
                     baro1_press_temp: mav_udp.baro1_press_temp,
                     baro2_press_temp: mav_udp.baro2_press_temp,
+                    bme_chip_id: mav_udp.bme_chip_id,
+                    mavftp_status: mav_udp.ftp_status.clone(),
                     r_int_ohm: mav_udp.r_int_ohm,
                     link_latency_ms: mav_udp.link_latency_ms,
                     rangefinder_m: mav_udp.rangefinder_m,

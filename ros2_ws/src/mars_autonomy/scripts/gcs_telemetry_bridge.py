@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unified UDP MAVLink v2 + ISDC Chunked Dual-Cam + Post-Flight Report Exporter Bridge."""
 
+import fcntl
 import glob
 import json
 import math
@@ -221,6 +222,11 @@ class IsdcGcsBridge(Node):
         self.last_atmo_science_at = 0.0
         self.fc_baro_temp_c: Optional[float] = None
         self.fc_baro_hpa: Optional[float] = None
+        self.rpi_i2c_dev: Optional[Tuple[int, int, int, Dict[str, int]]] = None  # (fd, addr, chip_id, cal)
+        self.rpi_i2c_probed = False
+        self.rpi_i2c_last_poll = 0.0
+        self.declare_parameter("use_rpi_bme280", True)
+        self.use_rpi_bme280 = bool(self.get_parameter("use_rpi_bme280").value)
         self.last_status: Optional[IsdcMissionStatus] = None
         self.last_phase = ""
         self.armed = False
@@ -319,7 +325,7 @@ class IsdcGcsBridge(Node):
         self.last_atmo_science_at = time.monotonic()
 
     def _sync_fc_baro_fallback(self) -> None:
-        if (time.monotonic() - self.last_atmo_science_at) < 5.0:
+        if self.rpi_i2c_dev is not None or (time.monotonic() - self.last_atmo_science_at) < 5.0:
             return
         if self.fc_baro_hpa is None and self.fc_baro_temp_c is None:
             return
@@ -327,9 +333,106 @@ class IsdcGcsBridge(Node):
         sample.valid = True
         sample.pressure_hpa = float(self.fc_baro_hpa) if self.fc_baro_hpa is not None else 0.0
         sample.temperature_c = float(self.fc_baro_temp_c) if self.fc_baro_temp_c is not None else 0.0
-        sample.humidity_pct = -1.0  # Sentinel: unavailable from native ArduPilot barometer driver
+        sample.humidity_pct = 100.0  # Sentinel: FC native baro has no humidity sensor
         sample.source = "MAVROS_FC_BARO"
         self.last_atmo = sample
+
+    @staticmethod
+    def _i2c_read_reg(fd: int, reg: int, n: int = 1) -> bytes:
+        os.write(fd, bytes([reg]))
+        return os.read(fd, n)
+
+    @staticmethod
+    def _i2c_write_reg(fd: int, reg: int, val: int) -> None:
+        os.write(fd, bytes([reg, val]))
+
+    def _probe_and_poll_rpi_bme280(self) -> None:
+        if not self.use_rpi_bme280 or (time.monotonic() - self.last_atmo_science_at) < 5.0:
+            return
+        now = time.monotonic()
+        if not self.rpi_i2c_probed:
+            self.rpi_i2c_probed = True
+            for bus_path in sorted(glob.glob("/dev/i2c-*")):
+                for addr in (0x76, 0x77):
+                    fd = None
+                    try:
+                        fd = os.open(bus_path, os.O_RDWR)
+                        fcntl.ioctl(fd, 0x0703, addr)  # I2C_SLAVE
+                        cid = self._i2c_read_reg(fd, 0xD0, 1)[0]
+                        if cid not in (0x60, 0x58):
+                            os.close(fd)
+                            continue
+                        b1 = self._i2c_read_reg(fd, 0x88, 24)
+                        vals = struct.unpack("<HhhHhhhhhhhh", b1)
+                        cal: Dict[str, int] = {
+                            "T1": vals[0], "T2": vals[1], "T3": vals[2],
+                            "P1": vals[3], "P2": vals[4], "P3": vals[5], "P4": vals[6],
+                            "P5": vals[7], "P6": vals[8], "P7": vals[9], "P8": vals[10], "P9": vals[11],
+                        }
+                        if cid == 0x60:
+                            cal["H1"] = self._i2c_read_reg(fd, 0xA1, 1)[0]
+                            e = self._i2c_read_reg(fd, 0xE1, 7)
+                            cal["H2"] = struct.unpack("<h", e[0:2])[0]
+                            cal["H3"] = e[2]
+                            h4 = (e[3] << 4) | (e[4] & 0x0F)
+                            h5 = (e[5] << 4) | ((e[4] >> 4) & 0x0F)
+                            cal["H4"] = h4 - 4096 if h4 >= 2048 else h4
+                            cal["H5"] = h5 - 4096 if h5 >= 2048 else h5
+                            cal["H6"] = struct.unpack("<b", e[6:7])[0]
+                            self._i2c_write_reg(fd, 0xF2, 0x01)
+                        self._i2c_write_reg(fd, 0xF5, 0xA0)
+                        self._i2c_write_reg(fd, 0xF4, 0x27)
+                        self.rpi_i2c_dev = (fd, addr, cid, cal)
+                        self.get_logger().info(f"RPi I2C detected {'BME280' if cid == 0x60 else 'BMP280'} (0x{cid:02X}) on {bus_path} @ 0x{addr:02X}")
+                        return
+                    except OSError:
+                        if fd is not None:
+                            try:
+                                os.close(fd)
+                            except OSError:
+                                pass
+        if self.rpi_i2c_dev is None or (now - self.rpi_i2c_last_poll) < 1.0:
+            return
+        self.rpi_i2c_last_poll = now
+        fd, _addr, cid, cal = self.rpi_i2c_dev
+        try:
+            raw = self._i2c_read_reg(fd, 0xF7, 8 if cid == 0x60 else 6)
+            adc_P = (raw[0] << 12) | (raw[1] << 4) | (raw[2] >> 4)
+            adc_T = (raw[3] << 12) | (raw[4] << 4) | (raw[5] >> 4)
+            var1 = (adc_T / 16384.0 - cal["T1"] / 1024.0) * cal["T2"]
+            var2 = ((adc_T / 131072.0 - cal["T1"] / 8192.0) ** 2) * cal["T3"]
+            t_fine = var1 + var2
+            temp_c = t_fine / 5120.0
+            pv1 = (t_fine / 2.0) - 64000.0
+            pv2 = pv1 * pv1 * cal["P6"] / 32768.0 + pv1 * cal["P5"] * 2.0
+            pv2 = (pv2 / 4.0) + (cal["P4"] * 65536.0)
+            pv1 = (cal["P3"] * pv1 * pv1 / 524288.0 + cal["P2"] * pv1) / 524288.0
+            pv1 = (1.0 + pv1 / 32768.0) * cal["P1"]
+            press_hpa = 0.0
+            if pv1 != 0.0:
+                p = 1048576.0 - adc_P
+                p = (p - (pv2 / 4096.0)) * 6250.0 / pv1
+                pv1 = cal["P9"] * p * p / 2147483648.0
+                pv2 = p * cal["P8"] / 32768.0
+                press_hpa = (p + (pv1 + pv2 + cal["P7"]) / 16.0) / 100.0
+            hum_pct = 100.0
+            if cid == 0x60:
+                adc_H = (raw[6] << 8) | raw[7]
+                h = t_fine - 76800.0
+                h = (adc_H - (cal["H4"] * 64.0 + cal["H5"] / 16384.0 * h)) * (
+                    cal["H2"] / 65536.0 * (1.0 + cal["H6"] / 67108864.0 * h * (1.0 + cal["H3"] / 67108864.0 * h))
+                )
+                h = h * (1.0 - cal["H1"] * h / 524288.0)
+                hum_pct = max(0.0, min(99.9, h))
+            sample = AtmosphereSample()
+            sample.valid = True
+            sample.temperature_c = float(temp_c)
+            sample.pressure_hpa = float(press_hpa)
+            sample.humidity_pct = float(hum_pct)
+            sample.source = f"RPI_I2C_{'BME280' if cid == 0x60 else 'BMP280'}"
+            self.last_atmo = sample
+        except OSError:
+            pass
 
     def _mavros_press_cb(self, msg: FluidPressure) -> None:
         p = float(msg.fluid_pressure)
@@ -606,6 +709,7 @@ class IsdcGcsBridge(Node):
     def _mav_tx_and_rx_tick(self) -> None:
         self._poll_gcs_rx()
         self._poll_lora_rx_serial()
+        self._probe_and_poll_rpi_bme280()
         t_ms = self._boot_ms()
         agl = self.agl_m if self.agl_m > 0.05 else self.odom_z
 

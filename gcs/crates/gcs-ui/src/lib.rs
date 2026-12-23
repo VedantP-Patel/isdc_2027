@@ -17,9 +17,9 @@ use calibration_3d::Calibration3DState;
 use eframe::egui;
 use gcs_autopilot::{
     core_param_metadata, is_valid_gps_coord, AdsbTarget, DetectedSerialPort, FcLogDownloadStatus,
-    FcLogEntry, LinkMode, MagCalFeedback, MavlinkMsgStat, MissionAssistantState,
-    MultiSourcePositions, OperatingMode, ParamMetaEntry, ParamMetaItem, PidTuningSample,
-    RadioLinkHealth, StreamRateProfile, TelemetrySample, WindState,
+    FcLogEntry, LinkMode, MagCalFeedback, MavFtpUploadStatus, MavlinkMsgStat,
+    MissionAssistantState, MultiSourcePositions, OperatingMode, ParamMetaEntry, ParamMetaItem,
+    PidTuningSample, RadioLinkHealth, StreamRateProfile, TelemetrySample, WindState,
 };
 use gcs_protocol::{
     DetectionBoxSet, KillSwitchState, LoraDeviceSummary, LoraInterlockFrame, NodeCapabilityBeacon,
@@ -118,6 +118,7 @@ pub enum BenchCommand {
     ConfirmAccelPose(u8),
     MagCalCmd(u8),
     RequestNamedParams(Vec<String>),
+    DeployBme280Lua(String),
     PingLora,
     RescanLora,
     SendLoraCmd(String),
@@ -216,6 +217,8 @@ pub struct HudSnapshot {
     pub wind: WindState,
     pub baro1_press_temp: Option<(f32, f32)>,
     pub baro2_press_temp: Option<(f32, f32)>,
+    pub bme_chip_id: Option<u8>,
+    pub mavftp_status: MavFtpUploadStatus,
     pub r_int_ohm: f32,
     pub link_latency_ms: f32,
     pub rangefinder_m: f32,

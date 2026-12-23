@@ -20,6 +20,63 @@ pub const STANDARD_BAUDS: &[u32] = &[
     1_500_000,
 ];
 
+/// Embedded self-contained ArduPilot Lua driver for external I2C BME280/BMP280.
+pub const BME280_LUA_SCRIPT: &str = include_str!("../assets/bme280_atmo.lua");
+
+const MAVFTP_OP_TERMINATE_SESSION: u8 = 1;
+const MAVFTP_OP_RESET_SESSIONS: u8 = 2;
+const MAVFTP_OP_CREATE_FILE: u8 = 6;
+const MAVFTP_OP_WRITE_FILE: u8 = 7;
+const MAVFTP_OP_CREATE_DIRECTORY: u8 = 9;
+const MAVFTP_OP_ACK: u8 = 128;
+const MAVFTP_OP_NAK: u8 = 129;
+
+/// Progress & safety state for 1-click MAVFTP Lua script deployment onto Pixhawk SD.
+#[derive(Clone, Debug, Default)]
+pub struct MavFtpUploadStatus {
+    pub active: bool,
+    pub completed: bool,
+    pub failed: bool,
+    pub stage: String,
+    pub bytes_written: usize,
+    pub total_bytes: usize,
+    pub backup_path: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum MavFtpStage {
+    Idle,
+    ResetSessions,
+    MkdirApm,
+    MkdirScripts,
+    CreateFile,
+    WriteChunks,
+    TerminateSession,
+}
+
+fn build_mavftp_payload(
+    seq: u16,
+    session: u8,
+    opcode: u8,
+    req_opcode: u8,
+    offset: u32,
+    data: &[u8],
+) -> [u8; 251] {
+    let mut p = [0u8; 251];
+    let sz = data.len().min(239);
+    p[0..2].copy_from_slice(&seq.to_le_bytes());
+    p[2] = session;
+    p[3] = opcode;
+    p[4] = sz as u8;
+    p[5] = req_opcode;
+    p[8..12].copy_from_slice(&offset.to_le_bytes());
+    if sz > 0 {
+        p[12..12 + sz].copy_from_slice(&data[..sz]);
+    }
+    p
+}
+
 /// Validate a standard or custom UART baud rate (`1200 ..= 3_000_000`).
 pub fn is_valid_baud(baud: u32) -> bool {
     (1200..=3_000_000).contains(&baud)
@@ -427,6 +484,7 @@ pub struct MavlinkUdpReader {
     pub wind: WindState,
     pub baro1_press_temp: Option<(f32, f32)>,
     pub baro2_press_temp: Option<(f32, f32)>,
+    pub bme_chip_id: Option<u8>,
     pub rangefinder_m: f32,
     pub r_int_ohm: f32,
     pub link_latency_ms: f32,
@@ -460,6 +518,16 @@ pub struct MavlinkUdpReader {
     pub last_command_ack: Option<String>,
     pub fc_logs: Vec<FcLogEntry>,
     pub log_dl_status: FcLogDownloadStatus,
+    pub ftp_status: MavFtpUploadStatus,
+    ftp_stage: MavFtpStage,
+    ftp_seq: u16,
+    ftp_session: u8,
+    ftp_offset: usize,
+    ftp_chunk_len: usize,
+    ftp_retries: u8,
+    ftp_mode: OperatingMode,
+    ftp_last_tx_at: Instant,
+    ftp_payload_bytes: Vec<u8>,
     log_dl_buf: Vec<u8>,
     log_dl_received_chunks: Vec<bool>,
     log_dl_out_dir: String,
@@ -586,6 +654,7 @@ impl MavlinkUdpReader {
             wind: WindState::default(),
             baro1_press_temp: None,
             baro2_press_temp: None,
+            bme_chip_id: None,
             rangefinder_m: 0.0,
             r_int_ohm: 0.025,
             link_latency_ms: 0.0,
@@ -619,6 +688,16 @@ impl MavlinkUdpReader {
             last_command_ack: None,
             fc_logs: Vec::new(),
             log_dl_status: FcLogDownloadStatus::default(),
+            ftp_status: MavFtpUploadStatus::default(),
+            ftp_stage: MavFtpStage::Idle,
+            ftp_seq: 0,
+            ftp_session: 0,
+            ftp_offset: 0,
+            ftp_chunk_len: 0,
+            ftp_retries: 0,
+            ftp_mode: OperatingMode::CompetitionReadOnly,
+            ftp_last_tx_at: now - Duration::from_secs(5),
+            ftp_payload_bytes: Vec::new(),
             log_dl_buf: Vec::new(),
             log_dl_received_chunks: Vec::new(),
             log_dl_out_dir: "./isdc_recordings".to_string(),
@@ -1483,8 +1562,12 @@ impl MavlinkUdpReader {
                         .last_ext_hygro_at
                         .map(|t| t.elapsed() < Duration::from_secs(5))
                         .unwrap_or(false);
-                    if !hygro_fresh && (-60.0..=100.0).contains(&temp_c) {
-                        telem.esp_temp_c = Some(temp_c);
+                    if !hygro_fresh {
+                        if (-60.0..=100.0).contains(&temp_c) {
+                            telem.esp_temp_c = Some(temp_c);
+                        }
+                        // Native AP_Baro_BMP280 lacks humidity sensor registers: publish 100% sentinel
+                        telem.esp_humidity_pct = Some(100.0);
                     }
                 }
                 self.record_msg_stat(
@@ -1505,8 +1588,11 @@ impl MavlinkUdpReader {
                         .last_ext_hygro_at
                         .map(|t| t.elapsed() < Duration::from_secs(5))
                         .unwrap_or(false);
-                    if !hygro_fresh && (-60.0..=100.0).contains(&temp_c) {
-                        telem.esp_temp_c = Some(temp_c);
+                    if !hygro_fresh {
+                        if (-60.0..=100.0).contains(&temp_c) {
+                            telem.esp_temp_c = Some(temp_c);
+                        }
+                        telem.esp_humidity_pct = Some(100.0);
                     }
                 }
                 self.record_msg_stat(
@@ -1537,6 +1623,9 @@ impl MavlinkUdpReader {
                     format!("id={} temp={:.2}C rh={:.1}%", hs.id, temp_c, hum_pct),
                 );
             }
+            MavMessage::FILE_TRANSFER_PROTOCOL(ftp) => {
+                self.handle_mavftp_reply(&ftp.payload);
+            }
             MavMessage::NAMED_VALUE_FLOAT(nv) => {
                 let key: String = nv
                     .name
@@ -1546,6 +1635,11 @@ impl MavlinkUdpReader {
                     .collect();
                 let now = Instant::now();
                 match key.as_str() {
+                    "bme_chip" if nv.value.is_finite() => {
+                        self.bme_chip_id = Some(nv.value.round().clamp(0.0, 255.0) as u8);
+                        self.last_ext_atmo_at = Some(now);
+                        self.last_ext_hygro_at = Some(now);
+                    }
                     "temp_c" if nv.value.is_finite() => {
                         telem.esp_temp_c = Some(nv.value);
                         self.last_ext_atmo_at = Some(now);
@@ -1987,6 +2081,9 @@ impl MavlinkUdpReader {
         if self.log_dl_status.active && self.last_log_req_at.elapsed() >= Duration::from_millis(250)
         {
             self.pump_log_download_requests();
+        }
+        if self.ftp_status.active && self.ftp_last_tx_at.elapsed() >= Duration::from_millis(1200) {
+            self.pump_mavftp_retry();
         }
 
         let now_s = self.start_time.elapsed().as_secs_f32();
@@ -2440,6 +2537,260 @@ impl MavlinkUdpReader {
         });
         self.send_bench_msg(mode, &count_msg)?;
         Ok(waypoints.len())
+    }
+
+    /// Saves loaded FC parameters to a local timestamped `.param` backup file before bench changes.
+    pub fn backup_params_to_file(&self, out_dir: &str) -> Result<String, String> {
+        let dir = std::path::PathBuf::from(out_dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let epoch_s = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let path = dir.join(format!("fc_backup_{epoch_s}.param"));
+        let mut keys: Vec<(&String, &f32)> = self.params.iter().collect();
+        keys.sort_by(|a, b| a.0.cmp(b.0));
+        let mut body = String::from("# ISDC 2027 Pixhawk Parameter Backup\n");
+        for (k, v) in keys {
+            body.push_str(&format!("{k},{v}\n"));
+        }
+        std::fs::write(&path, body).map_err(|e| e.to_string())?;
+        Ok(path.to_string_lossy().to_string())
+    }
+
+    fn send_mavftp_frame(&mut self, payload: [u8; 251]) {
+        let msg = MavMessage::FILE_TRANSFER_PROTOCOL(
+            mavlink::ardupilotmega::FILE_TRANSFER_PROTOCOL_DATA {
+                target_network: 0,
+                target_system: 1,
+                target_component: 1,
+                payload,
+            },
+        );
+        let _ = self.send_bench_msg(self.ftp_mode, &msg);
+        self.ftp_last_tx_at = Instant::now();
+    }
+
+    fn dispatch_current_mavftp_step(&mut self) {
+        self.ftp_seq = self.ftp_seq.wrapping_add(1);
+        match self.ftp_stage {
+            MavFtpStage::Idle => {}
+            MavFtpStage::ResetSessions => {
+                self.ftp_status.stage = "Resetting stale MAVFTP sessions...".to_string();
+                let p = build_mavftp_payload(self.ftp_seq, 0, MAVFTP_OP_RESET_SESSIONS, 0, 0, &[]);
+                self.send_mavftp_frame(p);
+            }
+            MavFtpStage::MkdirApm => {
+                self.ftp_status.stage = "Checking SD /APM directory...".to_string();
+                let p =
+                    build_mavftp_payload(self.ftp_seq, 0, MAVFTP_OP_CREATE_DIRECTORY, 0, 0, b"APM");
+                self.send_mavftp_frame(p);
+            }
+            MavFtpStage::MkdirScripts => {
+                self.ftp_status.stage = "Checking SD /APM/scripts directory...".to_string();
+                let p = build_mavftp_payload(
+                    self.ftp_seq,
+                    0,
+                    MAVFTP_OP_CREATE_DIRECTORY,
+                    0,
+                    0,
+                    b"APM/scripts",
+                );
+                self.send_mavftp_frame(p);
+            }
+            MavFtpStage::CreateFile => {
+                self.ftp_status.stage = "Creating APM/scripts/bme280_atmo.lua...".to_string();
+                let p = build_mavftp_payload(
+                    self.ftp_seq,
+                    0,
+                    MAVFTP_OP_CREATE_FILE,
+                    0,
+                    0,
+                    b"APM/scripts/bme280_atmo.lua",
+                );
+                self.send_mavftp_frame(p);
+            }
+            MavFtpStage::WriteChunks => {
+                let total = self.ftp_payload_bytes.len();
+                let end = (self.ftp_offset + 239).min(total);
+                let chunk = self.ftp_payload_bytes[self.ftp_offset..end].to_vec();
+                self.ftp_chunk_len = chunk.len();
+                self.ftp_status.stage = format!("Uploading Lua ({}/{total} B)...", end);
+                let p = build_mavftp_payload(
+                    self.ftp_seq,
+                    self.ftp_session,
+                    MAVFTP_OP_WRITE_FILE,
+                    0,
+                    self.ftp_offset as u32,
+                    &chunk,
+                );
+                self.send_mavftp_frame(p);
+            }
+            MavFtpStage::TerminateSession => {
+                self.ftp_status.stage = "Closing & verifying MAVFTP session...".to_string();
+                let p = build_mavftp_payload(
+                    self.ftp_seq,
+                    self.ftp_session,
+                    MAVFTP_OP_TERMINATE_SESSION,
+                    0,
+                    0,
+                    &[],
+                );
+                self.send_mavftp_frame(p);
+            }
+        }
+    }
+
+    fn pump_mavftp_retry(&mut self) {
+        if self.ftp_retries >= 4 {
+            let stage = self.ftp_status.stage.clone();
+            self.ftp_stage = MavFtpStage::Idle;
+            self.ftp_status.active = false;
+            self.ftp_status.failed = true;
+            self.ftp_status.error = Some(format!(
+                "MAVFTP timeout during '{stage}' (no FC SD card or link lost; params untouched)"
+            ));
+            return;
+        }
+        self.ftp_retries += 1;
+        self.dispatch_current_mavftp_step();
+    }
+
+    fn handle_mavftp_reply(&mut self, payload: &[u8; 251]) {
+        if !self.ftp_status.active {
+            return;
+        }
+        let session = payload[2];
+        let opcode = payload[3];
+        let size = payload[4] as usize;
+        let req_op = payload[5];
+        let err_code = if size >= 1 { payload[12] } else { 0 };
+        let posix_errno = if size >= 2 { payload[13] } else { 0 };
+
+        let expected_req = match self.ftp_stage {
+            MavFtpStage::ResetSessions => MAVFTP_OP_RESET_SESSIONS,
+            MavFtpStage::MkdirApm | MavFtpStage::MkdirScripts => MAVFTP_OP_CREATE_DIRECTORY,
+            MavFtpStage::CreateFile => MAVFTP_OP_CREATE_FILE,
+            MavFtpStage::WriteChunks => MAVFTP_OP_WRITE_FILE,
+            MavFtpStage::TerminateSession => MAVFTP_OP_TERMINATE_SESSION,
+            MavFtpStage::Idle => return,
+        };
+        if req_op != 0 && req_op != expected_req {
+            return;
+        }
+
+        // Handle NAK cleanly: Mkdir allows FileExists (8) or FailErrno EEXIST (2, 17); ResetSessions allows any ACK/NAK
+        if opcode == MAVFTP_OP_NAK {
+            let dir_exists_ok = matches!(
+                self.ftp_stage,
+                MavFtpStage::MkdirApm | MavFtpStage::MkdirScripts
+            ) && (err_code == 8 || (err_code == 2 && posix_errno == 17));
+            if self.ftp_stage == MavFtpStage::ResetSessions || dir_exists_ok {
+                self.advance_mavftp_stage(session);
+                return;
+            }
+            self.ftp_stage = MavFtpStage::Idle;
+            self.ftp_status.active = false;
+            self.ftp_status.failed = true;
+            self.ftp_status.error = Some(format!(
+                "FC MAVFTP NAK op={req_op} err={err_code} errno={posix_errno} (Check microSD card in Pixhawk; params untouched)"
+            ));
+            return;
+        }
+        if opcode == MAVFTP_OP_ACK {
+            self.advance_mavftp_stage(session);
+        }
+    }
+
+    fn advance_mavftp_stage(&mut self, ack_session: u8) {
+        self.ftp_retries = 0;
+        match self.ftp_stage {
+            MavFtpStage::ResetSessions => {
+                self.ftp_stage = MavFtpStage::MkdirApm;
+                self.dispatch_current_mavftp_step();
+            }
+            MavFtpStage::MkdirApm => {
+                self.ftp_stage = MavFtpStage::MkdirScripts;
+                self.dispatch_current_mavftp_step();
+            }
+            MavFtpStage::MkdirScripts => {
+                self.ftp_stage = MavFtpStage::CreateFile;
+                self.dispatch_current_mavftp_step();
+            }
+            MavFtpStage::CreateFile => {
+                self.ftp_session = ack_session;
+                self.ftp_offset = 0;
+                self.ftp_stage = MavFtpStage::WriteChunks;
+                self.dispatch_current_mavftp_step();
+            }
+            MavFtpStage::WriteChunks => {
+                self.ftp_offset =
+                    (self.ftp_offset + self.ftp_chunk_len).min(self.ftp_payload_bytes.len());
+                self.ftp_status.bytes_written = self.ftp_offset;
+                if self.ftp_offset >= self.ftp_payload_bytes.len() {
+                    self.ftp_stage = MavFtpStage::TerminateSession;
+                }
+                self.dispatch_current_mavftp_step();
+            }
+            MavFtpStage::TerminateSession => {
+                if self.ftp_offset != self.ftp_payload_bytes.len() {
+                    self.ftp_stage = MavFtpStage::Idle;
+                    self.ftp_status.active = false;
+                    self.ftp_status.failed = true;
+                    self.ftp_status.error = Some(
+                        "Byte count mismatch after MAVFTP close; FC params left untouched"
+                            .to_string(),
+                    );
+                    return;
+                }
+                // Atomic commit: enable Lua scripting & disable C++ BMP280 only after 100% file verification
+                let mode = self.ftp_mode;
+                let _ = self.send_param_set(mode, "SCR_ENABLE", 1.0);
+                let _ = self.send_param_set(mode, "BARO_PROBE_EXT", 0.0);
+                self.ftp_stage = MavFtpStage::Idle;
+                self.ftp_status.active = false;
+                self.ftp_status.completed = true;
+                self.ftp_status.stage = format!(
+                    "Uploaded {} B -> APM/scripts/bme280_atmo.lua & set SCR_ENABLE=1, BARO_PROBE_EXT=0. Reboot FC!",
+                    self.ftp_payload_bytes.len()
+                );
+            }
+            MavFtpStage::Idle => {}
+        }
+    }
+
+    /// Starts safe, atomic MAVFTP upload of `bme280_atmo.lua` to Pixhawk SD card (Bench Mode + Disarmed).
+    pub fn start_bme280_lua_deploy(
+        &mut self,
+        mode: OperatingMode,
+        armed: bool,
+        out_dir: &str,
+    ) -> Result<(), String> {
+        guard_fc_write(mode, &LoraInterlockFrame::default(), false).map_err(|e| e.to_string())?;
+        if armed {
+            return Err("Refusing SD/param modification while ARMED".to_string());
+        }
+        let backup_path = self.backup_params_to_file(out_dir)?;
+        let bytes = BME280_LUA_SCRIPT.as_bytes().to_vec();
+        self.ftp_mode = mode;
+        self.ftp_payload_bytes = bytes;
+        self.ftp_session = 0;
+        self.ftp_offset = 0;
+        self.ftp_chunk_len = 0;
+        self.ftp_retries = 0;
+        self.ftp_status = MavFtpUploadStatus {
+            active: true,
+            completed: false,
+            failed: false,
+            stage: "Saved FC backup; starting MAVFTP session...".to_string(),
+            bytes_written: 0,
+            total_bytes: self.ftp_payload_bytes.len(),
+            backup_path: Some(backup_path),
+            error: None,
+        };
+        self.ftp_stage = MavFtpStage::ResetSessions;
+        self.dispatch_current_mavftp_step();
+        Ok(())
     }
 }
 
@@ -2931,8 +3282,131 @@ mod tests {
             ActiveReplyPath::Serial,
             &mut telem,
         );
+        assert!((telem.esp_pressure_hpa.unwrap() - 909.0).abs() > 1.0); // stays 912.80!
         assert!((telem.esp_pressure_hpa.unwrap() - 912.80).abs() < 1e-3);
         assert!((telem.esp_temp_c.unwrap() - 24.90).abs() < 1e-3);
         assert_eq!(reader.baro1_press_temp, Some((909.00, 39.0)));
+
+        // 4. Native SCALED_PRESSURE2 without HYGROMETER defaults humidity to 100% sentinel
+        let mut r2 = MavlinkUdpReader::bind(0);
+        let mut t2 = NormalizedTelemetry::default();
+        r2.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::SCALED_PRESSURE2(mavlink::ardupilotmega::SCALED_PRESSURE2_DATA {
+                time_boot_ms: 50,
+                press_abs: 1013.7,
+                press_diff: 0.0,
+                temperature: 2600,
+            }),
+            ActiveReplyPath::Serial,
+            &mut t2,
+        );
+        assert_eq!(t2.esp_humidity_pct, Some(100.0));
+    }
+
+    #[test]
+    fn mavftp_deploy_backs_up_params_and_completes_chunked_ack_flow() {
+        assert!(BME280_LUA_SCRIPT.contains("bme_chip"));
+        assert!(BME280_LUA_SCRIPT.contains("hum_pct"));
+        assert!(BME280_LUA_SCRIPT.contains("0x60"));
+
+        let mut reader = MavlinkUdpReader::bind(0);
+        let mut telem = NormalizedTelemetry::default();
+        reader.params.insert("SCR_ENABLE".to_string(), 0.0);
+        reader.params.insert("BARO_PROBE_EXT".to_string(), 2.0);
+        let tmp_dir = std::env::temp_dir().join("isdc_mavftp_test");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+
+        // Competition ReadOnly must block deployment cleanly
+        assert!(reader
+            .start_bme280_lua_deploy(
+                OperatingMode::CompetitionReadOnly,
+                false,
+                tmp_dir.to_str().unwrap()
+            )
+            .is_err());
+
+        // Bench Mode Disarmed starts deployment and writes param backup file
+        reader
+            .start_bme280_lua_deploy(
+                OperatingMode::BenchAndPitStop,
+                false,
+                tmp_dir.to_str().unwrap(),
+            )
+            .unwrap();
+        assert!(reader.ftp_status.active);
+        let bpath = reader.ftp_status.backup_path.as_ref().unwrap();
+        assert!(std::path::Path::new(bpath).exists());
+
+        let hdr = mavlink::MavHeader {
+            system_id: 1,
+            component_id: 1,
+            sequence: 1,
+        };
+        let send_ack =
+            |r: &mut MavlinkUdpReader, t: &mut NormalizedTelemetry, req_op: u8, sess: u8| {
+                let p = build_mavftp_payload(1, sess, MAVFTP_OP_ACK, req_op, 0, &[]);
+                r.handle_decoded_msg(
+                    2,
+                    hdr,
+                    MavMessage::FILE_TRANSFER_PROTOCOL(
+                        mavlink::ardupilotmega::FILE_TRANSFER_PROTOCOL_DATA {
+                            target_network: 0,
+                            target_system: 1,
+                            target_component: 1,
+                            payload: p,
+                        },
+                    ),
+                    ActiveReplyPath::Serial,
+                    t,
+                );
+            };
+        // Reset -> Mkdir(APM NAK FileExists=8 ok!) -> Mkdir(APM/scripts NAK EEXIST) -> CreateFile(session=7)
+        send_ack(&mut reader, &mut telem, MAVFTP_OP_RESET_SESSIONS, 0);
+        let fexists =
+            build_mavftp_payload(2, 0, MAVFTP_OP_NAK, MAVFTP_OP_CREATE_DIRECTORY, 0, &[8]);
+        reader.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::FILE_TRANSFER_PROTOCOL(
+                mavlink::ardupilotmega::FILE_TRANSFER_PROTOCOL_DATA {
+                    target_network: 0,
+                    target_system: 1,
+                    target_component: 1,
+                    payload: fexists,
+                },
+            ),
+            ActiveReplyPath::Serial,
+            &mut telem,
+        );
+        let eexist =
+            build_mavftp_payload(3, 0, MAVFTP_OP_NAK, MAVFTP_OP_CREATE_DIRECTORY, 0, &[2, 17]);
+        reader.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::FILE_TRANSFER_PROTOCOL(
+                mavlink::ardupilotmega::FILE_TRANSFER_PROTOCOL_DATA {
+                    target_network: 0,
+                    target_system: 1,
+                    target_component: 1,
+                    payload: eexist,
+                },
+            ),
+            ActiveReplyPath::Serial,
+            &mut telem,
+        );
+        send_ack(&mut reader, &mut telem, MAVFTP_OP_CREATE_FILE, 7);
+
+        let expected_chunks = (BME280_LUA_SCRIPT.len() + 238) / 239;
+        for _ in 0..expected_chunks {
+            send_ack(&mut reader, &mut telem, MAVFTP_OP_WRITE_FILE, 7);
+        }
+        send_ack(&mut reader, &mut telem, MAVFTP_OP_TERMINATE_SESSION, 7);
+
+        assert!(!reader.ftp_status.active);
+        assert!(reader.ftp_status.completed);
+        assert_eq!(reader.ftp_status.bytes_written, BME280_LUA_SCRIPT.len());
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

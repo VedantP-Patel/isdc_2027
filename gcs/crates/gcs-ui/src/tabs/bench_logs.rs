@@ -936,26 +936,81 @@ impl GcsApp {
                                         let b2 = snap
                                             .baro2_press_temp
                                             .map(|(p, t)| format!("{p:.2} hPa / {t:.1}°C"))
-                                            .unwrap_or_else(|| "Not probed (check BARO_PROBE_EXT=2)".to_string());
-                                        let rh = snap
-                                            .telemetry
-                                            .esp_humidity_pct
-                                            .map(|h| format!("{h:.1}% RH"))
-                                            .unwrap_or_else(|| "N/A (Native BMP280 driver; load bme280_atmo.lua for RH)".to_string());
+                                            .unwrap_or_else(|| {
+                                                if snap.bme_chip_id == Some(0x60) || snap.bme_chip_id == Some(0x58) {
+                                                    "Handled by Lua bme280_atmo".to_string()
+                                                } else {
+                                                    "Not probed (check BARO_PROBE_EXT=2)".to_string()
+                                                }
+                                            });
+                                        let chip_str = match snap.bme_chip_id {
+                                            Some(0x60) => "BME280 (0x60) T+P+RH",
+                                            Some(0x58) => "BMP280 (0x58) No RH Hardware",
+                                            Some(0) => "Not found on I2C 0..4",
+                                            Some(_) => "Unknown ID",
+                                            None => "Lua idle",
+                                        };
+                                        let rh = match (snap.telemetry.esp_humidity_pct, snap.bme_chip_id) {
+                                            (Some(h), Some(0x60)) => format!("{h:.1}% RH"),
+                                            (Some(h), Some(0x58)) => format!("{h:.0}% (BMP280 has no RH)"),
+                                            (Some(h), _) if (h - 100.0).abs() < 0.05 => {
+                                                "100% (No RH sensor / deploy Lua below)".to_string()
+                                            }
+                                            (Some(h), _) => format!("{h:.1}% RH"),
+                                            (None, _) => "Waiting".to_string(),
+                                        };
                                         let probe_ext = snap.fc_params.get("BARO_PROBE_EXT").copied().unwrap_or(0.0);
                                         let scr_en = snap.fc_params.get("SCR_ENABLE").copied().unwrap_or(0.0);
-                                        let atmo_col = if snap.telemetry.esp_humidity_pct.is_some() || snap.baro2_press_temp.is_some() {
+                                        let atmo_col = if snap.bme_chip_id == Some(0x60) {
                                             theme::SEMANTIC_SAFE
-                                        } else if snap.baro1_press_temp.is_some() {
+                                        } else if snap.bme_chip_id == Some(0x58) {
+                                            theme::SEMANTIC_WARN
+                                        } else if snap.baro2_press_temp.is_some() || snap.baro1_press_temp.is_some() {
                                             theme::ACCENT_CYAN
                                         } else {
                                             theme::TEXT_MUTED
                                         };
                                         ui.colored_label(
                                             atmo_col,
-                                            format!("Baro1 (#29): {b1}  |  Ext Baro2 (#137): {b2}  |  Hygro: {rh}  |  BARO_PROBE_EXT={probe_ext:.0} SCR_ENABLE={scr_en:.0}"),
+                                            format!("Baro1 (#29): {b1}  |  Baro2 (#137): {b2}  |  Hygro: {rh}  |  Chip: {chip_str}  |  BARO_PROBE_EXT={probe_ext:.0} SCR_ENABLE={scr_en:.0}"),
                                         );
                                     });
+                                    ui.horizontal_wrapped(|ui| {
+                                        let can_deploy = fc_connected && bench_unlocked && !snap.telemetry.armed && !snap.mavftp_status.active;
+                                        if ui.add_enabled(can_deploy, egui::Button::new("1-Click Deploy BME280 Humidity Lua -> Pixhawk SD (MAVFTP)")).clicked() {
+                                            let _ = self.bench_tx.send(BenchCommand::DeployBme280Lua(self.output_dir.clone()));
+                                            self.bench_status = Some("Starting atomic param backup + MAVFTP upload...".to_string());
+                                        }
+                                        if ui.add_enabled(fc_connected && bench_unlocked && !snap.telemetry.armed, egui::Button::new("Reboot FC")).clicked() {
+                                            let _ = self.bench_tx.send(BenchCommand::RebootFc);
+                                            self.bench_status = Some("Sent MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN".to_string());
+                                        }
+                                        if ui.add_enabled(fc_connected && bench_unlocked && !snap.telemetry.armed, egui::Button::new("Native Baro2 Only (No Lua)")).clicked() {
+                                            let _ = self.bench_tx.send(BenchCommand::SetParam("BARO_PROBE_EXT".to_string(), 2.0));
+                                            let _ = self.bench_tx.send(BenchCommand::SetParam("SCR_ENABLE".to_string(), 0.0));
+                                            self.bench_status = Some("Set BARO_PROBE_EXT=2, SCR_ENABLE=0 (Reboot FC to apply)".to_string());
+                                        }
+                                        if snap.mavftp_status.active && snap.mavftp_status.total_bytes > 0 {
+                                            let frac = snap.mavftp_status.bytes_written as f32 / snap.mavftp_status.total_bytes as f32;
+                                            ui.add(egui::ProgressBar::new(frac).desired_width(170.0).text(format!("{}/{} B", snap.mavftp_status.bytes_written, snap.mavftp_status.total_bytes)));
+                                        }
+                                    });
+                                    if !snap.mavftp_status.stage.is_empty() {
+                                        let st_col = if snap.mavftp_status.failed {
+                                            theme::SEMANTIC_CRIT
+                                        } else if snap.mavftp_status.completed {
+                                            theme::SEMANTIC_SAFE
+                                        } else {
+                                            theme::ACCENT_CYAN
+                                        };
+                                        ui.colored_label(st_col, format!("MAVFTP: {}", snap.mavftp_status.stage));
+                                    }
+                                    if let Some(ref bkp) = snap.mavftp_status.backup_path {
+                                        ui.colored_label(theme::TEXT_MUTED, format!("FC Param Backup saved: {bkp}"));
+                                    }
+                                    if let Some(ref err) = snap.mavftp_status.error {
+                                        ui.colored_label(theme::SEMANTIC_CRIT, format!("MAVFTP Error: {err}"));
+                                    }
                                     ui.horizontal(|ui| {
                                         if ui.button("Scan .bin / .ulg Logs in Output Dir").clicked() {
                                             let mut found = None;
