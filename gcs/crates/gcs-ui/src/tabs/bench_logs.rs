@@ -60,22 +60,52 @@ impl GcsApp {
                                 }
                             }
                         });
-                        if fc_connected {
-                            let radio_str = if snap.radio_health.rx_count > 0 {
-                                format!(" | SiK RSSI:{}/{} TxBuf:{}%", snap.radio_health.rssi, snap.radio_health.remrssi, snap.radio_health.txbuf_pct)
+                        ui.horizontal(|ui| {
+                            if fc_connected {
+                                let radio_str = if snap.radio_health.rx_count > 0 {
+                                    format!(" | SiK RSSI:{}/{} TxBuf:{}%", snap.radio_health.rssi, snap.radio_health.remrssi, snap.radio_health.txbuf_pct)
+                                } else {
+                                    String::new()
+                                };
+                                ui.colored_label(
+                                    theme::SEMANTIC_SAFE,
+                                    format!("FC LINKED ({} • {} packets{}) | Mode: {:?}", snap.active_link_label, snap.mavlink_packets, radio_str, snap.mode),
+                                );
                             } else {
-                                String::new()
-                            };
-                            ui.colored_label(
-                                theme::SEMANTIC_SAFE,
-                                format!("FC LINKED ({} • {} packets{}) | Mode: {:?}", snap.active_link_label, snap.mavlink_packets, radio_str, snap.mode),
-                            );
-                        } else {
-                            let detail = snap.link_error.as_deref().unwrap_or("Plug SiK USB / Pixhawk USB / start RPi bridge");
-                            ui.colored_label(
-                                theme::SEMANTIC_WARN,
-                                format!("NO FLIGHT CONTROLLER CONNECTED [{} • {}] — 3D PREVIEW / SIMULATION ONLY", snap.active_link_label, detail),
-                            );
+                                let detail = snap.link_error.as_deref().unwrap_or("Plug SiK USB / Pixhawk USB / start RPi bridge");
+                                ui.colored_label(
+                                    theme::SEMANTIC_WARN,
+                                    format!("NO FLIGHT CONTROLLER CONNECTED [{} • {}] — 3D PREVIEW / SIMULATION ONLY", snap.active_link_label, detail),
+                                );
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if bench_unlocked {
+                                    if ui.button("Lock Read-Only").clicked() {
+                                        let _ = self.bench_tx.send(BenchCommand::SetOperatingMode(OperatingMode::CompetitionReadOnly));
+                                        self.bench_status = Some("Locked to Competition Read-Only".to_string());
+                                    }
+                                } else if ui.add_enabled(!snap.telemetry.armed, egui::Button::new("Unlock Bench Writes (Disarmed)")).clicked() {
+                                    let _ = self.bench_tx.send(BenchCommand::SetOperatingMode(OperatingMode::BenchAndPitStop));
+                                    self.bench_status = Some("Bench Writes UNLOCKED (Disarmed)".to_string());
+                                }
+                            });
+                        });
+                        if let Some(ref ack) = snap.last_command_ack {
+                            ui.colored_label(theme::ACCENT_CYAN, format!("FC COMMAND_ACK: {ack}"));
+                        }
+                        if snap.param_sync_rev != self.last_param_sync_rev {
+                            self.last_param_sync_rev = snap.param_sync_rev;
+                            for (k, &v) in &snap.fc_params {
+                                self.param_edit_buf.insert(k.clone(), format!("{v:.4}"));
+                            }
+                            for i in 0..6 {
+                                if let Some(&v) = snap.fc_params.get(&format!("FLTMODE{}", i + 1)) {
+                                    self.fltmodes[i] = v.round().clamp(0.0, 27.0) as u8;
+                                }
+                            }
+                            if let Some(&rp) = snap.fc_params.get("ATC_RAT_RLL_P") { self.cal_3d.pid_p = rp; }
+                            if let Some(&ri) = snap.fc_params.get("ATC_RAT_RLL_I") { self.cal_3d.pid_i = ri; }
+                            if let Some(&rd) = snap.fc_params.get("ATC_RAT_RLL_D") { self.cal_3d.pid_d = rd; }
                         }
                         ui.add_space(6.0);
                         ui.set_opacity((tab_t * sub_t).clamp(0.2, 1.0));
@@ -125,24 +155,46 @@ impl GcsApp {
                                             }
                                         }
                                         ui.add_space(10.0);
-                                        ui.horizontal(|ui| {
-                                            let cap_lbl = if fc_connected { "Capture Pose & Next" } else { "Preview Pose & Next" };
+                                        ui.horizontal_wrapped(|ui| {
+                                            if ui.add_enabled(bench_unlocked && fc_connected, egui::Button::new("Start 6-Axis Accel Cal")).clicked() {
+                                                self.cal_3d.accel_captured = [false; 6];
+                                                self.cal_3d.accel_step = 0;
+                                                self.cal_3d.live_imu_mode = false;
+                                                let _ = self.bench_tx.send(BenchCommand::StartAccelCal(false));
+                                                self.bench_status = Some("Started FC 6-Axis Accel Cal (watch STATUSTEXT prompts)".to_string());
+                                            }
+                                            let cap_lbl = if fc_connected && bench_unlocked { "Capture Pose & Next (FC)" } else { "Preview Pose & Next" };
                                             if ui.button(cap_lbl).clicked() {
                                                 let s = self.cal_3d.accel_step.min(5);
+                                                if fc_connected && bench_unlocked {
+                                                    let _ = self.bench_tx.send(BenchCommand::ConfirmAccelPose((s + 1) as u8));
+                                                    self.bench_status = Some(format!("Confirmed FC Accel Pose #{} ({})", s + 1, ACCEL_POSES[s].name));
+                                                }
                                                 self.cal_3d.accel_captured[s] = true;
                                                 self.cal_3d.accel_step = (s + 1) % 6;
                                                 self.cal_3d.live_imu_mode = false;
                                             }
                                             if ui.button("Calibrate Level").clicked() {
+                                                if fc_connected && bench_unlocked {
+                                                    let _ = self.bench_tx.send(BenchCommand::StartAccelCal(true));
+                                                    self.bench_status = Some("Sent FC Simple Level Horizon Cal".to_string());
+                                                }
                                                 self.cal_3d.accel_step = 0;
                                                 self.cal_3d.accel_captured[0] = true;
                                                 self.cal_3d.live_imu_mode = false;
+                                            }
+                                            if ui.add_enabled(fc_connected && bench_unlocked, egui::Button::new("Calibrate Gyro")).clicked() {
+                                                let _ = self.bench_tx.send(BenchCommand::PreflightCal { gyro: true, mag: false, accel: false, radio: false });
+                                                self.bench_status = Some("Sent Gyro Calibration (keep vehicle still)".to_string());
                                             }
                                             if ui.button("Reset").clicked() {
                                                 self.cal_3d.accel_captured = [false; 6];
                                                 self.cal_3d.accel_step = 0;
                                             }
                                         });
+                                        if let Some(ref st) = snap.fc_statustext {
+                                            ui.colored_label(theme::ACCENT_LIME, format!("FC Prompt: {st}"));
+                                        }
                                         if self.cal_3d.accel_captured.iter().all(|&x| x) {
                                             let (off, scale) = solve_6axis_accel_offsets(&[[9.81, 0.0, 0.0], [-9.81, 0.0, 0.0], [0.0, 9.81, 0.0], [0.0, -9.81, 0.0], [0.0, 0.0, 9.81], [0.0, 0.0, -9.81]]);
                                             let tag = if fc_connected { "SOLVED (FC)" } else { "PREVIEW ONLY (NO FC)" };
@@ -172,17 +224,40 @@ impl GcsApp {
                                                 self.cal_3d.compass_running = false;
                                             }
                                         }
+                                        let sphere_prog = if fc_connected && (snap.mag_cal.active || snap.mag_cal.completion_pct > 0 || snap.mag_cal.report_summary.is_some()) {
+                                            snap.mag_cal.completion_pct as f32 / 100.0
+                                        } else {
+                                            self.cal_3d.compass_progress
+                                        };
                                         let p = ui.painter_at(rect);
-                                        draw_3d_compass_sphere(&p, rect, self.cal_3d.compass_orbit_yaw, self.cal_3d.compass_orbit_pitch, self.cal_3d.compass_progress);
+                                        draw_3d_compass_sphere(&p, rect, self.cal_3d.compass_orbit_yaw, self.cal_3d.compass_orbit_pitch, sphere_prog);
                                     });
                                     bento_card().show(&mut cols[1], |ui| {
                                         ui.heading("3D Compass Ellipsoid Solver");
                                         ui.colored_label(theme::TEXT_MUTED, "Rotate drone through all 3D axes until sphere coverage reaches 100%.");
                                         ui.add_space(10.0);
-                                        ui.add(egui::ProgressBar::new(self.cal_3d.compass_progress).text(format!("Coverage: {:.0}%", self.cal_3d.compass_progress * 100.0)));
+                                        let compass_pct = if fc_connected && (snap.mag_cal.active || snap.mag_cal.completion_pct > 0 || snap.mag_cal.report_summary.is_some()) {
+                                            snap.mag_cal.completion_pct as f32 / 100.0
+                                        } else {
+                                            self.cal_3d.compass_progress
+                                        };
+                                        ui.add(egui::ProgressBar::new(compass_pct).text(format!("Coverage: {:.0}%", compass_pct * 100.0)));
                                         ui.add_space(10.0);
-                                        ui.horizontal(|ui| {
-                                            if ui.button(if self.cal_3d.compass_running { "Pause Dance" } else if fc_connected { "Start Compass Dance" } else { "Preview Compass Dance" }).clicked() {
+                                        ui.horizontal_wrapped(|ui| {
+                                            if fc_connected && bench_unlocked {
+                                                if ui.button("Start Onboard Mag Cal").clicked() {
+                                                    let _ = self.bench_tx.send(BenchCommand::MagCalCmd(0));
+                                                    self.bench_status = Some("Started MAV_CMD_DO_START_MAG_CAL".to_string());
+                                                }
+                                                if ui.button("Accept").clicked() {
+                                                    let _ = self.bench_tx.send(BenchCommand::MagCalCmd(1));
+                                                    self.bench_status = Some("Sent MAV_CMD_DO_ACCEPT_MAG_CAL".to_string());
+                                                }
+                                                if ui.button("Cancel").clicked() {
+                                                    let _ = self.bench_tx.send(BenchCommand::MagCalCmd(2));
+                                                    self.bench_status = Some("Sent MAV_CMD_DO_CANCEL_MAG_CAL".to_string());
+                                                }
+                                            } else if ui.button(if self.cal_3d.compass_running { "Pause Preview" } else { "Preview Compass Dance" }).clicked() {
                                                 self.cal_3d.compass_running = !self.cal_3d.compass_running;
                                             }
                                             if ui.button("Reset Sphere").clicked() {
@@ -190,8 +265,14 @@ impl GcsApp {
                                                 self.cal_3d.compass_running = false;
                                             }
                                         });
+                                        if !snap.mag_cal.status_text.is_empty() {
+                                            ui.colored_label(
+                                                if snap.mag_cal.success { theme::SEMANTIC_SAFE } else { theme::ACCENT_CYAN },
+                                                format!("FC Mag Cal: {}", snap.mag_cal.status_text),
+                                            );
+                                        }
                                         ui.add_space(8.0);
-                                        ui.monospace(format!("Heading: {:03.0}° | Mag Fit: {:.1}%{}", snap.telemetry.yaw_rad.to_degrees().rem_euclid(360.0), self.cal_3d.compass_progress * 98.4, if fc_connected { "" } else { " [PREVIEW]" }));
+                                        ui.monospace(format!("Heading: {:03.0}° | Mag Fit: {:.1}%{}", snap.telemetry.yaw_rad.to_degrees().rem_euclid(360.0), compass_pct * 98.4, if fc_connected { "" } else { " [PREVIEW]" }));
                                     });
                                 });
                             }
@@ -207,6 +288,18 @@ impl GcsApp {
                                         ui.horizontal(|ui| {
                                             ui.heading("RC Radio Calibration (CH1–CH8)");
                                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if ui.add_enabled(bench_unlocked && fc_connected, egui::Button::new("Write RC Min/Max to FC")).clicked() {
+                                                    for ch in 0..8 {
+                                                        let lo = self.cal_3d.rc_min[ch].min(self.cal_3d.rc_max[ch]) as f32;
+                                                        let hi = self.cal_3d.rc_max[ch].max(self.cal_3d.rc_min[ch]) as f32;
+                                                        let _ = self.bench_tx.send(BenchCommand::SetParam(format!("RC{}_MIN", ch + 1), lo));
+                                                        let _ = self.bench_tx.send(BenchCommand::SetParam(format!("RC{}_MAX", ch + 1), hi));
+                                                    }
+                                                    for ch in 0..4 {
+                                                        let _ = self.bench_tx.send(BenchCommand::SetParam(format!("RC{}_TRIM", ch + 1), snap.rc_channels[ch] as f32));
+                                                    }
+                                                    self.bench_status = Some("Wrote RC1..8 MIN/MAX & RC1..4 TRIM to FC".to_string());
+                                                }
                                                 if ui.button(if self.cal_3d.rc_cal_active { "Done Capturing" } else { "Calibrate Radio" }).clicked() {
                                                     self.cal_3d.rc_cal_active = !self.cal_3d.rc_cal_active;
                                                     if self.cal_3d.rc_cal_active {
@@ -252,12 +345,16 @@ impl GcsApp {
                                             ui.colored_label(col, *txt);
                                         }
                                         ui.add_space(8.0);
-                                        ui.horizontal(|ui| {
+                                        ui.horizontal_wrapped(|ui| {
                                             if ui.button("Next ESC Step").clicked() {
                                                 self.cal_3d.esc_cal_step = (self.cal_3d.esc_cal_step + 1) % 4;
                                             }
                                             if ui.button("Stop All Motors").clicked() {
                                                 self.cal_3d.motor_test_pct = [0.0; 4];
+                                            }
+                                            if ui.add_enabled(bench_unlocked && fc_connected, egui::Button::new("Arm ESC_CALIBRATION=3 (Next Boot)")).clicked() {
+                                                let _ = self.bench_tx.send(BenchCommand::SetParam("ESC_CALIBRATION".to_string(), 3.0));
+                                                self.bench_status = Some("Set ESC_CALIBRATION=3 — disconnect USB & reboot on LiPo with PROPS OFF".to_string());
                                             }
                                         });
                                         ui.add_space(8.0);
@@ -293,14 +390,42 @@ impl GcsApp {
                             }
                             CalSubTab::FlightModes => {
                                 bento_card().show(ui, |ui| {
-                                    ui.heading("6-Position Flight Modes (CH5) & Failsafe Interlock");
+                                    ui.horizontal(|ui| {
+                                        ui.heading("6-Position Flight Modes (CH5 -> FLTMODE1..6)");
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if ui.add_enabled(bench_unlocked && fc_connected, egui::Button::new("Write FLTMODE1..6 to FC")).clicked() {
+                                                for i in 0..6 {
+                                                    let _ = self.bench_tx.send(BenchCommand::SetParam(format!("FLTMODE{}", i + 1), self.fltmodes[i] as f32));
+                                                }
+                                                self.bench_status = Some("Wrote FLTMODE1..6 to FC".to_string());
+                                            }
+                                            if ui.add_enabled(fc_connected, egui::Button::new("Sync Modes from FC")).clicked() {
+                                                let _ = self.bench_tx.send(BenchCommand::RequestReadonlyParams);
+                                            }
+                                        });
+                                    });
                                     let ch5 = snap.rc_channels[4];
                                     let active_slot = ((ch5.saturating_sub(1000)) / 167).min(5) as usize;
                                     ui.monospace(format!("Current CH5 PWM: {ch5} us -> Active Slot: Flight Mode {}", active_slot + 1));
                                     ui.add_space(8.0);
-                                    for (i, name) in self.cal_3d.mode_names.iter().enumerate() {
+                                    let copter_modes = [
+                                        (0u8, "Stabilize"), (2, "AltHold"), (3, "Auto"), (4, "Guided"),
+                                        (5, "Loiter"), (6, "RTL"), (9, "Land"), (16, "PosHold"),
+                                    ];
+                                    for i in 0..6 {
                                         let col = if i == active_slot { theme::ACCENT_LIME } else { theme::TEXT_MUTED };
-                                        ui.colored_label(col, format!("Slot {} ({}..{} us): {}", i + 1, 1000 + i * 167, 1166 + i * 167, name));
+                                        let cur_id = self.fltmodes[i];
+                                        let cur_name = copter_modes.iter().find(|&&(id, _)| id == cur_id).map(|&(_, n)| n).unwrap_or("Other");
+                                        ui.horizontal(|ui| {
+                                            ui.colored_label(col, format!("Slot {} ({}..{} us):", i + 1, 1000 + i * 167, 1166 + i * 167));
+                                            egui::ComboBox::from_id_salt(("fltmode", i))
+                                                .selected_text(format!("{cur_name} ({cur_id})"))
+                                                .show_ui(ui, |ui| {
+                                                    for &(mid, mname) in &copter_modes {
+                                                        ui.selectable_value(&mut self.fltmodes[i], mid, format!("{mname} ({mid})"));
+                                                    }
+                                                });
+                                        });
                                     }
                                     ui.separator();
                                     let lora_col = if snap.lora.link_healthy { theme::SEMANTIC_SAFE } else { theme::SEMANTIC_CRIT };
@@ -310,7 +435,27 @@ impl GcsApp {
                             CalSubTab::PidTune => {
                                 ui.columns(2, |cols| {
                                     bento_card().show(&mut cols[0], |ui| {
-                                        ui.heading("PID Step-Response Simulator (P + I + D)");
+                                        ui.horizontal(|ui| {
+                                            ui.heading("PID Tuning (ATC_RAT_RLL / PIT)");
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if ui.add_enabled(bench_unlocked && fc_connected, egui::Button::new("Write PIDs to FC")).clicked() {
+                                                    for (k, v) in [
+                                                        ("ATC_RAT_RLL_P", self.cal_3d.pid_p),
+                                                        ("ATC_RAT_RLL_I", self.cal_3d.pid_i),
+                                                        ("ATC_RAT_RLL_D", self.cal_3d.pid_d),
+                                                        ("ATC_RAT_PIT_P", self.cal_3d.pid_p),
+                                                        ("ATC_RAT_PIT_I", self.cal_3d.pid_i),
+                                                        ("ATC_RAT_PIT_D", self.cal_3d.pid_d),
+                                                    ] {
+                                                        let _ = self.bench_tx.send(BenchCommand::SetParam(k.to_string(), v));
+                                                    }
+                                                    self.bench_status = Some("Wrote Roll/Pitch Rate P/I/D to FC".to_string());
+                                                }
+                                                if ui.add_enabled(fc_connected, egui::Button::new("Load FC PIDs")).clicked() {
+                                                    let _ = self.bench_tx.send(BenchCommand::RequestReadonlyParams);
+                                                }
+                                            });
+                                        });
                                         ui.add(egui::Slider::new(&mut self.cal_3d.pid_p, 0.04..=0.30).text("Rate P Gain"));
                                         ui.add(egui::Slider::new(&mut self.cal_3d.pid_i, 0.00..=0.30).text("Rate I Gain"));
                                         ui.add(egui::Slider::new(&mut self.cal_3d.pid_d, 0.005..=0.09).text("Rate D Gain"));
@@ -343,13 +488,19 @@ impl GcsApp {
 
                             match self.log_sub_tab {
                                 LogSubTab::ParamsAndDiff => {
-                                    ui.horizontal(|ui| {
+                                    ui.horizontal_wrapped(|ui| {
                                         ui.label("Search:");
                                         ui.text_edit_singleline(&mut self.param_filter);
-                                        if ui.add_enabled(bench_unlocked, egui::Button::new("Sync Params from FC")).clicked() {
-                                            let _ = self.bench_tx.send(BenchCommand::RequestParams);
-                                            self.bench_status = Some("Requested PARAM_REQUEST_LIST from FC".to_string());
+                                        if ui.add_enabled(fc_connected, egui::Button::new("Sync Params from FC")).clicked() {
+                                            let _ = self.bench_tx.send(BenchCommand::RequestReadonlyParams);
+                                            self.bench_status = Some("Requested PARAM_REQUEST_LIST from FC (read-only)".to_string());
                                         }
+                                        let param_prog = if snap.param_total_count > 0 {
+                                            format!("Loaded {}/{} params", snap.fc_params.len(), snap.param_total_count)
+                                        } else {
+                                            format!("{} FC params", snap.fc_params.len())
+                                        };
+                                        ui.colored_label(theme::ACCENT_CYAN, param_prog);
                                         ui.separator();
                                         ui.label("Payload Profile:");
                                         for (idx, lbl) in [(0usize, "Stock Comp"), (1, "Microfibre Plate"), (2, "Survey Cam")] {
@@ -410,6 +561,40 @@ impl GcsApp {
                                                         }
                                                     });
                                                     ui.add(egui::Label::new(egui::RichText::new(&meta.description).color(theme::TEXT_MUTED)).wrap());
+                                                    ui.end_row();
+                                                }
+                                            });
+                                        });
+                                    } else if !snap.fc_params.is_empty() {
+                                        let mut live_keys: Vec<String> = snap.fc_params.keys()
+                                            .filter(|k| q.is_empty() || k.contains(&q))
+                                            .cloned()
+                                            .collect();
+                                        live_keys.sort();
+                                        ui.colored_label(theme::ACCENT_LIME, format!("Live Pixhawk Parameters: {} loaded ({} matching)", snap.fc_params.len(), live_keys.len()));
+                                        egui::ScrollArea::vertical().id_salt("live_fc_params_scroll").max_height(460.0).show_rows(ui, 24.0, live_keys.len(), |ui, row_range| {
+                                            egui::Grid::new("live_param_grid").striped(true).num_columns(4).show(ui, |ui| {
+                                                ui.strong("Parameter");
+                                                ui.strong("FC Value");
+                                                ui.strong("Edit");
+                                                ui.strong("Notes");
+                                                ui.end_row();
+                                                for k in &live_keys[row_range] {
+                                                    let cur_val = snap.fc_params.get(k).copied().unwrap_or(0.0);
+                                                    let buf = self.param_edit_buf.entry(k.clone()).or_insert_with(|| format!("{cur_val:.4}"));
+                                                    ui.monospace(k);
+                                                    ui.monospace(format!("{cur_val:.4}"));
+                                                    ui.horizontal(|ui| {
+                                                        ui.add_sized([78.0, 18.0], egui::TextEdit::singleline(buf));
+                                                        if ui.add_enabled(bench_unlocked, egui::Button::new("Write")).clicked() {
+                                                            if let Ok(v) = buf.trim().parse::<f32>() {
+                                                                let _ = self.bench_tx.send(BenchCommand::SetParam(k.clone(), v));
+                                                                self.bench_status = Some(format!("Sent PARAM_SET {} = {v}", k));
+                                                            }
+                                                        }
+                                                    });
+                                                    let desc = self.param_meta.iter().find(|m| m.name == k.as_str()).map(|m| m.display_name).unwrap_or("Live FC param");
+                                                    ui.colored_label(theme::TEXT_MUTED, desc);
                                                     ui.end_row();
                                                 }
                                             });
@@ -529,7 +714,7 @@ impl GcsApp {
                                 LogSubTab::MavlinkInspector => {
                                     ui.strong(format!("Live MAVLink Inspector ({} total packets)", snap.mavlink_packets));
                                     if snap.mav_msg_stats.is_empty() {
-                                        ui.colored_label(theme::TEXT_MUTED, "Waiting for MAVLink UDP:14550 stream...");
+                                        ui.colored_label(theme::TEXT_MUTED, "Waiting for MAVLink stream...");
                                     } else {
                                         egui::Grid::new("mav_inspector_grid").striped(true).num_columns(5).show(ui, |ui| {
                                             ui.strong("Message");
@@ -550,6 +735,75 @@ impl GcsApp {
                                     }
                                 }
                                 LogSubTab::HealthAndLogs => {
+                                    ui.strong("Flight Controller Onboard Logs (Pixhawk DataFlash over MAVLink)");
+                                    ui.horizontal_wrapped(|ui| {
+                                        if ui.add_enabled(fc_connected, egui::Button::new("Fetch Log List from FC")).clicked() {
+                                            let _ = self.bench_tx.send(BenchCommand::RequestLogList);
+                                            self.confirm_erase_logs = false;
+                                            self.bench_status = Some("Requested LOG_REQUEST_LIST from FC".to_string());
+                                        }
+                                        if bench_unlocked && fc_connected {
+                                            if !self.confirm_erase_logs {
+                                                if ui.button("Erase All FC Logs").clicked() {
+                                                    self.confirm_erase_logs = true;
+                                                }
+                                            } else {
+                                                if ui.button("CONFIRM ERASE ALL LOGS").clicked() {
+                                                    let _ = self.bench_tx.send(BenchCommand::EraseFcLogs);
+                                                    self.confirm_erase_logs = false;
+                                                    self.bench_status = Some("Sent LOG_ERASE to FC".to_string());
+                                                }
+                                                if ui.button("Cancel").clicked() {
+                                                    self.confirm_erase_logs = false;
+                                                }
+                                            }
+                                        }
+                                        if snap.log_dl_status.active {
+                                            let frac = if snap.log_dl_status.total_bytes > 0 {
+                                                snap.log_dl_status.received_bytes as f32 / snap.log_dl_status.total_bytes as f32
+                                            } else {
+                                                0.0
+                                            };
+                                            ui.add(egui::ProgressBar::new(frac).desired_width(180.0).text(format!(
+                                                "Log #{}: {}/{} KB",
+                                                snap.log_dl_status.log_id,
+                                                snap.log_dl_status.received_bytes / 1024,
+                                                snap.log_dl_status.total_bytes / 1024
+                                            )));
+                                            if ui.button("Stop").clicked() {
+                                                let _ = self.bench_tx.send(BenchCommand::CancelLogDownload);
+                                            }
+                                        }
+                                    });
+                                    if let Some(ref rep) = snap.log_dl_status.report_summary {
+                                        ui.colored_label(theme::SEMANTIC_SAFE, format!("FC Log Summary: {rep}"));
+                                    }
+                                    if let Some(ref err) = snap.log_dl_status.error {
+                                        ui.colored_label(theme::SEMANTIC_WARN, format!("FC Log Error: {err}"));
+                                    }
+                                    if !snap.fc_logs.is_empty() {
+                                        egui::ScrollArea::vertical().id_salt("fc_logs_scroll").max_height(150.0).show(ui, |ui| {
+                                            egui::Grid::new("fc_logs_grid").striped(true).num_columns(4).show(ui, |ui| {
+                                                ui.strong("Log ID");
+                                                ui.strong("Size");
+                                                ui.strong("UTC Time");
+                                                ui.strong("Action");
+                                                ui.end_row();
+                                                for entry in &snap.fc_logs {
+                                                    ui.monospace(format!("#{}", entry.id));
+                                                    ui.monospace(format!("{:.1} KB", entry.size_bytes as f32 / 1024.0));
+                                                    ui.monospace(format!("{}", entry.time_utc));
+                                                    if ui.add_enabled(!snap.log_dl_status.active, egui::Button::new("Download .bin")).clicked() {
+                                                        let _ = self.bench_tx.send(BenchCommand::DownloadFcLog(entry.id, self.output_dir.clone()));
+                                                    }
+                                                    ui.end_row();
+                                                }
+                                            });
+                                        });
+                                    } else {
+                                        ui.colored_label(theme::TEXT_MUTED, "Click 'Fetch Log List from FC' to list onboard Pixhawk logs before scanning local files.");
+                                    }
+                                    ui.separator();
                                     ui.horizontal(|ui| {
                                         let vibe_peak = snap.vibe_xyz[0].max(snap.vibe_xyz[1]).max(snap.vibe_xyz[2]);
                                         let vibe_col = if vibe_peak < 15.0 { theme::SEMANTIC_SAFE } else { theme::SEMANTIC_CRIT };

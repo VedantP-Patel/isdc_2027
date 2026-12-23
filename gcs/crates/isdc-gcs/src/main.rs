@@ -3,8 +3,9 @@
 use clap::{Parser, ValueEnum};
 use eframe::egui;
 use gcs_autopilot::{
-    is_valid_baud, load_installed_mp_metadata, LinkMode, MavlinkUdpReader, MultiSourcePositions,
-    OperatingMode, ParamMetaItem, RadioLinkHealth, StreamRateProfile, WindState,
+    is_valid_baud, load_installed_mp_metadata, FcLogDownloadStatus, LinkMode, MagCalFeedback,
+    MavlinkUdpReader, MultiSourcePositions, OperatingMode, ParamMetaItem, RadioLinkHealth,
+    StreamRateProfile, WindState,
 };
 use gcs_protocol::{
     DetectionBoxSet, GpuTier, LoraInterlockFrame, NodeCapabilityBeacon, NormalizedTelemetry,
@@ -60,7 +61,7 @@ fn main() -> eframe::Result<()> {
     tracing_subscriber::fmt().init();
     let cli = Cli::parse();
 
-    let mode = if cli.bench_mode {
+    let mut mode = if cli.bench_mode {
         OperatingMode::BenchAndPitStop
     } else {
         OperatingMode::CompetitionReadOnly
@@ -141,6 +142,13 @@ fn main() -> eframe::Result<()> {
             udp_packets_rx: 0,
             stream_packets_rx: 0,
             active_serial_baud: None,
+            param_total_count: 0,
+            param_sync_rev: 0,
+            param_sync_in_progress: false,
+            last_command_ack: None,
+            fc_logs: Vec::new(),
+            log_dl_status: FcLogDownloadStatus::default(),
+            mag_cal: MagCalFeedback::default(),
         }
     };
 
@@ -316,7 +324,41 @@ fn main() -> eframe::Result<()> {
                         BenchCommand::RefreshSerialPorts => {
                             mav_udp.refresh_ports();
                         }
+                        BenchCommand::SetOperatingMode(req_mode) => {
+                            if req_mode == OperatingMode::BenchAndPitStop && telem.armed {
+                                mode = OperatingMode::CompetitionReadOnly;
+                            } else {
+                                mode = req_mode;
+                            }
+                        }
+                        BenchCommand::RequestReadonlyParams => {
+                            mav_udp.send_readonly_param_sync();
+                        }
+                        BenchCommand::RequestLogList => {
+                            mav_udp.request_log_list();
+                        }
+                        BenchCommand::DownloadFcLog(id, out_dir) => {
+                            mav_udp.start_log_download(id, &out_dir);
+                        }
+                        BenchCommand::CancelLogDownload => {
+                            mav_udp.cancel_log_download();
+                        }
+                        BenchCommand::EraseFcLogs => {
+                            let _ = mav_udp.erase_all_fc_logs(mode);
+                        }
+                        BenchCommand::StartAccelCal(simple_level) => {
+                            let _ = mav_udp.send_accel_cal_start(mode, simple_level);
+                        }
+                        BenchCommand::ConfirmAccelPose(pos) => {
+                            let _ = mav_udp.send_accel_cal_pos(mode, pos);
+                        }
+                        BenchCommand::MagCalCmd(action) => {
+                            let _ = mav_udp.send_mag_cal_cmd(mode, action);
+                        }
                     }
+                }
+                if telem.armed && mode != OperatingMode::CompetitionReadOnly {
+                    mode = OperatingMode::CompetitionReadOnly;
                 }
                 if last_hello_tx.elapsed() >= Duration::from_secs(2) {
                     last_hello_tx = Instant::now();
@@ -522,6 +564,13 @@ fn main() -> eframe::Result<()> {
                     udp_packets_rx: mav_udp.udp_packets_rx,
                     stream_packets_rx: mav_udp.stream_packets_rx,
                     active_serial_baud: mav_udp.active_serial_baud,
+                    param_total_count: mav_udp.param_total_count,
+                    param_sync_rev: mav_udp.param_sync_rev,
+                    param_sync_in_progress: mav_udp.param_sync_in_progress,
+                    last_command_ack: mav_udp.last_command_ack.clone(),
+                    fc_logs: mav_udp.fc_logs.clone(),
+                    log_dl_status: mav_udp.log_dl_status.clone(),
+                    mag_cal: mav_udp.mag_cal.clone(),
                 });
                 frame_id += 1;
                 std::thread::sleep(Duration::from_millis(8));

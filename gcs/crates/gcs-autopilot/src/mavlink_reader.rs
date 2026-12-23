@@ -2,11 +2,13 @@
 //! SiK `RADIO_STATUS` RF health, adaptive stream rates, wind state, and multi-source telemetry.
 
 use crate::calibration::{
-    decode_rc_aux_actions, detect_autopilot_from_mav_type, guard_fc_write, AutopilotError,
-    OperatingMode,
+    decode_rc_aux_actions, detect_autopilot_from_mav_type, guard_fc_write,
+    parse_flight_log_header, AutopilotError, OperatingMode,
 };
 use gcs_protocol::{LoraInterlockFrame, NormalizedTelemetry};
-use mavlink::ardupilotmega::{MavAutopilot, MavDataStream, MavMessage, MavModeFlag, MavState, MavType};
+use mavlink::ardupilotmega::{
+    MagCalStatus, MavAutopilot, MavCmd, MavDataStream, MavMessage, MavModeFlag, MavState, MavType,
+};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Cursor, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
@@ -188,6 +190,40 @@ pub struct RadioLinkHealth {
     pub rxerrors: u16,
     pub fixed: u16,
     pub rx_count: u64,
+}
+
+/// Metadata for one onboard DataFlash log stored on the Flight Controller (`LOG_ENTRY`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FcLogEntry {
+    pub id: u16,
+    pub num_logs: u16,
+    pub time_utc: u32,
+    pub size_bytes: u32,
+}
+
+/// Live progress and auto-analysis summary for downloading an onboard FC log (`LOG_DATA`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FcLogDownloadStatus {
+    pub active: bool,
+    pub log_id: u16,
+    pub received_bytes: u32,
+    pub total_bytes: u32,
+    pub saved_path: Option<String>,
+    pub report_summary: Option<String>,
+    pub error: Option<String>,
+}
+
+/// Live Pixhawk onboard magnetometer calibration state (`MAG_CAL_PROGRESS` + `MAG_CAL_REPORT`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MagCalFeedback {
+    pub active: bool,
+    pub compass_id: u8,
+    pub completion_pct: u8,
+    pub status_text: String,
+    pub report_summary: Option<String>,
+    pub ofs: [f32; 3],
+    pub fitness: f32,
+    pub success: bool,
 }
 
 /// Streaming ring accumulator decoding fragmented MAVLink v1 (`0xFE`) and v2 (`0xFD`) frames.
@@ -388,6 +424,17 @@ pub struct MavlinkUdpReader {
     pub last_peer: Option<SocketAddr>,
     reply_path: ActiveReplyPath,
     pub params: HashMap<String, f32>,
+    pub param_total_count: u16,
+    pub param_sync_rev: u64,
+    pub param_sync_in_progress: bool,
+    pub last_command_ack: Option<String>,
+    pub fc_logs: Vec<FcLogEntry>,
+    pub log_dl_status: FcLogDownloadStatus,
+    log_dl_buf: Vec<u8>,
+    log_dl_received_chunks: Vec<bool>,
+    log_dl_out_dir: String,
+    last_log_req_at: Instant,
+    pub mag_cal: MagCalFeedback,
     pub last_statustext: Option<String>,
     pub msg_stats: HashMap<String, MavlinkMsgStat>,
     pub history: VecDeque<TelemetrySample>,
@@ -489,6 +536,17 @@ impl MavlinkUdpReader {
             last_peer: None,
             reply_path: ActiveReplyPath::None,
             params: HashMap::new(),
+            param_total_count: 0,
+            param_sync_rev: 0,
+            param_sync_in_progress: false,
+            last_command_ack: None,
+            fc_logs: Vec::new(),
+            log_dl_status: FcLogDownloadStatus::default(),
+            log_dl_buf: Vec::new(),
+            log_dl_received_chunks: Vec::new(),
+            log_dl_out_dir: "./isdc_recordings".to_string(),
+            last_log_req_at: now - Duration::from_secs(5),
+            mag_cal: MagCalFeedback::default(),
             last_statustext: None,
             msg_stats: HashMap::new(),
             history: VecDeque::with_capacity(512),
@@ -1080,13 +1138,20 @@ impl MavlinkUdpReader {
                     .take_while(|&&c| c != 0)
                     .map(|&c| c as char)
                     .collect();
+                if pv.param_count > 0 {
+                    self.param_total_count = pv.param_count;
+                }
+                self.param_sync_rev = self.param_sync_rev.wrapping_add(1);
                 if !name.is_empty() {
                     self.params.insert(name.clone(), pv.param_value);
+                    self.param_sync_in_progress = pv.param_count > 0
+                        && (self.params.len() as u16) < pv.param_count
+                        && pv.param_index.saturating_add(1) < pv.param_count;
                     self.record_msg_stat(
                         "PARAM_VALUE",
                         hdr.system_id,
                         hdr.component_id,
-                        format!("{} = {:.4}", name, pv.param_value),
+                        format!("{} = {:.4} ({}/{})", name, pv.param_value, pv.param_index + 1, pv.param_count),
                     );
                 }
             }
@@ -1249,6 +1314,80 @@ impl MavlinkUdpReader {
                     }
                 }
                 self.last_boot_ms = Some(st.time_boot_ms);
+            }
+            MavMessage::LOG_ENTRY(le) => {
+                let item = FcLogEntry {
+                    id: le.id,
+                    num_logs: le.num_logs,
+                    time_utc: le.time_utc,
+                    size_bytes: le.size,
+                };
+                if let Some(ex) = self.fc_logs.iter_mut().find(|x| x.id == le.id) {
+                    *ex = item;
+                } else {
+                    self.fc_logs.push(item);
+                    self.fc_logs.sort_by(|a, b| b.id.cmp(&a.id));
+                }
+                self.record_msg_stat(
+                    "LOG_ENTRY",
+                    hdr.system_id,
+                    hdr.component_id,
+                    format!("id={} size={}B logs={}", le.id, le.size, le.num_logs),
+                );
+            }
+            MavMessage::LOG_DATA(ld) => {
+                if self.log_dl_status.active && ld.id == self.log_dl_status.log_id {
+                    let ofs = ld.ofs as usize;
+                    let cnt = (ld.count as usize).min(90);
+                    if ofs < self.log_dl_buf.len() && cnt > 0 {
+                        let end = (ofs + cnt).min(self.log_dl_buf.len());
+                        self.log_dl_buf[ofs..end].copy_from_slice(&ld.data[..end - ofs]);
+                        let c_idx = ofs / 90;
+                        if c_idx < self.log_dl_received_chunks.len() && !self.log_dl_received_chunks[c_idx] {
+                            self.log_dl_received_chunks[c_idx] = true;
+                            self.log_dl_status.received_bytes = self
+                                .log_dl_status
+                                .received_bytes
+                                .saturating_add((end - ofs) as u32)
+                                .min(self.log_dl_status.total_bytes);
+                        }
+                        if self.log_dl_received_chunks.iter().all(|&rx| rx) {
+                            self.finish_log_download();
+                        }
+                    }
+                }
+            }
+            MavMessage::MAG_CAL_PROGRESS(mp) => {
+                self.mag_cal.active = true;
+                self.mag_cal.compass_id = mp.compass_id;
+                self.mag_cal.completion_pct = mp.completion_pct.min(100);
+                self.mag_cal.status_text = format!("{:?} ({}%)", mp.cal_status, mp.completion_pct);
+                self.record_msg_stat(
+                    "MAG_CAL_PROGRESS",
+                    hdr.system_id,
+                    hdr.component_id,
+                    format!("comp={} pct={}% {:?}", mp.compass_id, mp.completion_pct, mp.cal_status),
+                );
+            }
+            MavMessage::MAG_CAL_REPORT(mr) => {
+                self.mag_cal.active = false;
+                self.mag_cal.compass_id = mr.compass_id;
+                self.mag_cal.ofs = [mr.ofs_x, mr.ofs_y, mr.ofs_z];
+                self.mag_cal.fitness = mr.fitness;
+                self.mag_cal.success = mr.cal_status == MagCalStatus::MAG_CAL_SUCCESS;
+                self.mag_cal.completion_pct = if self.mag_cal.success { 100 } else { self.mag_cal.completion_pct };
+                let sum = format!(
+                    "Compass {} {:?} fit={:.2} ofs=[{:.1}, {:.1}, {:.1}] saved={}",
+                    mr.compass_id, mr.cal_status, mr.fitness, mr.ofs_x, mr.ofs_y, mr.ofs_z, mr.autosaved
+                );
+                self.mag_cal.status_text = sum.clone();
+                self.mag_cal.report_summary = Some(sum.clone());
+                self.record_msg_stat("MAG_CAL_REPORT", hdr.system_id, hdr.component_id, sum);
+            }
+            MavMessage::COMMAND_ACK(ack) => {
+                let s = format!("{:?} -> {:?}", ack.command, ack.result);
+                self.last_command_ack = Some(s.clone());
+                self.record_msg_stat("COMMAND_ACK", hdr.system_id, hdr.component_id, s);
             }
             _ => {}
         }
@@ -1437,6 +1576,9 @@ impl MavlinkUdpReader {
 
         self.step_auto_state_machine();
         self.maybe_send_passive_wakeup();
+        if self.log_dl_status.active && self.last_log_req_at.elapsed() >= Duration::from_millis(250) {
+            self.pump_log_download_requests();
+        }
 
         let now_s = self.start_time.elapsed().as_secs_f32();
         self.adsb_targets.retain(|t| now_s - t.last_seen_s < 15.0);
@@ -1471,12 +1613,9 @@ impl MavlinkUdpReader {
         }
     }
 
-    fn send_bench_msg(&mut self, mode: OperatingMode, msg: &MavMessage) -> Result<(), AutopilotError> {
-        if mode == OperatingMode::CompetitionReadOnly {
-            return Err(AutopilotError::CompetitionWriteBlocked);
-        }
+    fn send_raw_mav_msg(&mut self, msg: &MavMessage) {
         let Some(out) = self.pack_gcs_msg(msg, false) else {
-            return Ok(());
+            return;
         };
         match self.reply_path {
             ActiveReplyPath::Serial => {
@@ -1499,7 +1638,215 @@ impl MavlinkUdpReader {
                 }
             }
         }
+    }
+
+    fn send_bench_msg(&mut self, mode: OperatingMode, msg: &MavMessage) -> Result<(), AutopilotError> {
+        if mode == OperatingMode::CompetitionReadOnly {
+            return Err(AutopilotError::CompetitionWriteBlocked);
+        }
+        self.send_raw_mav_msg(msg);
         Ok(())
+    }
+
+    /// Read-only parameter sync (`PARAM_REQUEST_LIST`) usable even when Bench writes are locked.
+    pub fn send_readonly_param_sync(&mut self) {
+        self.param_sync_in_progress = true;
+        let msg = MavMessage::PARAM_REQUEST_LIST(mavlink::ardupilotmega::PARAM_REQUEST_LIST_DATA {
+            target_system: 1,
+            target_component: 1,
+        });
+        self.send_raw_mav_msg(&msg);
+    }
+
+    /// Read-only request for onboard FC DataFlash log directory (`LOG_REQUEST_LIST`).
+    pub fn request_log_list(&mut self) {
+        self.fc_logs.clear();
+        self.log_dl_status.error = None;
+        let msg = MavMessage::LOG_REQUEST_LIST(mavlink::ardupilotmega::LOG_REQUEST_LIST_DATA {
+            start: 0,
+            end: 0xFFFF,
+            target_system: 1,
+            target_component: 1,
+        });
+        self.send_raw_mav_msg(&msg);
+    }
+
+    pub fn start_log_download(&mut self, log_id: u16, out_dir: &str) {
+        let Some(entry) = self.fc_logs.iter().find(|e| e.id == log_id).cloned() else {
+            self.log_dl_status.error = Some(format!("Log #{} not found in FC directory", log_id));
+            return;
+        };
+        if entry.size_bytes == 0 || entry.size_bytes > 64 * 1024 * 1024 {
+            self.log_dl_status.error = Some(format!("Log #{} size {}B unsupported", log_id, entry.size_bytes));
+            return;
+        }
+        let n_chunks = ((entry.size_bytes as usize) + 89) / 90;
+        self.log_dl_buf = vec![0u8; entry.size_bytes as usize];
+        self.log_dl_received_chunks = vec![false; n_chunks];
+        self.log_dl_out_dir = out_dir.to_string();
+        self.log_dl_status = FcLogDownloadStatus {
+            active: true,
+            log_id,
+            received_bytes: 0,
+            total_bytes: entry.size_bytes,
+            saved_path: None,
+            report_summary: None,
+            error: None,
+        };
+        self.pump_log_download_requests();
+    }
+
+    pub fn cancel_log_download(&mut self) {
+        if self.log_dl_status.active {
+            self.log_dl_status.active = false;
+            let end = MavMessage::LOG_REQUEST_END(mavlink::ardupilotmega::LOG_REQUEST_END_DATA {
+                target_system: 1,
+                target_component: 1,
+            });
+            self.send_raw_mav_msg(&end);
+        }
+    }
+
+    fn pump_log_download_requests(&mut self) {
+        self.last_log_req_at = Instant::now();
+        let window = match self.active_serial_baud {
+            Some(b) if b <= 115_200 => 2usize,
+            _ => 8usize,
+        };
+        let Some(first_missing) = self.log_dl_received_chunks.iter().position(|&rx| !rx) else {
+            self.finish_log_download();
+            return;
+        };
+        let mut end_missing = first_missing;
+        while end_missing < self.log_dl_received_chunks.len()
+            && !self.log_dl_received_chunks[end_missing]
+            && (end_missing - first_missing) < window
+        {
+            end_missing += 1;
+        }
+        let ofs = (first_missing * 90) as u32;
+        let count = ((end_missing * 90).min(self.log_dl_buf.len()) - ofs as usize) as u32;
+        let req = MavMessage::LOG_REQUEST_DATA(mavlink::ardupilotmega::LOG_REQUEST_DATA_DATA {
+            ofs,
+            count,
+            id: self.log_dl_status.log_id,
+            target_system: 1,
+            target_component: 1,
+        });
+        self.send_raw_mav_msg(&req);
+    }
+
+    fn finish_log_download(&mut self) {
+        self.log_dl_status.active = false;
+        let end = MavMessage::LOG_REQUEST_END(mavlink::ardupilotmega::LOG_REQUEST_END_DATA {
+            target_system: 1,
+            target_component: 1,
+        });
+        self.send_raw_mav_msg(&end);
+        let dir = std::path::PathBuf::from(&self.log_dl_out_dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join(format!("fc_log_{}.bin", self.log_dl_status.log_id));
+        match std::fs::write(&path, &self.log_dl_buf) {
+            Ok(()) => {
+                self.log_dl_status.saved_path = Some(path.to_string_lossy().to_string());
+                if let Ok(rep) = parse_flight_log_header(&self.log_dl_buf) {
+                    self.log_dl_status.report_summary = Some(format!(
+                        "{}: {} packets, FMT={}, MaxVibe={:.1}m/s², EKF warn={}",
+                        rep.format, rep.sample_count, rep.fmt_types_found, rep.max_vibe_mps2, rep.ekf_warnings
+                    ));
+                } else {
+                    self.log_dl_status.report_summary = Some(format!(
+                        "Saved {} KB to {}",
+                        self.log_dl_buf.len() / 1024,
+                        path.display()
+                    ));
+                }
+            }
+            Err(e) => {
+                self.log_dl_status.error = Some(format!("Failed saving log: {}", e));
+            }
+        }
+    }
+
+    /// Erases all onboard DataFlash logs on the FC (`LOG_ERASE`, Bench Mode only).
+    pub fn erase_all_fc_logs(&mut self, mode: OperatingMode) -> Result<(), AutopilotError> {
+        let msg = MavMessage::LOG_ERASE(mavlink::ardupilotmega::LOG_ERASE_DATA {
+            target_system: 1,
+            target_component: 1,
+        });
+        self.send_bench_msg(mode, &msg)?;
+        self.fc_logs.clear();
+        Ok(())
+    }
+
+    /// Starts 6-axis accelerometer (`simple_level=false`) or simple level (`simple_level=true`) calibration.
+    pub fn send_accel_cal_start(
+        &mut self,
+        mode: OperatingMode,
+        simple_level: bool,
+    ) -> Result<(), AutopilotError> {
+        let msg = MavMessage::COMMAND_LONG(mavlink::ardupilotmega::COMMAND_LONG_DATA {
+            param1: 0.0,
+            param2: 0.0,
+            param3: 0.0,
+            param4: 0.0,
+            param5: if simple_level { 2.0 } else { 1.0 },
+            param6: 0.0,
+            param7: 0.0,
+            command: MavCmd::MAV_CMD_PREFLIGHT_CALIBRATION,
+            target_system: 1,
+            target_component: 1,
+            confirmation: 0,
+        });
+        self.send_bench_msg(mode, &msg)
+    }
+
+    /// Confirms current vehicle pose during 6-axis accelerometer calibration (`1=Level .. 6=Back`).
+    pub fn send_accel_cal_pos(&mut self, mode: OperatingMode, pos_1to6: u8) -> Result<(), AutopilotError> {
+        let msg = MavMessage::COMMAND_LONG(mavlink::ardupilotmega::COMMAND_LONG_DATA {
+            param1: (pos_1to6.clamp(1, 6)) as f32,
+            param2: 0.0,
+            param3: 0.0,
+            param4: 0.0,
+            param5: 0.0,
+            param6: 0.0,
+            param7: 0.0,
+            command: MavCmd::MAV_CMD_ACCELCAL_VEHICLE_POS,
+            target_system: 1,
+            target_component: 1,
+            confirmation: 0,
+        });
+        self.send_bench_msg(mode, &msg)
+    }
+
+    /// Triggers onboard magnetometer calibration (`action`: 0=Start, 1=Accept, 2=Cancel).
+    pub fn send_mag_cal_cmd(&mut self, mode: OperatingMode, action: u8) -> Result<(), AutopilotError> {
+        let (cmd, p1, p2, p3, p4) = match action {
+            1 => (MavCmd::MAV_CMD_DO_ACCEPT_MAG_CAL, 0.0, 0.0, 0.0, 0.0),
+            2 => (MavCmd::MAV_CMD_DO_CANCEL_MAG_CAL, 0.0, 0.0, 0.0, 0.0),
+            _ => {
+                self.mag_cal = MagCalFeedback {
+                    active: true,
+                    status_text: "Starting onboard Mag Cal...".to_string(),
+                    ..Default::default()
+                };
+                (MavCmd::MAV_CMD_DO_START_MAG_CAL, 0.0, 1.0, 1.0, 0.0)
+            }
+        };
+        let msg = MavMessage::COMMAND_LONG(mavlink::ardupilotmega::COMMAND_LONG_DATA {
+            param1: p1,
+            param2: p2,
+            param3: p3,
+            param4: p4,
+            param5: 0.0,
+            param6: 0.0,
+            param7: 0.0,
+            command: cmd,
+            target_system: 1,
+            target_component: 1,
+            confirmation: 0,
+        });
+        self.send_bench_msg(mode, &msg)
     }
 
     /// Requests full FC parameter list (Bench Mode only; blocked in Competition Mode).
@@ -1767,5 +2114,127 @@ mod tests {
         });
         reader.handle_decoded_msg(2, hdr, vfr, ActiveReplyPath::Serial, &mut telem);
         assert!((telem.agl_ft - 0.8202).abs() < 0.05);
+    }
+
+    #[test]
+    fn fc_log_list_and_chunked_download_saves_valid_bin() {
+        let mut reader = MavlinkUdpReader::bind(0);
+        let mut telem = NormalizedTelemetry::default();
+        let hdr = mavlink::MavHeader { system_id: 1, component_id: 1, sequence: 1 };
+
+        // Simulated 120-byte ArduPilot .bin DataFlash log (two 90B/30B chunks delivered out of order)
+        let mut sample_bin = vec![0xA3u8, 0x95, 0x80, 128];
+        sample_bin.resize(120, 0x11);
+
+        reader.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::LOG_ENTRY(mavlink::ardupilotmega::LOG_ENTRY_DATA {
+                time_utc: 1700000000,
+                size: sample_bin.len() as u32,
+                id: 7,
+                num_logs: 1,
+                last_log_num: 7,
+            }),
+            ActiveReplyPath::Serial,
+            &mut telem,
+        );
+        assert_eq!(reader.fc_logs.len(), 1);
+        assert_eq!(reader.fc_logs[0].id, 7);
+
+        let tmp_dir = std::env::temp_dir().join("isdc_fc_log_test");
+        reader.start_log_download(7, &tmp_dir.to_string_lossy());
+        assert!(reader.log_dl_status.active);
+
+        let mut c1 = [0u8; 90];
+        c1[..30].copy_from_slice(&sample_bin[90..120]);
+        reader.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::LOG_DATA(mavlink::ardupilotmega::LOG_DATA_DATA {
+                ofs: 90,
+                id: 7,
+                count: 30,
+                data: c1,
+            }),
+            ActiveReplyPath::Serial,
+            &mut telem,
+        );
+        assert!(reader.log_dl_status.active);
+
+        let mut c0 = [0u8; 90];
+        c0.copy_from_slice(&sample_bin[0..90]);
+        reader.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::LOG_DATA(mavlink::ardupilotmega::LOG_DATA_DATA {
+                ofs: 0,
+                id: 7,
+                count: 90,
+                data: c0,
+            }),
+            ActiveReplyPath::Serial,
+            &mut telem,
+        );
+        assert!(!reader.log_dl_status.active);
+        let saved = reader.log_dl_status.saved_path.clone().unwrap();
+        assert_eq!(std::fs::read(&saved).unwrap(), sample_bin);
+        assert!(reader.log_dl_status.report_summary.as_deref().unwrap().contains("ArduPilot"));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn mag_cal_and_command_ack_update_feedback() {
+        let mut reader = MavlinkUdpReader::bind(0);
+        let mut telem = NormalizedTelemetry::default();
+        let hdr = mavlink::MavHeader { system_id: 1, component_id: 1, sequence: 1 };
+
+        assert!(reader.send_mag_cal_cmd(OperatingMode::CompetitionReadOnly, 0).is_err());
+        assert!(reader.send_mag_cal_cmd(OperatingMode::BenchAndPitStop, 0).is_ok());
+
+        reader.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::MAG_CAL_PROGRESS(mavlink::ardupilotmega::MAG_CAL_PROGRESS_DATA {
+                direction_x: 0.0,
+                direction_y: 0.0,
+                direction_z: 1.0,
+                compass_id: 0,
+                cal_mask: 1,
+                cal_status: MagCalStatus::MAG_CAL_RUNNING_STEP_ONE,
+                attempt: 1,
+                completion_pct: 64,
+                completion_mask: [0xFF; 10],
+            }),
+            ActiveReplyPath::Serial,
+            &mut telem,
+        );
+        assert_eq!(reader.mag_cal.completion_pct, 64);
+
+        reader.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::MAG_CAL_REPORT(mavlink::ardupilotmega::MAG_CAL_REPORT_DATA {
+                fitness: 3.4,
+                ofs_x: 12.5,
+                ofs_y: -8.0,
+                ofs_z: 4.2,
+                diag_x: 1.0,
+                diag_y: 1.0,
+                diag_z: 1.0,
+                offdiag_x: 0.0,
+                offdiag_y: 0.0,
+                offdiag_z: 0.0,
+                compass_id: 0,
+                cal_mask: 1,
+                cal_status: MagCalStatus::MAG_CAL_SUCCESS,
+                autosaved: 1,
+            }),
+            ActiveReplyPath::Serial,
+            &mut telem,
+        );
+        assert!(!reader.mag_cal.active);
+        assert!(reader.mag_cal.success);
+        assert_eq!(reader.mag_cal.ofs, [12.5, -8.0, 4.2]);
     }
 }

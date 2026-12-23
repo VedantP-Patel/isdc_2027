@@ -16,9 +16,10 @@ use anim::{compute_drop_reticle_offset_m, SpringF32};
 use calibration_3d::Calibration3DState;
 use eframe::egui;
 use gcs_autopilot::{
-    core_param_metadata, is_valid_gps_coord, AdsbTarget, DetectedSerialPort, LinkMode,
-    MavlinkMsgStat, MissionAssistantState, MultiSourcePositions, OperatingMode, ParamMetaEntry,
-    ParamMetaItem, RadioLinkHealth, StreamRateProfile, TelemetrySample, WindState,
+    core_param_metadata, is_valid_gps_coord, AdsbTarget, DetectedSerialPort, FcLogDownloadStatus,
+    FcLogEntry, LinkMode, MagCalFeedback, MavlinkMsgStat, MissionAssistantState,
+    MultiSourcePositions, OperatingMode, ParamMetaEntry, ParamMetaItem, RadioLinkHealth,
+    StreamRateProfile, TelemetrySample, WindState,
 };
 use std::collections::{HashMap, VecDeque};
 use gcs_protocol::{
@@ -96,6 +97,15 @@ pub enum BenchCommand {
     SetRateProfile(StreamRateProfile),
     SetUdpRemote(u16, Option<String>),
     RefreshSerialPorts,
+    SetOperatingMode(OperatingMode),
+    RequestReadonlyParams,
+    RequestLogList,
+    DownloadFcLog(u16, String),
+    CancelLogDownload,
+    EraseFcLogs,
+    StartAccelCal(bool),
+    ConfirmAccelPose(u8),
+    MagCalCmd(u8),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -202,6 +212,13 @@ pub struct HudSnapshot {
     pub udp_packets_rx: u64,
     pub stream_packets_rx: u64,
     pub active_serial_baud: Option<u32>,
+    pub param_total_count: u16,
+    pub param_sync_rev: u64,
+    pub param_sync_in_progress: bool,
+    pub last_command_ack: Option<String>,
+    pub fc_logs: Vec<FcLogEntry>,
+    pub log_dl_status: FcLogDownloadStatus,
+    pub mag_cal: MagCalFeedback,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq)]
@@ -330,6 +347,9 @@ pub struct GcsApp {
     pub(crate) link_udp_port_buf: String,
     pub(crate) invert_hud_roll: bool,
     pub(crate) invert_hud_pitch: bool,
+    pub(crate) last_param_sync_rev: u64,
+    pub(crate) fltmodes: [u8; 6],
+    pub(crate) confirm_erase_logs: bool,
 }
 
 impl GcsApp {
@@ -453,6 +473,9 @@ impl GcsApp {
             link_udp_port_buf: "14550".to_string(),
             invert_hud_roll: false,
             invert_hud_pitch: false,
+            last_param_sync_rev: 0,
+            fltmodes: [0, 2, 5, 6, 4, 9],
+            confirm_erase_logs: false,
         }
     }
 }
