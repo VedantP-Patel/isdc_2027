@@ -381,5 +381,37 @@ pub fn core_param_metadata() -> Vec<ParamMetaEntry> {
             units: "enum",
             default_val: 28.0,
         },
+        ParamMetaEntry {
+            name: "BARO_PROBE_EXT",
+            display_name: "External Baro Probe",
+            description: "Bitmask of external I2C baros (0=None/Lua, 2=BMP280/BME280)",
+            range: "0..1023",
+            units: "bitmask",
+            default_val: 2.0,
+        },
+        ParamMetaEntry {
+            name: "BARO_EXT_BUS",
+            display_name: "External Baro I2C Bus",
+            description: "I2C bus index for external baro (-1=Auto scan all ext buses)",
+            range: "-1..3",
+            units: "bus",
+            default_val: -1.0,
+        },
+        ParamMetaEntry {
+            name: "BARO_PRIMARY",
+            display_name: "Primary Barometer",
+            description: "0=Internal Baro1 (MS5611), 1=External Baro2 (I2C BME280)",
+            range: "0..2",
+            units: "idx",
+            default_val: 0.0,
+        },
+        ParamMetaEntry {
+            name: "SCR_ENABLE",
+            display_name: "Lua Scripting Enable",
+            description: "1=Enable APM/scripts Lua drivers (e.g. bme280_atmo.lua)",
+            range: "0..1",
+            units: "bool",
+            default_val: 0.0,
+        },
     ]
 }

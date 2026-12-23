@@ -800,7 +800,7 @@ impl GcsApp {
                 let outer_w = outer_right - outer_left;
                 let telem_card = egui::Rect::from_min_size(
                     egui::pos2(outer_left, stack_y0),
-                    egui::vec2(outer_w, 66.0),
+                    egui::vec2(outer_w, 84.0),
                 );
                 theme::paint_glass_card(p, telem_card, 10.0);
                 let tp_card = p.with_clip_rect(telem_card.shrink2(egui::vec2(6.0, 2.0)));
@@ -843,6 +843,55 @@ impl GcsApp {
                     ),
                     egui::FontId::proportional(if compact_hud { 9.5 } else { 10.5 }),
                     theme::ACCENT_CYAN,
+                );
+                let has_ext_hygro_src = snap.mav_msg_stats.iter().any(|s| {
+                    s.count > 0
+                        && (s.name == "HYGROMETER_SENSOR"
+                            || (s.name == "NAMED_VALUE_FLOAT"
+                                && (s.last_fields.starts_with("temp_c=")
+                                    || s.last_fields.starts_with("hum_pct="))))
+                });
+                let atmo_src = if snap.telemetry.esp_humidity_pct.is_some() || has_ext_hygro_src {
+                    "BME"
+                } else if snap.baro2_press_temp.is_some() {
+                    "BARO2"
+                } else if snap.baro1_press_temp.is_some() {
+                    "FC"
+                } else {
+                    "ATMO"
+                };
+                let (atmo_line, atmo_col) = match (
+                    snap.telemetry.esp_temp_c,
+                    snap.telemetry.esp_pressure_hpa,
+                    snap.telemetry.esp_humidity_pct,
+                ) {
+                    (Some(t), Some(pr), Some(rh)) => (
+                        format!("{atmo_src} {t:.1}°C • {pr:.1}hPa • {rh:.0}%"),
+                        theme::ACCENT_LIME,
+                    ),
+                    (Some(t), Some(pr), None) => (
+                        format!("{atmo_src} {t:.1}°C • {pr:.1}hPa"),
+                        theme::ACCENT_CYAN,
+                    ),
+                    (None, Some(pr), Some(rh)) => (
+                        format!("{atmo_src} {pr:.1}hPa • {rh:.0}% RH"),
+                        theme::ACCENT_CYAN,
+                    ),
+                    (Some(t), None, Some(rh)) => (
+                        format!("{atmo_src} {t:.1}°C • {rh:.0}% RH"),
+                        theme::ACCENT_LIME,
+                    ),
+                    (None, Some(pr), None) => {
+                        (format!("{atmo_src} {pr:.1}hPa"), theme::TEXT_PRIMARY)
+                    }
+                    _ => ("ATMO NO DATA (I2C/PARAM)".to_string(), theme::TEXT_MUTED),
+                };
+                tp_card.text(
+                    telem_card.min + egui::vec2(8.0, 69.0),
+                    egui::Align2::LEFT_CENTER,
+                    atmo_line,
+                    egui::FontId::monospace(if compact_hud { 8.0 } else { 9.0 }),
+                    atmo_col,
                 );
 
                 // Interactive POI | SNAP | REC Tactile Capsule Row with Vector Icons

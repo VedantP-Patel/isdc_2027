@@ -928,6 +928,34 @@ impl GcsApp {
                                         ui.separator();
                                         ui.monospace(format!("EKF3 Var (Vel/Pos/Mag): {:.2}/{:.2}/{:.2} | RF RTT: {:.1}ms | Lidar: {:.2}m", snap.ekf_vel_var, snap.ekf_pos_var, snap.ekf_compass_var, snap.link_latency_ms, snap.rangefinder_m));
                                     });
+                                    ui.horizontal_wrapped(|ui| {
+                                        let b1 = snap
+                                            .baro1_press_temp
+                                            .map(|(p, t)| format!("{p:.2} hPa / {t:.1}°C"))
+                                            .unwrap_or_else(|| "--".to_string());
+                                        let b2 = snap
+                                            .baro2_press_temp
+                                            .map(|(p, t)| format!("{p:.2} hPa / {t:.1}°C"))
+                                            .unwrap_or_else(|| "Not probed (check BARO_PROBE_EXT=2)".to_string());
+                                        let rh = snap
+                                            .telemetry
+                                            .esp_humidity_pct
+                                            .map(|h| format!("{h:.1}% RH"))
+                                            .unwrap_or_else(|| "N/A (Native BMP280 driver; load bme280_atmo.lua for RH)".to_string());
+                                        let probe_ext = snap.fc_params.get("BARO_PROBE_EXT").copied().unwrap_or(0.0);
+                                        let scr_en = snap.fc_params.get("SCR_ENABLE").copied().unwrap_or(0.0);
+                                        let atmo_col = if snap.telemetry.esp_humidity_pct.is_some() || snap.baro2_press_temp.is_some() {
+                                            theme::SEMANTIC_SAFE
+                                        } else if snap.baro1_press_temp.is_some() {
+                                            theme::ACCENT_CYAN
+                                        } else {
+                                            theme::TEXT_MUTED
+                                        };
+                                        ui.colored_label(
+                                            atmo_col,
+                                            format!("Baro1 (#29): {b1}  |  Ext Baro2 (#137): {b2}  |  Hygro: {rh}  |  BARO_PROBE_EXT={probe_ext:.0} SCR_ENABLE={scr_en:.0}"),
+                                        );
+                                    });
                                     ui.horizontal(|ui| {
                                         if ui.button("Scan .bin / .ulg Logs in Output Dir").clicked() {
                                             let mut found = None;

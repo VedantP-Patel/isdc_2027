@@ -144,6 +144,8 @@ fn main() -> eframe::Result<()> {
             telem_history: Vec::new(),
             edge_mode_b: false,
             wind: WindState::default(),
+            baro1_press_temp: None,
+            baro2_press_temp: None,
             r_int_ohm: 0.025,
             link_latency_ms: 0.0,
             rangefinder_m: 0.0,
@@ -470,6 +472,10 @@ fn main() -> eframe::Result<()> {
                         "RC6_OPTION",
                         "RC7_OPTION",
                         "RC8_OPTION",
+                        "BARO_PROBE_EXT",
+                        "BARO_EXT_BUS",
+                        "BARO_PRIMARY",
+                        "SCR_ENABLE",
                     ]);
                 }
                 if telem.armed && mode != OperatingMode::CompetitionReadOnly {
@@ -744,6 +750,8 @@ fn main() -> eframe::Result<()> {
                     telem_history,
                     edge_mode_b,
                     wind: mav_udp.wind,
+                    baro1_press_temp: mav_udp.baro1_press_temp,
+                    baro2_press_temp: mav_udp.baro2_press_temp,
                     r_int_ohm: mav_udp.r_int_ohm,
                     link_latency_ms: mav_udp.link_latency_ms,
                     rangefinder_m: mav_udp.rangefinder_m,

@@ -425,6 +425,8 @@ pub struct MavlinkUdpReader {
     pub ekf_vel_var: f32,
     pub ekf_compass_var: f32,
     pub wind: WindState,
+    pub baro1_press_temp: Option<(f32, f32)>,
+    pub baro2_press_temp: Option<(f32, f32)>,
     pub rangefinder_m: f32,
     pub r_int_ohm: f32,
     pub link_latency_ms: f32,
@@ -437,6 +439,8 @@ pub struct MavlinkUdpReader {
     last_udp_rx_at: Option<Instant>,
     last_stream_rx_at: Option<Instant>,
     last_named_agl_at: Option<Instant>,
+    last_ext_atmo_at: Option<Instant>,
+    last_ext_hygro_at: Option<Instant>,
     last_rangefinder_at: Option<Instant>,
     last_rel_alt_at: Option<Instant>,
     last_gps_vel_at: Option<Instant>,
@@ -580,6 +584,8 @@ impl MavlinkUdpReader {
             ekf_vel_var: 0.0,
             ekf_compass_var: 0.0,
             wind: WindState::default(),
+            baro1_press_temp: None,
+            baro2_press_temp: None,
             rangefinder_m: 0.0,
             r_int_ohm: 0.025,
             link_latency_ms: 0.0,
@@ -592,6 +598,8 @@ impl MavlinkUdpReader {
             last_udp_rx_at: None,
             last_stream_rx_at: None,
             last_named_agl_at: None,
+            last_ext_atmo_at: None,
+            last_ext_hygro_at: None,
             last_rangefinder_at: None,
             last_rel_alt_at: None,
             last_gps_vel_at: None,
@@ -979,23 +987,29 @@ impl MavlinkUdpReader {
                     self.write_bytes_to_active_link(&pkt, true);
                 }
             }
-            // Also explicitly request WIND (#168 @ 2Hz) for FCs whose SR*_EXTRA3 defaults to 0
-            let wind_interval =
-                MavMessage::COMMAND_LONG(mavlink::ardupilotmega::COMMAND_LONG_DATA {
-                    param1: 168.0,
-                    param2: 500_000.0,
-                    param3: 0.0,
-                    param4: 0.0,
-                    param5: 0.0,
-                    param6: 0.0,
-                    param7: 0.0,
-                    command: MavCmd::MAV_CMD_SET_MESSAGE_INTERVAL,
-                    target_system: 1,
-                    target_component: 1,
-                    confirmation: 0,
-                });
-            if let Some(pkt) = self.pack_gcs_msg(&wind_interval, false) {
-                self.write_bytes_to_active_link(&pkt, true);
+            // Explicitly request WIND (#168 @ 2Hz), SCALED_PRESSURE2 (#137 @ 2Hz), HYGROMETER_SENSOR (#12920 @ 1Hz)
+            for (msg_id, interval_us) in [
+                (168.0, 500_000.0),
+                (137.0, 500_000.0),
+                (12920.0, 1_000_000.0),
+            ] {
+                let interval_req =
+                    MavMessage::COMMAND_LONG(mavlink::ardupilotmega::COMMAND_LONG_DATA {
+                        param1: msg_id,
+                        param2: interval_us,
+                        param3: 0.0,
+                        param4: 0.0,
+                        param5: 0.0,
+                        param6: 0.0,
+                        param7: 0.0,
+                        command: MavCmd::MAV_CMD_SET_MESSAGE_INTERVAL,
+                        target_system: 1,
+                        target_component: 1,
+                        confirmation: 0,
+                    });
+                if let Some(pkt) = self.pack_gcs_msg(&interval_req, false) {
+                    self.write_bytes_to_active_link(&pkt, true);
+                }
             }
         }
     }
@@ -1435,12 +1449,92 @@ impl MavlinkUdpReader {
                 );
             }
             MavMessage::SCALED_PRESSURE(sp) => {
-                telem.esp_pressure_hpa = Some(sp.press_abs);
+                let press_ok = sp.press_abs.is_finite() && (200.0..=1200.0).contains(&sp.press_abs);
+                let temp_c = sp.temperature as f32 * 0.01;
+                if press_ok {
+                    self.baro1_press_temp = Some((sp.press_abs, temp_c));
+                    // Use internal FC baro as fallback only when no external baro/BME280 stream is fresh
+                    let ext_fresh = self
+                        .last_ext_atmo_at
+                        .map(|t| t.elapsed() < Duration::from_secs(5))
+                        .unwrap_or(false);
+                    if !ext_fresh {
+                        telem.esp_pressure_hpa = Some(sp.press_abs);
+                        if (-60.0..=100.0).contains(&temp_c) {
+                            telem.esp_temp_c = Some(temp_c);
+                        }
+                    }
+                }
                 self.record_msg_stat(
                     "SCALED_PRESSURE",
                     hdr.system_id,
                     hdr.component_id,
-                    format!("press={:.1}hPa", sp.press_abs),
+                    format!("press={:.2}hPa temp={:.2}C", sp.press_abs, temp_c),
+                );
+            }
+            MavMessage::SCALED_PRESSURE2(sp) => {
+                let press_ok = sp.press_abs.is_finite() && (200.0..=1200.0).contains(&sp.press_abs);
+                let temp_c = sp.temperature as f32 * 0.01;
+                if press_ok {
+                    self.baro2_press_temp = Some((sp.press_abs, temp_c));
+                    self.last_ext_atmo_at = Some(Instant::now());
+                    telem.esp_pressure_hpa = Some(sp.press_abs);
+                    let hygro_fresh = self
+                        .last_ext_hygro_at
+                        .map(|t| t.elapsed() < Duration::from_secs(5))
+                        .unwrap_or(false);
+                    if !hygro_fresh && (-60.0..=100.0).contains(&temp_c) {
+                        telem.esp_temp_c = Some(temp_c);
+                    }
+                }
+                self.record_msg_stat(
+                    "SCALED_PRESSURE2",
+                    hdr.system_id,
+                    hdr.component_id,
+                    format!("ext press={:.2}hPa temp={:.2}C", sp.press_abs, temp_c),
+                );
+            }
+            MavMessage::SCALED_PRESSURE3(sp) => {
+                let press_ok = sp.press_abs.is_finite() && (200.0..=1200.0).contains(&sp.press_abs);
+                let temp_c = sp.temperature as f32 * 0.01;
+                if press_ok {
+                    self.baro2_press_temp = Some((sp.press_abs, temp_c));
+                    self.last_ext_atmo_at = Some(Instant::now());
+                    telem.esp_pressure_hpa = Some(sp.press_abs);
+                    let hygro_fresh = self
+                        .last_ext_hygro_at
+                        .map(|t| t.elapsed() < Duration::from_secs(5))
+                        .unwrap_or(false);
+                    if !hygro_fresh && (-60.0..=100.0).contains(&temp_c) {
+                        telem.esp_temp_c = Some(temp_c);
+                    }
+                }
+                self.record_msg_stat(
+                    "SCALED_PRESSURE3",
+                    hdr.system_id,
+                    hdr.component_id,
+                    format!("baro3 press={:.2}hPa temp={:.2}C", sp.press_abs, temp_c),
+                );
+            }
+            MavMessage::HYGROMETER_SENSOR(hs) => {
+                let temp_c = hs.temperature as f32 * 0.01;
+                let hum_pct = hs.humidity as f32 * 0.01;
+                let now = Instant::now();
+                if hs.temperature != i16::MAX && (-60.0..=100.0).contains(&temp_c) {
+                    telem.esp_temp_c = Some(temp_c);
+                    self.last_ext_atmo_at = Some(now);
+                    self.last_ext_hygro_at = Some(now);
+                }
+                if hs.humidity != u16::MAX && (0.0..=100.0).contains(&hum_pct) {
+                    telem.esp_humidity_pct = Some(hum_pct);
+                    self.last_ext_atmo_at = Some(now);
+                    self.last_ext_hygro_at = Some(now);
+                }
+                self.record_msg_stat(
+                    "HYGROMETER_SENSOR",
+                    hdr.system_id,
+                    hdr.component_id,
+                    format!("id={} temp={:.2}C rh={:.1}%", hs.id, temp_c, hum_pct),
                 );
             }
             MavMessage::NAMED_VALUE_FLOAT(nv) => {
@@ -1450,10 +1544,22 @@ impl MavlinkUdpReader {
                     .take_while(|&&c| c != 0)
                     .map(|&c| c as u8 as char)
                     .collect();
+                let now = Instant::now();
                 match key.as_str() {
-                    "temp_c" => telem.esp_temp_c = Some(nv.value),
-                    "hum_pct" => telem.esp_humidity_pct = Some(nv.value),
-                    "press_hpa" => telem.esp_pressure_hpa = Some(nv.value),
+                    "temp_c" if nv.value.is_finite() => {
+                        telem.esp_temp_c = Some(nv.value);
+                        self.last_ext_atmo_at = Some(now);
+                        self.last_ext_hygro_at = Some(now);
+                    }
+                    "hum_pct" if nv.value.is_finite() => {
+                        telem.esp_humidity_pct = Some(nv.value.clamp(0.0, 100.0));
+                        self.last_ext_atmo_at = Some(now);
+                        self.last_ext_hygro_at = Some(now);
+                    }
+                    "press_hpa" if nv.value.is_finite() => {
+                        telem.esp_pressure_hpa = Some(nv.value);
+                        self.last_ext_atmo_at = Some(now);
+                    }
                     "agl_ft" if nv.value.is_finite() => {
                         self.last_named_agl_at = Some(Instant::now());
                         telem.agl_ft = nv.value.max(0.0);
@@ -2754,5 +2860,79 @@ mod tests {
         let ml = reader.fresh_mavlink_lora().unwrap();
         assert_eq!(ml.state, KillSwitchState::Triggered);
         assert_eq!(ml.rssi_dbm, -61);
+    }
+
+    #[test]
+    fn baro_and_bme280_telemetry_prefers_external_over_internal_fallback() {
+        let mut reader = MavlinkUdpReader::bind(0);
+        let mut telem = NormalizedTelemetry::default();
+        let hdr = mavlink::MavHeader {
+            system_id: 1,
+            component_id: 1,
+            sequence: 1,
+        };
+
+        // 1. Internal MS5611 SCALED_PRESSURE (#29) populates fallback Pressure + Temp
+        reader.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::SCALED_PRESSURE(mavlink::ardupilotmega::SCALED_PRESSURE_DATA {
+                time_boot_ms: 100,
+                press_abs: 910.25,
+                press_diff: 0.0,
+                temperature: 3450,
+            }),
+            ActiveReplyPath::Serial,
+            &mut telem,
+        );
+        assert_eq!(reader.baro1_press_temp, Some((910.25, 34.5)));
+        assert!((telem.esp_pressure_hpa.unwrap() - 910.25).abs() < 1e-3);
+        assert!((telem.esp_temp_c.unwrap() - 34.5).abs() < 1e-3);
+
+        // 2. External Pixhawk I2C BME280 on SCALED_PRESSURE2 (#137) + HYGROMETER_SENSOR (#12920)
+        reader.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::SCALED_PRESSURE2(mavlink::ardupilotmega::SCALED_PRESSURE2_DATA {
+                time_boot_ms: 150,
+                press_abs: 912.80,
+                press_diff: 0.0,
+                temperature: 2515,
+            }),
+            ActiveReplyPath::Serial,
+            &mut telem,
+        );
+        reader.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::HYGROMETER_SENSOR(mavlink::ardupilotmega::HYGROMETER_SENSOR_DATA {
+                temperature: 2490,
+                humidity: 4825,
+                id: 0,
+            }),
+            ActiveReplyPath::Serial,
+            &mut telem,
+        );
+        assert_eq!(reader.baro2_press_temp, Some((912.80, 25.15)));
+        assert!((telem.esp_pressure_hpa.unwrap() - 912.80).abs() < 1e-3);
+        assert!((telem.esp_temp_c.unwrap() - 24.90).abs() < 1e-3);
+        assert!((telem.esp_humidity_pct.unwrap() - 48.25).abs() < 1e-3);
+
+        // 3. Subsequent internal SCALED_PRESSURE (#29) MUST NOT clobber fresh external BME280 readings
+        reader.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::SCALED_PRESSURE(mavlink::ardupilotmega::SCALED_PRESSURE_DATA {
+                time_boot_ms: 200,
+                press_abs: 909.00,
+                press_diff: 0.0,
+                temperature: 3900,
+            }),
+            ActiveReplyPath::Serial,
+            &mut telem,
+        );
+        assert!((telem.esp_pressure_hpa.unwrap() - 912.80).abs() < 1e-3);
+        assert!((telem.esp_temp_c.unwrap() - 24.90).abs() < 1e-3);
+        assert_eq!(reader.baro1_press_temp, Some((909.00, 39.0)));
     }
 }

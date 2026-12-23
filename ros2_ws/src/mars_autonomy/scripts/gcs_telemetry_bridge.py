@@ -21,7 +21,7 @@ from geometry_msgs.msg import Point32, Polygon, Vector3Stamped
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
-from sensor_msgs.msg import BatteryState, Image, NavSatFix
+from sensor_msgs.msg import BatteryState, FluidPressure, Image, NavSatFix, Temperature
 from std_msgs.msg import Bool, String, UInt32
 
 def _find_repo_root() -> Optional[str]:
@@ -218,6 +218,9 @@ class IsdcGcsBridge(Node):
         self.wind_vx = 0.0
         self.wind_vy = 0.0
         self.last_atmo: Optional[AtmosphereSample] = None
+        self.last_atmo_science_at = 0.0
+        self.fc_baro_temp_c: Optional[float] = None
+        self.fc_baro_hpa: Optional[float] = None
         self.last_status: Optional[IsdcMissionStatus] = None
         self.last_phase = ""
         self.armed = False
@@ -241,6 +244,8 @@ class IsdcGcsBridge(Node):
         self.create_subscription(BatteryState, "/battery", self._batt_cb, qos_profile_sensor_data)
         self.create_subscription(Vector3Stamped, "/sim/wind_vel", self._wind_cb, 10)
         self.create_subscription(AtmosphereSample, "/science/atmosphere", self._atmo_cb, 10)
+        self.create_subscription(FluidPressure, "/mavros/imu/static_pressure", self._mavros_press_cb, qos_profile_sensor_data)
+        self.create_subscription(Temperature, "/mavros/imu/temperature_baro", self._mavros_temp_cb, qos_profile_sensor_data)
         self.create_subscription(IsdcMissionStatus, "/science/mission_status", self._status_cb, 10)
         self.create_subscription(Detections, "/science/detections", self._dets_cb, 10)
         self.create_subscription(Bool, "/payload/release", self._release_cb, 10)
@@ -311,6 +316,34 @@ class IsdcGcsBridge(Node):
 
     def _atmo_cb(self, msg: AtmosphereSample) -> None:
         self.last_atmo = msg
+        self.last_atmo_science_at = time.monotonic()
+
+    def _sync_fc_baro_fallback(self) -> None:
+        if (time.monotonic() - self.last_atmo_science_at) < 5.0:
+            return
+        if self.fc_baro_hpa is None and self.fc_baro_temp_c is None:
+            return
+        sample = AtmosphereSample()
+        sample.valid = True
+        sample.pressure_hpa = float(self.fc_baro_hpa) if self.fc_baro_hpa is not None else 0.0
+        sample.temperature_c = float(self.fc_baro_temp_c) if self.fc_baro_temp_c is not None else 0.0
+        sample.humidity_pct = -1.0  # Sentinel: unavailable from native ArduPilot barometer driver
+        sample.source = "MAVROS_FC_BARO"
+        self.last_atmo = sample
+
+    def _mavros_press_cb(self, msg: FluidPressure) -> None:
+        p = float(msg.fluid_pressure)
+        # sensor_msgs/FluidPressure is Pascals; accept direct hPa if a custom bridge uses hPa
+        hpa = p / 100.0 if p > 2000.0 else p
+        if math.isfinite(hpa) and 200.0 <= hpa <= 1200.0:
+            self.fc_baro_hpa = hpa
+            self._sync_fc_baro_fallback()
+
+    def _mavros_temp_cb(self, msg: Temperature) -> None:
+        tc = float(msg.temperature)
+        if math.isfinite(tc) and -60.0 <= tc <= 100.0:
+            self.fc_baro_temp_c = tc
+            self._sync_fc_baro_fallback()
 
     def _status_cb(self, msg: IsdcMissionStatus) -> None:
         self.last_status = msg
@@ -352,9 +385,12 @@ class IsdcGcsBridge(Node):
             "image_path": latest_still,
         }
         if self.last_atmo is not None and self.last_atmo.valid:
-            bm["esp_temp_c"] = round(float(self.last_atmo.temperature_c), 2)
-            bm["esp_pressure_hpa"] = round(float(self.last_atmo.pressure_hpa), 2)
-            bm["esp_humidity_pct"] = round(float(self.last_atmo.humidity_pct), 1)
+            if -60.0 <= float(self.last_atmo.temperature_c) <= 100.0:
+                bm["esp_temp_c"] = round(float(self.last_atmo.temperature_c), 2)
+            if 200.0 <= float(self.last_atmo.pressure_hpa) <= 1200.0:
+                bm["esp_pressure_hpa"] = round(float(self.last_atmo.pressure_hpa), 2)
+            if 0.0 <= float(self.last_atmo.humidity_pct) <= 100.0:
+                bm["esp_humidity_pct"] = round(float(self.last_atmo.humidity_pct), 1)
         self.bookmarks.append(bm)
 
     def _dets_cb(self, msg: Detections) -> None:
@@ -610,18 +646,23 @@ class IsdcGcsBridge(Node):
             struct.pack("<IIIHHhHHHHHHb", 0, 0, 0, 250, int(self.batt_v * 1000), int(self.batt_a * 100), 0, 0, 0, 0, 0, 0, self.batt_pct),
         )
 
-        # BME280 Atmosphere -> SCALED_PRESSURE (id=29) + NAMED_VALUE_FLOAT (id=251)
+        # BME280 / FC Barometer Atmosphere -> SCALED_PRESSURE (id=29) + NAMED_VALUE_FLOAT (id=251)
         if self.last_atmo is not None and self.last_atmo.valid:
-            self._send_mav(
-                29,
-                struct.pack("<Iffh", t_ms, float(self.last_atmo.pressure_hpa), 0.0, int(self.last_atmo.temperature_c * 100.0)),
-            )
-            for key, val in (
-                (b"temp_c\x00\x00\x00\x00", float(self.last_atmo.temperature_c)),
-                (b"hum_pct\x00\x00\x00", float(self.last_atmo.humidity_pct)),
-                (b"press_hpa\x00", float(self.last_atmo.pressure_hpa)),
+            if 200.0 <= float(self.last_atmo.pressure_hpa) <= 1200.0:
+                self._send_mav(
+                    29,
+                    struct.pack("<Iffh", t_ms, float(self.last_atmo.pressure_hpa), 0.0, int(self.last_atmo.temperature_c * 100.0)),
+                )
+            atmo_pairs = [
                 (b"agl_ft\x00\x00\x00\x00", float(agl * 3.28084)),
-            ):
+            ]
+            if -60.0 <= float(self.last_atmo.temperature_c) <= 100.0:
+                atmo_pairs.append((b"temp_c\x00\x00\x00\x00", float(self.last_atmo.temperature_c)))
+            if 200.0 <= float(self.last_atmo.pressure_hpa) <= 1200.0:
+                atmo_pairs.append((b"press_hpa\x00", float(self.last_atmo.pressure_hpa)))
+            if 0.0 <= float(self.last_atmo.humidity_pct) <= 100.0:
+                atmo_pairs.append((b"hum_pct\x00\x00\x00", float(self.last_atmo.humidity_pct)))
+            for key, val in atmo_pairs:
                 self._send_mav(251, struct.pack("<If10s", t_ms, val, key))
 
         # Airborne esp32-kill-rx LoRa telemetry -> NAMED_VALUE_FLOAT (id=251)

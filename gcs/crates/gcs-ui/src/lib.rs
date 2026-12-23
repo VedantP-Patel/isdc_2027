@@ -214,6 +214,8 @@ pub struct HudSnapshot {
     pub telem_history: Vec<TelemetrySample>,
     pub edge_mode_b: bool,
     pub wind: WindState,
+    pub baro1_press_temp: Option<(f32, f32)>,
+    pub baro2_press_temp: Option<(f32, f32)>,
     pub r_int_ohm: f32,
     pub link_latency_ms: f32,
     pub rangefinder_m: f32,
@@ -784,6 +786,9 @@ impl eframe::App for GcsApp {
                 "gps_lon": snap.telemetry.gps_lon,
                 "agl_ft": snap.telemetry.agl_ft,
                 "yaw_deg": snap.telemetry.yaw_rad.to_degrees(),
+                "esp_temp_c": snap.telemetry.esp_temp_c,
+                "esp_pressure_hpa": snap.telemetry.esp_pressure_hpa,
+                "esp_humidity_pct": snap.telemetry.esp_humidity_pct,
                 "detections": snap.detections.boxes.len(),
             });
             let path = snap_dir.join(format!("snap_{ts_ms}.json"));
