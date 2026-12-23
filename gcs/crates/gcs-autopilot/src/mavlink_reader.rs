@@ -379,6 +379,10 @@ pub struct MavlinkUdpReader {
     last_fc_hb_at: Option<Instant>,
     last_udp_rx_at: Option<Instant>,
     last_stream_rx_at: Option<Instant>,
+    last_named_agl_at: Option<Instant>,
+    last_rangefinder_at: Option<Instant>,
+    last_rel_alt_at: Option<Instant>,
+    vfr_alt_datum_m: Option<f32>,
     pending_mission: Vec<(f64, f64, f32)>,
     mission_upload_active: bool,
     pub last_peer: Option<SocketAddr>,
@@ -476,6 +480,10 @@ impl MavlinkUdpReader {
             last_fc_hb_at: None,
             last_udp_rx_at: None,
             last_stream_rx_at: None,
+            last_named_agl_at: None,
+            last_rangefinder_at: None,
+            last_rel_alt_at: None,
+            vfr_alt_datum_m: None,
             pending_mission: Vec::new(),
             mission_upload_active: false,
             last_peer: None,
@@ -938,7 +946,18 @@ impl MavlinkUdpReader {
             }
             MavMessage::VFR_HUD(hud) => {
                 telem.vx_mps = hud.groundspeed;
-                telem.agl_ft = hud.alt * 3.28084;
+                let has_better_agl = self.last_named_agl_at.map(|t| t.elapsed().as_secs_f32() < 2.0).unwrap_or(false)
+                    || self.last_rangefinder_at.map(|t| t.elapsed().as_secs_f32() < 2.0).unwrap_or(false)
+                    || self.last_rel_alt_at.map(|t| t.elapsed().as_secs_f32() < 2.5).unwrap_or(false);
+                if !has_better_agl && hud.alt.is_finite() {
+                    let rel_m = if hud.alt.abs() > 25.0 {
+                        let datum = *self.vfr_alt_datum_m.get_or_insert(hud.alt);
+                        (hud.alt - datum).max(0.0)
+                    } else {
+                        hud.alt.max(0.0)
+                    };
+                    telem.agl_ft = rel_m * 3.28084;
+                }
                 self.record_msg_stat(
                     "VFR_HUD",
                     hdr.system_id,
@@ -953,7 +972,12 @@ impl MavlinkUdpReader {
                     telem.gps_lat = lat;
                     telem.gps_lon = lon;
                 }
-                telem.agl_ft = (gp.relative_alt as f32 / 1000.0) * 3.28084;
+                self.last_rel_alt_at = Some(Instant::now());
+                let has_lidar_agl = self.last_named_agl_at.map(|t| t.elapsed().as_secs_f32() < 1.5).unwrap_or(false)
+                    || self.last_rangefinder_at.map(|t| t.elapsed().as_secs_f32() < 1.5).unwrap_or(false);
+                if !has_lidar_agl {
+                    telem.agl_ft = (gp.relative_alt as f32 / 1000.0).max(0.0) * 3.28084;
+                }
                 self.record_msg_stat(
                     "GLOBAL_POSITION_INT",
                     hdr.system_id,
@@ -1092,10 +1116,15 @@ impl MavlinkUdpReader {
                 );
             }
             MavMessage::RANGEFINDER(rf) => {
-                let tilt = telem.roll_rad.cos() * telem.pitch_rad.cos();
-                self.rangefinder_m = (rf.distance * tilt).max(0.0);
-                if self.rangefinder_m > 0.05 {
-                    telem.agl_ft = self.rangefinder_m * 3.28084;
+                let tilt = (telem.roll_rad.cos() * telem.pitch_rad.cos()).max(0.2);
+                let corr = rf.distance * tilt;
+                if rf.distance.is_finite() && rf.distance > 0.05 && corr < 40.0 {
+                    self.rangefinder_m = corr;
+                    self.last_rangefinder_at = Some(Instant::now());
+                    let has_named = self.last_named_agl_at.map(|t| t.elapsed().as_secs_f32() < 1.5).unwrap_or(false);
+                    if !has_named {
+                        telem.agl_ft = self.rangefinder_m * 3.28084;
+                    }
                 }
                 self.record_msg_stat(
                     "RANGEFINDER",
@@ -1138,7 +1167,10 @@ impl MavlinkUdpReader {
                     "temp_c" => telem.esp_temp_c = Some(nv.value),
                     "hum_pct" => telem.esp_humidity_pct = Some(nv.value),
                     "press_hpa" => telem.esp_pressure_hpa = Some(nv.value),
-                    "agl_ft" => telem.agl_ft = nv.value,
+                    "agl_ft" if nv.value.is_finite() => {
+                        self.last_named_agl_at = Some(Instant::now());
+                        telem.agl_ft = nv.value.max(0.0);
+                    }
                     _ => {}
                 }
                 self.record_msg_stat(
@@ -1701,5 +1733,39 @@ mod tests {
         assert_eq!(reader.radio_health.txbuf_pct, 88);
         assert!(!is_valid_gps_coord(0.0, 0.0));
         assert!(is_valid_gps_coord(12.8231, 77.5102));
+    }
+
+    #[test]
+    fn altitude_sources_do_not_fight_between_vfr_hud_and_global_position() {
+        let mut reader = MavlinkUdpReader::bind(0);
+        let mut telem = NormalizedTelemetry::default();
+        let hdr = mavlink::MavHeader { system_id: 1, component_id: 1, sequence: 1 };
+
+        // Simulated real Pixhawk indoors: GLOBAL_POSITION_INT.relative_alt = 0.25m (~0.82 ft),
+        // while VFR_HUD.alt = 5.10m (~16.73 ft baro offset). VFR_HUD must NOT overwrite relative_alt!
+        let gp = MavMessage::GLOBAL_POSITION_INT(mavlink::ardupilotmega::GLOBAL_POSITION_INT_DATA {
+            time_boot_ms: 100,
+            lat: 0,
+            lon: 0,
+            alt: 900_000,
+            relative_alt: 250,
+            vx: 0,
+            vy: 0,
+            vz: 0,
+            hdg: 0,
+        });
+        reader.handle_decoded_msg(2, hdr, gp, ActiveReplyPath::Serial, &mut telem);
+        assert!((telem.agl_ft - 0.8202).abs() < 0.05);
+
+        let vfr = MavMessage::VFR_HUD(mavlink::ardupilotmega::VFR_HUD_DATA {
+            airspeed: 0.0,
+            groundspeed: 0.0,
+            alt: 5.10,
+            climb: 0.0,
+            heading: 338,
+            throttle: 0,
+        });
+        reader.handle_decoded_msg(2, hdr, vfr, ActiveReplyPath::Serial, &mut telem);
+        assert!((telem.agl_ft - 0.8202).abs() < 0.05);
     }
 }
