@@ -22,9 +22,12 @@
 #include "nav_msgs/msg/odometry.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/battery_state.hpp"
+#include "sensor_msgs/msg/nav_sat_fix.hpp"
 #include "std_msgs/msg/bool.hpp"
 #include "std_msgs/msg/u_int8.hpp"
 #if __has_include(<mavros_msgs/srv/command_long.hpp>)
+#include <mavros_msgs/msg/state.hpp>
+#include <mavros_msgs/msg/waypoint_list.hpp>
 #include <mavros_msgs/srv/command_long.hpp>
 #define HAS_MAVROS_MSGS 1
 #else
@@ -65,6 +68,7 @@ public:
     cfg.drop_center_tol_m = std::clamp(this->declare_parameter("drop_center_tol_m", 0.06), 0.03, 0.20);
     cfg.drop_max_vel_mps = std::clamp(this->declare_parameter("drop_max_vel_mps", 0.14), 0.05, 0.50);
     cfg.drop_hold_sec = std::clamp(this->declare_parameter("drop_hold_sec", 0.6), 0.2, 3.0);
+    cfg.wind_feedforward_gain = std::clamp(this->declare_parameter("wind_feedforward_gain", 0.95), 0.0, 1.0);
     cfg.wind_drag_coeff = std::clamp(this->declare_parameter("wind_drag_coeff", 0.18), 0.0, 1.0);
     cfg.dropper_offset_x_m = this->declare_parameter("dropper_offset_x_m", 0.0);
     cfg.dropper_offset_y_m = this->declare_parameter("dropper_offset_y_m", 0.0);
@@ -74,6 +78,8 @@ public:
     cfg.boundary_margin_m = std::clamp(this->declare_parameter("boundary_margin_m", 1.5), 0.0, 5.0);
     cfg.visit_drop_ring = this->declare_parameter("visit_drop_ring", true);
     cfg.search_polygon_xy = this->declare_parameter("search_polygon_xy", std::vector<double>{});
+    cfg_cached_ = cfg;
+    use_mavros_state_guard_ = this->declare_parameter("use_mavros_state_guard", false);
 
     fsm_.configure(cfg);
     cmd_msg_.header.frame_id = "base_link";
@@ -173,6 +179,17 @@ public:
             msg->points.size(), fsm_.waypointCount());
         }
       });
+    gps_sub_ = this->create_subscription<sensor_msgs::msg::NavSatFix>(
+      "/drone/gps_wgs84", sensor_qos,
+      [this](const sensor_msgs::msg::NavSatFix::SharedPtr msg) {
+        if (!has_home_latlon_ && std::isfinite(msg->latitude) && std::isfinite(msg->longitude) &&
+            std::abs(msg->latitude) > 1.0)
+        {
+          home_lat_ = msg->latitude;
+          home_lon_ = msg->longitude;
+          has_home_latlon_ = true;
+        }
+      });
 
     cmd_pub_ = this->create_publisher<geometry_msgs::msg::TwistStamped>("/cmd_vel", 10);
     status_pub_ = this->create_publisher<drone_interfaces::msg::IsdcMissionStatus>("/science/mission_status", 10);
@@ -180,6 +197,41 @@ public:
     deploy_pub_ = this->create_publisher<std_msgs::msg::Bool>("/science/deploy_payload", 10);
     still_pub_ = this->create_publisher<std_msgs::msg::Bool>("/science/capture_still", 10);
 #if HAS_MAVROS_MSGS
+    mavros_state_sub_ = this->create_subscription<mavros_msgs::msg::State>(
+      "/mavros/state", 10,
+      [this](const mavros_msgs::msg::State::SharedPtr msg) {
+        mavros_connected_ = msg->connected;
+        mavros_armed_ = msg->armed;
+        mavros_guided_ = (msg->mode == "GUIDED");
+        has_mavros_state_ = true;
+      });
+    mavros_wp_sub_ = this->create_subscription<mavros_msgs::msg::WaypointList>(
+      "/mavros/mission/waypoints", 10,
+      [this](const mavros_msgs::msg::WaypointList::SharedPtr msg) {
+        if (!has_home_latlon_ || msg->waypoints.size() < 3) {
+          return;
+        }
+        std::vector<double> xy;
+        xy.reserve(msg->waypoints.size() * 2);
+        const double cos_lat = std::cos(home_lat_ * (mars_autonomy::core::kPi / 180.0));
+        for (size_t i = 0; i < msg->waypoints.size(); ++i) {
+          const auto & wp = msg->waypoints[i];
+          if (i == 0 && msg->waypoints.size() >= 4 && std::abs(wp.x_lat - home_lat_) < 0.0001 &&
+              std::abs(wp.y_long - home_lon_) < 0.0001)
+          {
+            continue;  // Skip ArduPilot seq=0 home slot if >=3 polygon points follow
+          }
+          if (std::abs(wp.x_lat) > 1.0) {
+            xy.push_back((wp.y_long - home_lon_) * 111111.0 * cos_lat);
+            xy.push_back((wp.x_lat - home_lat_) * 111111.0);
+          }
+        }
+        if (fsm_.updateSearchPolygon(xy)) {
+          RCLCPP_INFO(
+            this->get_logger(), "Updated search polygon from MAVROS mission (%zu pts -> %zu wps)",
+            xy.size() / 2, fsm_.waypointCount());
+        }
+      });
     if (use_mavros_servo_) {
       servo_client_ = this->create_client<mavros_msgs::srv::CommandLong>("/mavros/cmd/command");
     }
@@ -199,6 +251,26 @@ private:
       return;
     }
     const rclcpp::Time now = this->now();
+#if HAS_MAVROS_MSGS
+    if (use_mavros_state_guard_ && has_mavros_state_) {
+      if (!mavros_armed_) {
+        if (last_phase_ != mars_autonomy::core::MissionPhase::TAKEOFF) {
+          fsm_.configure(cfg_cached_);
+          last_phase_ = mars_autonomy::core::MissionPhase::TAKEOFF;
+          prev_payload_released_ = false;
+          servo_retries_left_ = 0;
+        }
+      }
+      if (!mavros_connected_ || !mavros_armed_ || !mavros_guided_) {
+        status_msg_.stamp = now;
+        status_msg_.autonomy_mode = "PILOT_OVERRIDE_HOLD";
+        status_msg_.phase = fsm_.phase() == mars_autonomy::core::MissionPhase::TAKEOFF ? "TAKEOFF" : "PAUSED";
+        status_msg_.status_text = !mavros_connected_ ? "MAVROS_OFFLINE" : (!mavros_armed_ ? "DISARMED" : "NON_GUIDED_HOLD");
+        status_pub_->publish(status_msg_);
+        return;
+      }
+    }
+#endif
     // Prefer Pixhawk 6C Mini EKF3 wind when fresh; otherwise use lightweight Pi fallback
     double wind_vx = 0.0;
     double wind_vy = 0.0;
@@ -261,19 +333,31 @@ private:
       std_msgs::msg::Bool b;
       b.data = true;
       deploy_pub_->publish(b);
-#if HAS_MAVROS_MSGS
-      if (use_mavros_servo_ && servo_client_ && servo_client_->service_is_ready()) {
-        auto req = std::make_shared<mavros_msgs::srv::CommandLong::Request>();
-        req->command = 183;  // MAV_CMD_DO_SET_SERVO
-        req->param1 = servo_channel_;
-        req->param2 = servo_open_pwm_;
-        servo_client_->async_send_request(req);
-      }
-#endif
+      servo_retries_left_ = 3;
+      last_servo_try_sec_ = -10.0;
       RCLCPP_INFO(
         this->get_logger(), "Payload released! (agl=%.2fm, est_wind=(%.2f, %.2f)m/s)",
         out.agl_m, wind_vx, wind_vy);
     }
+#if HAS_MAVROS_MSGS
+    if (use_mavros_servo_ && servo_retries_left_ > 0 && (now.seconds() - last_servo_try_sec_) >= 0.20) {
+      if (servo_client_ && servo_client_->service_is_ready()) {
+        --servo_retries_left_;
+        last_servo_try_sec_ = now.seconds();
+        auto req = std::make_shared<mavros_msgs::srv::CommandLong::Request>();
+        req->command = 183;  // MAV_CMD_DO_SET_SERVO
+        req->param1 = servo_channel_;
+        req->param2 = servo_open_pwm_;
+        servo_client_->async_send_request(
+          req,
+          [this](rclcpp::Client<mavros_msgs::srv::CommandLong>::SharedFuture fut) {
+            if (fut.valid() && fut.get()->success) {
+              servo_retries_left_ = 0;
+            }
+          });
+      }
+    }
+#endif
     prev_payload_released_ = out.payload_released;
 
     status_msg_.stamp = now;
@@ -309,18 +393,22 @@ private:
   rclcpp::Subscription<drone_interfaces::msg::FlowStatus>::SharedPtr flow_sub_;
   rclcpp::Subscription<sensor_msgs::msg::BatteryState>::SharedPtr batt_sub_;
   rclcpp::Subscription<geometry_msgs::msg::Polygon>::SharedPtr poly_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::NavSatFix>::SharedPtr gps_sub_;
   rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr cmd_pub_;
   rclcpp::Publisher<drone_interfaces::msg::IsdcMissionStatus>::SharedPtr status_pub_;
   rclcpp::Publisher<std_msgs::msg::UInt8>::SharedPtr vision_mode_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr deploy_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr still_pub_;
 #if HAS_MAVROS_MSGS
+  rclcpp::Subscription<mavros_msgs::msg::State>::SharedPtr mavros_state_sub_;
+  rclcpp::Subscription<mavros_msgs::msg::WaypointList>::SharedPtr mavros_wp_sub_;
   rclcpp::Client<mavros_msgs::srv::CommandLong>::SharedPtr servo_client_;
 #endif
   rclcpp::TimerBase::SharedPtr timer_;
 
   mars_autonomy::core::HomeDatumEstimator home_datum_{8};
   mars_autonomy::core::WindEstimator wind_est_{1.2, 12.0};
+  mars_autonomy::core::MissionConfig cfg_cached_{};
   mars_autonomy::core::MissionControllerFsm fsm_{};
   mars_autonomy::core::MissionPhase last_phase_ = mars_autonomy::core::MissionPhase::TAKEOFF;
 
@@ -363,6 +451,16 @@ private:
   bool has_odom_ = false;
   bool prev_payload_released_ = false;
   bool auto_execute_ = false;
+  bool use_mavros_state_guard_ = false;
+  bool has_mavros_state_ = false;
+  bool mavros_connected_ = false;
+  bool mavros_armed_ = false;
+  bool mavros_guided_ = false;
+  bool has_home_latlon_ = false;
+  double home_lat_ = 12.8231;
+  double home_lon_ = 77.5102;
+  int servo_retries_left_ = 0;
+  double last_servo_try_sec_ = -10.0;
 };
 
 int main(int argc, char ** argv)

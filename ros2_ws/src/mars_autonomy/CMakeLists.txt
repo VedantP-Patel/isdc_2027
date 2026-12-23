@@ -86,6 +86,7 @@ install(TARGETS
 )
 
 install(PROGRAMS
+  scripts/dual_camera_v4l2_node.py
   scripts/gcs_telemetry_bridge.py
   DESTINATION lib/${PROJECT_NAME}
 )

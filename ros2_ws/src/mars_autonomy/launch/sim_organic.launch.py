@@ -90,7 +90,7 @@ def _launch_setup(context, *args, **kwargs):
             output="screen",
         ),
         Node(
-            package="sim_testbed",
+            package="mars_autonomy",
             executable="gcs_telemetry_bridge.py",
             parameters=[{
                 "use_sim_time": True,

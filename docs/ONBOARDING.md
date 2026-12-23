@@ -54,14 +54,16 @@ flowchart LR
         CV --> OFLOW["obstacle_flow_ttc.hpp"]
     end
 
-    subgraph P4["4. Live ROS 2 Nodes (mars_autonomy/src/nodes)"]
+    subgraph P4["4. Live ROS 2 Nodes & Bridges (mars_autonomy)"]
         PERC["perception_node.cpp"]
         MISS["mission_node.cpp"]
         HOV["hover_safety_node.cpp"]
+        CAM["dual_camera_v4l2_node.py"]
+        BRG["gcs_telemetry_bridge.py"]
     end
 
     subgraph P5["5. Sim Testbed & GCS"]
-        SIM["sim_testbed<br/>generate_mars_world.py<br/>gcs_telemetry_bridge.py"]
+        SIM["sim_testbed<br/>generate_mars_world.py<br/>sim_twist_relay.cpp"]
         GCS["gcs/crates/<br/>gcs-protocol → gcs-autopilot → gcs-vision → gcs-ui → isdc-gcs"]
         FW["firmware/<br/>esp32-kill-tx / rx"]
     end
@@ -114,14 +116,14 @@ These headers have **zero ROS or Gazebo dependencies** and are all unit-tested o
 ### Phase 5 — Live ROS 2 Nodes, Launches & Tests (`ros2_ws/src/mars_autonomy/`)
 1. [`src/nodes/hover_safety_node.cpp`](../ros2_ws/src/mars_autonomy/src/nodes/hover_safety_node.cpp) — Simplest node (takeoff → hover → touchdown) to learn the ROS 2 node pattern.
 2. [`src/nodes/perception_node.cpp`](../ros2_ws/src/mars_autonomy/src/nodes/perception_node.cpp) — Dual-camera callbacks, phase-gated compute (`/science/vision_mode`), and world-frame tracking.
-3. [`src/nodes/mission_node.cpp`](../ros2_ws/src/mars_autonomy/src/nodes/mission_node.cpp) — Thin `20 Hz` loop feeding `MissionControllerFsm` and publishing `/cmd_vel`.
-4. `launch/sim_*.launch.py`, `launch/hardware.launch.py`, `config/mission_*.yaml`, and `test/test_*.cpp` — Sim/Pi launch wiring, parameters, and GTest suites.
+3. [`src/nodes/mission_node.cpp`](../ros2_ws/src/mars_autonomy/src/nodes/mission_node.cpp) — Thin `20 Hz` loop feeding `MissionControllerFsm`, MAVROS `/mavros/state` guard, and publishing `/cmd_vel`.
+4. [`scripts/dual_camera_v4l2_node.py`](../ros2_ws/src/mars_autonomy/scripts/dual_camera_v4l2_node.py) & [`scripts/gcs_telemetry_bridge.py`](../ros2_ws/src/mars_autonomy/scripts/gcs_telemetry_bridge.py) — Lightweight RPi 5 V4L2 camera publisher + unified MAVLink/UDP/LoRa telemetry bridge.
+5. `launch/sim_*.launch.py`, `launch/hardware.launch.py`, `config/mission_*.yaml`, and `test/test_*.cpp` — Sim/Pi launch wiring, parameters, and GTest suites.
 
 ### Phase 6 — Simulation Testbed (`ros2_ws/src/sim_testbed/`)
 1. [`scripts/generate_mars_world.py`](../ros2_ws/src/sim_testbed/scripts/generate_mars_world.py) — Procedural `.stl` organic terrain + tilted rocks + non-square polygon world generator.
 2. [`src/sim_twist_relay.cpp`](../ros2_ws/src/sim_testbed/src/sim_twist_relay.cpp) — Bridges `TwistStamped /cmd_vel` to Gazebo `Twist /gz_cmd_vel` with configurable wind disturbance.
 3. [`scripts/sim_payload_dropper.py`](../ros2_ws/src/sim_testbed/scripts/sim_payload_dropper.py) — Spawns `aa_battery_payload` in Gazebo on `/science/deploy_payload` and publishes `/science/drop_error_m`.
-4. [`scripts/gcs_telemetry_bridge.py`](../ros2_ws/src/sim_testbed/scripts/gcs_telemetry_bridge.py) — Streams MAVLink v2 (`:14550`), chunked JPEG cameras (`:5600`, `:5601`), and triggers post-flight HTML/MD/JSON report export.
 
 ### Phase 7 — Ground Control Station (`gcs/`)
 1. `gcs/crates/gcs-protocol/src/lib.rs` — Wire structs (`NormalizedTelemetry`, `DetectionBoxSet`, `LoraInterlockFrame`, `PowerProfile`).

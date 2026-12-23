@@ -27,6 +27,7 @@
 #include "opencv2/imgproc.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "sensor_msgs/msg/image.hpp"
+#include "sensor_msgs/msg/range.hpp"
 #include "std_msgs/msg/bool.hpp"
 #include "std_msgs/msg/u_int8.hpp"
 
@@ -98,6 +99,18 @@ public:
     front_sub_ = this->create_subscription<sensor_msgs::msg::Image>(
       "/camera/front/image_raw", cam_qos,
       std::bind(&PerceptionNode::frontCb, this, std::placeholders::_1));
+    range_sub_ = this->create_subscription<sensor_msgs::msg::Range>(
+      "/mavros/distance_sensor/rangefinder_pub",
+      rclcpp::QoS(rclcpp::KeepLast(5)).best_effort(),
+      [this](const sensor_msgs::msg::Range::SharedPtr msg) {
+        if (std::isfinite(msg->range) && msg->range >= std::max(0.08F, msg->min_range) &&
+            msg->range <= std::min(30.0F, msg->max_range > 0.5F ? msg->max_range : 30.0F))
+        {
+          range_agl_m_ = static_cast<double>(msg->range);
+          last_range_rx_ = this->now();
+          has_range_ = true;
+        }
+      });
 
     dets_pub_ = this->create_publisher<drone_interfaces::msg::Detections>("/science/detections", 10);
     marks_pub_ = this->create_publisher<drone_interfaces::msg::WorldObjects>("/science/discovered_marks", 10);
@@ -163,15 +176,26 @@ private:
   void publishTerrainStatus(const rclcpp::Time & stamp)
   {
     const double rel_z = home_datum_.relZ(odom_z_);
-    const double est_agl = std::max(0.0, rel_z - terrain_est_.terrainZ());
+    const bool range_fresh = has_range_ && ((stamp - last_range_rx_).seconds() < 1.0);
+    double terrain_z = terrain_est_.terrainZ();
+    double conf = terrain_est_.confidence();
+    if (range_fresh) {
+      const double tilt_cos = std::max(0.35, std::cos(roll_rad_) * std::cos(pitch_rad_));
+      const double lidar_agl = std::max(0.1, range_agl_m_ * tilt_cos);
+      const double lidar_terrain_z = rel_z - lidar_agl;
+      // Prefer physical rangefinder during low-speed hover or blend gently with PyrLK
+      terrain_z = (v_xy_ < 0.45) ? lidar_terrain_z : (0.5 * lidar_terrain_z + 0.5 * terrain_z);
+      conf = std::max(conf, 0.90);
+    }
+    const double est_agl = std::max(0.0, rel_z - terrain_z);
     terrain_msg_.header.stamp = stamp;
     terrain_msg_.agl_m = static_cast<float>(est_agl);
-    terrain_msg_.terrain_z_m = static_cast<float>(terrain_est_.terrainZ());
+    terrain_msg_.terrain_z_m = static_cast<float>(terrain_z);
     terrain_msg_.slope_pitch_rad = static_cast<float>(pitch_rad_);
     terrain_msg_.slope_roll_rad = static_cast<float>(roll_rad_);
     terrain_msg_.under_belly_clearance_m = static_cast<float>(est_agl);
     terrain_msg_.safe_to_land = (est_agl < 8.0);
-    terrain_msg_.confidence = static_cast<float>(terrain_est_.confidence());
+    terrain_msg_.confidence = static_cast<float>(conf);
     terrain_pub_->publish(terrain_msg_);
   }
 
@@ -221,13 +245,20 @@ private:
       cv::imwrite(path, bgr);
     }
 
+    const int src_w = src.cols;
+    const int src_h = src.rows;
+    const int step_x = std::max(1, src_w / kWorkW);
+    const int step_y = std::max(1, src_h / kWorkH);
+    const int px_stride = step_x * 3;
     for (int y = 0; y < kWorkH; ++y) {
-      const uint8_t * srow = src.ptr<uint8_t>(y * 2);
+      const int sy = std::min(src_h - 1, (y * src_h) / kWorkH);
+      const uint8_t * srow = src.ptr<uint8_t>(sy);
       uint8_t * grow = down_gray_.ptr<uint8_t>(y);
       uint8_t * mrow = down_mask_.ptr<uint8_t>(y);
       uint8_t * rrow = down_ring_mask_.ptr<uint8_t>(y);
       for (int x = 0; x < kWorkW; ++x) {
-        const uint8_t * px = srow + x * 6;
+        const uint8_t * px = srow + std::min(src_w - 1, (x * src_w) / kWorkW) * 3;
+        (void)px_stride;
         const int r = px[r_i];
         const int g = px[1];
         const int b = px[b_i];
@@ -249,12 +280,14 @@ private:
       return;
     }
 
-    const double est_agl = std::max(0.45, home_datum_.relZ(odom_z_) - terrain_est_.terrainZ());
+    const double est_agl = (has_range_ && (stamp - last_range_rx_).seconds() < 1.0)
+      ? std::max(0.25, range_agl_m_)
+      : std::max(0.45, home_datum_.relZ(odom_z_) - terrain_est_.terrainZ());
     const double fx320 = static_cast<double>(kWorkW) / (2.0 * std::tan(kHfovRad * 0.5));
     dets_msg_.detections.clear();
-    extractDownComponents(down_mask_, target_kind, est_agl, fx320, stamp, true);
+    extractDownComponents(down_mask_, target_kind, est_agl, fx320, src_w, src_h, stamp, true);
     if (search_dual) {
-      extractDownComponents(down_ring_mask_, MarkerKind::DropRing, est_agl, fx320, stamp, false);
+      extractDownComponents(down_ring_mask_, MarkerKind::DropRing, est_agl, fx320, src_w, src_h, stamp, false);
     }
 
     dets_pub_->publish(dets_msg_);
@@ -263,7 +296,7 @@ private:
 
   void extractDownComponents(
     cv::Mat & mask, MarkerKind kind, double est_agl, double fx320,
-    const rclcpp::Time & stamp, bool append_dets)
+    int src_w, int src_h, const rclcpp::Time & stamp, bool append_dets)
   {
     cv::morphologyEx(mask, mask, cv::MORPH_CLOSE, morph_kernel_);
     const int n_cc = cv::connectedComponentsWithStats(mask, cc_labels_, cc_stats_, cc_centroids_, 8, CV_32S);
@@ -293,12 +326,12 @@ private:
         d.id = i;
         d.label = lbl_str;
         d.confidence = 0.95F;
-        d.x = cc_stats_.at<int>(i, cv::CC_STAT_LEFT) * 2;
-        d.y = cc_stats_.at<int>(i, cv::CC_STAT_TOP) * 2;
-        d.width = bw * 2;
-        d.height = bh * 2;
-        d.center_x = static_cast<float>(cx_320 * 2.0);
-        d.center_y = static_cast<float>(cy_320 * 2.0);
+        d.x = (cc_stats_.at<int>(i, cv::CC_STAT_LEFT) * src_w) / kWorkW;
+        d.y = (cc_stats_.at<int>(i, cv::CC_STAT_TOP) * src_h) / kWorkH;
+        d.width = (bw * src_w) / kWorkW;
+        d.height = (bh * src_h) / kWorkH;
+        d.center_x = static_cast<float>((cx_320 * src_w) / static_cast<double>(kWorkW));
+        d.center_y = static_cast<float>((cy_320 * src_h) / static_cast<double>(kWorkH));
         d.stamp = stamp;
         dets_msg_.detections.push_back(d);
       }
@@ -329,12 +362,15 @@ private:
     const int r_i = is_rgb ? 0 : 2;
     const int b_i = is_rgb ? 2 : 0;
 
+    const int fsrc_w = src.cols;
+    const int fsrc_h = src.rows;
     // 1. Center horizon band grayscale for 3-sector TTC obstacle looming
     for (int y = 0; y < kFrontBandH; ++y) {
-      const uint8_t * srow = src.ptr<uint8_t>(kFrontBandStartSrc + y * 2);
+      const int sy = std::min(fsrc_h - 1, ((kFrontBandStartSrc + y * 2) * fsrc_h) / 480);
+      const uint8_t * srow = src.ptr<uint8_t>(sy);
       uint8_t * grow = front_band_gray_.ptr<uint8_t>(y);
       for (int x = 0; x < kWorkW; ++x) {
-        const uint8_t * px = srow + x * 6;
+        const uint8_t * px = srow + std::min(fsrc_w - 1, (x * fsrc_w) / kWorkW) * 3;
         grow[x] = static_cast<uint8_t>((px[r_i] * 77 + px[1] * 150 + px[b_i] * 29) >> 8);
       }
     }
@@ -354,10 +390,11 @@ private:
     const MarkerKind target_kind =
       (vision_mode_ == VISION_SEARCH_RING) ? MarkerKind::DropRing : MarkerKind::Cone;
     for (int y = 0; y < kFrontRoiH; ++y) {
-      const uint8_t * srow = src.ptr<uint8_t>(kFrontStartRowSrc + y * 2);
+      const int sy = std::min(fsrc_h - 1, ((kFrontStartRowSrc + y * 2) * fsrc_h) / 480);
+      const uint8_t * srow = src.ptr<uint8_t>(sy);
       uint8_t * mrow = front_mask_.ptr<uint8_t>(y);
       for (int x = 0; x < kWorkW; ++x) {
-        const uint8_t * px = srow + x * 6;
+        const uint8_t * px = srow + std::min(fsrc_w - 1, (x * fsrc_w) / kWorkW) * 3;
         mrow[x] = mars_autonomy::vision::matchPixel(
                     px[r_i], px[1], px[b_i], target_kind, thresh_) ? 255 : 0;
       }
@@ -393,6 +430,7 @@ private:
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr still_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr down_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr front_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::Range>::SharedPtr range_sub_;
   rclcpp::Publisher<drone_interfaces::msg::Detections>::SharedPtr dets_pub_;
   rclcpp::Publisher<drone_interfaces::msg::WorldObjects>::SharedPtr marks_pub_;
   rclcpp::Publisher<drone_interfaces::msg::TerrainStatus>::SharedPtr terrain_pub_;
@@ -431,6 +469,9 @@ private:
   double v_xy_ = 0.0;
   double v_fwd_ = 0.0;
   double yaw_rate_ = 0.0;
+  double range_agl_m_ = 0.0;
+  bool has_range_ = false;
+  rclcpp::Time last_range_rx_{0, 0, RCL_ROS_TIME};
   bool has_odom_ = false;
   bool has_last_down_ = false;
   bool has_last_front_ = false;

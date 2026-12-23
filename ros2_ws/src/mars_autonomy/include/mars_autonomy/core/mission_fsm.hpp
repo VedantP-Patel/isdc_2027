@@ -57,6 +57,7 @@ struct MissionConfig
   double drop_center_tol_m = 0.06;
   double drop_max_vel_mps = 0.14;
   double drop_hold_sec = 0.6;
+  double wind_feedforward_gain = 0.95;  // 0.95 for Gazebo kinematic relay; 0.0 for ArduCopter GUIDED velocity loop
   double wind_drag_coeff = 0.18;
   double dropper_offset_x_m = 0.0;
   double dropper_offset_y_m = 0.0;
@@ -145,7 +146,7 @@ public:
 
   bool updateSearchPolygon(const std::vector<double> & poly_xy)
   {
-    if (phase_ != MissionPhase::TAKEOFF || poly_xy.size() < 6) {
+    if ((phase_ != MissionPhase::TAKEOFF && phase_ != MissionPhase::SEARCH_SWEEP) || poly_xy.size() < 6) {
       return false;
     }
     cfg_.search_polygon_xy = poly_xy;
@@ -358,9 +359,11 @@ private:
     } else {
       vx_e = vy_n = yaw_rate = 0.0;
     }
-    // Wind-rejection feedforward using onboard/Pixhawk wind estimate
-    vx_e = std::clamp(vx_e - std::clamp(in.wind_vx_mps, -3.0, 3.0) * 0.95, -3.8, 3.8);
-    vy_n = std::clamp(vy_n - std::clamp(in.wind_vy_mps, -3.0, 3.0) * 0.95, -3.8, 3.8);
+    // Wind-rejection feedforward (kinematic testbeds only; 0.0 when FCU PSC tracks ground velocity)
+    if (cfg_.wind_feedforward_gain > 0.0) {
+      vx_e = std::clamp(vx_e - std::clamp(in.wind_vx_mps, -3.0, 3.0) * cfg_.wind_feedforward_gain, -3.8, 3.8);
+      vy_n = std::clamp(vy_n - std::clamp(in.wind_vy_mps, -3.0, 3.0) * cfg_.wind_feedforward_gain, -3.8, 3.8);
+    }
   }
 
   void stepTakeoff(const MissionInputs & in, double & vz)
@@ -483,8 +486,10 @@ private:
       vx_e = (dx / d) * spd;
       vy_n = (dy / d) * spd;
     }
-    vx_e = std::clamp(vx_e - std::clamp(in.wind_vx_mps, -3.0, 3.0) * 0.95, -3.0, 3.0);
-    vy_n = std::clamp(vy_n - std::clamp(in.wind_vy_mps, -3.0, 3.0) * 0.95, -3.0, 3.0);
+    if (cfg_.wind_feedforward_gain > 0.0) {
+      vx_e = std::clamp(vx_e - std::clamp(in.wind_vx_mps, -3.0, 3.0) * cfg_.wind_feedforward_gain, -3.0, 3.0);
+      vy_n = std::clamp(vy_n - std::clamp(in.wind_vy_mps, -3.0, 3.0) * cfg_.wind_feedforward_gain, -3.0, 3.0);
+    }
     vz = std::clamp((sample_target_z_ - in.odom_z) * 0.90, -0.55, 0.90);
     if (!sample_reached_ && std::abs(in.odom_z - sample_target_z_) < 0.25) {
       sample_reached_ = true;
@@ -646,9 +651,9 @@ private:
     const MissionInputs & in, double agl_m, double & vx_e, double & vy_n, double & vz)
   {
     vx_e = std::clamp((target_x_ - in.odom_x) * 0.6, -0.4, 0.4) -
-           std::clamp(in.wind_vx_mps, -2.5, 2.5) * 0.95;
+           std::clamp(in.wind_vx_mps, -2.5, 2.5) * cfg_.wind_feedforward_gain;
     vy_n = std::clamp((target_y_ - in.odom_y) * 0.6, -0.4, 0.4) -
-           std::clamp(in.wind_vy_mps, -2.5, 2.5) * 0.95;
+           std::clamp(in.wind_vy_mps, -2.5, 2.5) * cfg_.wind_feedforward_gain;
     vz = -0.55;
     const double land_agl =
       (std::hypot(in.odom_x, in.odom_y) < 1.5) ? std::min(agl_m, in.odom_z - in.home_z) : agl_m;

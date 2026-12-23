@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Unified UDP MAVLink v2 + ISDC Chunked Dual-Cam + Post-Flight Report Exporter Bridge."""
 
+import glob
 import json
 import math
 import os
+import select
 import socket
 import struct
 import sys
+import termios
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -138,6 +141,8 @@ class IsdcGcsBridge(Node):
         default_ev = os.path.join(_REPO_ROOT, "evidence_out") if _REPO_ROOT else os.path.expanduser("~/isdc_evidence_out")
         self.declare_parameter("evidence_dir", default_ev)
         self.declare_parameter("auto_execute", False)
+        self.declare_parameter("lora_rx_port", "auto")
+        self.declare_parameter("exclude_serial_port", "")
 
         raw_host = str(self.get_parameter("gcs_host").value).strip()
         self.auto_discover_gcs = raw_host.lower() in ("auto", "")
@@ -216,6 +221,15 @@ class IsdcGcsBridge(Node):
         self.last_status: Optional[IsdcMissionStatus] = None
         self.last_phase = ""
         self.armed = False
+        self.cam2_w = 640.0
+        self.cam2_h = 480.0
+        self.lora_rx_req = str(self.get_parameter("lora_rx_port").value).strip()
+        self.exclude_serial_port = str(self.get_parameter("exclude_serial_port").value).strip()
+        self.lora_fd: Optional[int] = None
+        self.lora_buf = bytearray()
+        self.lora_last_scan = 0.0
+        self.lora_rx_state: Optional[Tuple[float, float, float, float]] = None  # (rssi, snr, freq, kill_val)
+        self.lora_rx_at = 0.0
 
         # Incoming mission handshake state
         self.incoming_mission_count = 0
@@ -348,7 +362,7 @@ class IsdcGcsBridge(Node):
             return
         boxes = []
         cands = []
-        img_w, img_h = 640.0, 480.0
+        img_w, img_h = self.cam2_w, self.cam2_h
         for d in msg.detections:
             x1 = max(0.0, min(1.0, float(d.x) / img_w))
             y1 = max(0.0, min(1.0, float(d.y) / img_h))
@@ -379,14 +393,75 @@ class IsdcGcsBridge(Node):
                 "candidates": cands,
             })
 
+    def _poll_lora_rx_serial(self) -> None:
+        if self.lora_rx_req.lower() in ("none", "off", "false"):
+            return
+        now = time.monotonic()
+        if self.lora_fd is None and (now - self.lora_last_scan) >= 3.0:
+            self.lora_last_scan = now
+            cands = (
+                [self.lora_rx_req]
+                if self.lora_rx_req.startswith("/")
+                else sorted(glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyUSB*"))
+            )
+            for dev in cands:
+                if self.exclude_serial_port and os.path.realpath(dev) == os.path.realpath(self.exclude_serial_port):
+                    continue
+                try:
+                    fd = os.open(dev, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+                    attrs = termios.tcgetattr(fd)
+                    attrs[0] = attrs[1] = attrs[3] = 0
+                    attrs[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+                    attrs[4] = attrs[5] = termios.B115200
+                    termios.tcsetattr(fd, termios.TCSANOW, attrs)
+                    self.lora_fd = fd
+                    self.lora_buf.clear()
+                    break
+                except OSError:
+                    pass
+        if self.lora_fd is None:
+            return
+        try:
+            r, _, _ = select.select([self.lora_fd], [], [], 0.0)
+            if self.lora_fd in r:
+                chunk = os.read(self.lora_fd, 512)
+                if not chunk:
+                    raise OSError("EOF")
+                self.lora_buf.extend(chunk)
+                if len(self.lora_buf) > 4096:
+                    del self.lora_buf[:-1024]
+                while b"\n" in self.lora_buf:
+                    idx = self.lora_buf.index(b"\n")
+                    line = bytes(self.lora_buf[:idx]).decode("utf-8", errors="ignore").strip()
+                    del self.lora_buf[:idx + 1]
+                    if line.startswith("{") and "kill_switch_state" in line:
+                        obj = json.loads(line)
+                        st = str(obj.get("kill_switch_state", "UNKNOWN")).upper()
+                        k_val = 1.0 if "TRIGGER" in st else (0.5 if "ARMED" in st else 0.0)
+                        self.lora_rx_state = (
+                            float(obj.get("lora_rssi", -127.0)),
+                            float(obj.get("lora_snr", -20.0)),
+                            float(obj.get("freq_mhz", 865.2)),
+                            k_val,
+                        )
+                        self.lora_rx_at = now
+        except (OSError, ValueError):
+            try:
+                os.close(self.lora_fd)
+            except OSError:
+                pass
+            self.lora_fd = None
+
     def _stream_image(self, msg: Image, cam_id: int, port: int) -> None:
+        h, w = int(msg.height), int(msg.width)
+        if cam_id == 1 and w > 0 and h > 0:
+            self.cam2_w, self.cam2_h = float(w), float(h)
         if self.cam_fps > 0.0:
             now_mono = time.monotonic()
             if (now_mono - self.last_cam_tx.get(cam_id, 0.0)) < (1.0 / self.cam_fps):
                 return
             self.last_cam_tx[cam_id] = now_mono
         self.total_frames += 1
-        h, w = int(msg.height), int(msg.width)
         if h <= 0 or w <= 0:
             return
         arr = np.frombuffer(msg.data, dtype=np.uint8)
@@ -494,6 +569,7 @@ class IsdcGcsBridge(Node):
 
     def _mav_tx_and_rx_tick(self) -> None:
         self._poll_gcs_rx()
+        self._poll_lora_rx_serial()
         t_ms = self._boot_ms()
         agl = self.agl_m if self.agl_m > 0.05 else self.odom_z
 
@@ -545,6 +621,17 @@ class IsdcGcsBridge(Node):
                 (b"hum_pct\x00\x00\x00", float(self.last_atmo.humidity_pct)),
                 (b"press_hpa\x00", float(self.last_atmo.pressure_hpa)),
                 (b"agl_ft\x00\x00\x00\x00", float(agl * 3.28084)),
+            ):
+                self._send_mav(251, struct.pack("<If10s", t_ms, val, key))
+
+        # Airborne esp32-kill-rx LoRa telemetry -> NAMED_VALUE_FLOAT (id=251)
+        if self.lora_rx_state is not None and (time.monotonic() - self.lora_rx_at) < 5.0:
+            lrssi, lsnr, lfreq, lkill = self.lora_rx_state
+            for key, val in (
+                (b"lora_rssi\x00", lrssi),
+                (b"lora_snr\x00\x00", lsnr),
+                (b"lora_freq\x00", lfreq),
+                (b"lora_kill\x00", lkill),
             ):
                 self._send_mav(251, struct.pack("<If10s", t_ms, val, key))
 

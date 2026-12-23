@@ -6,7 +6,7 @@ use gcs_protocol::{DetectionBox, DetectionBoxSet, VideoChunkHeader, VIDEO_CHUNK_
 use serde::Deserialize;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
 #[derive(Clone, Debug, Deserialize)]
@@ -102,7 +102,6 @@ impl EdgeRpiLink {
         let last_peer = Arc::new(Mutex::new(None));
         let packets_rx = Arc::new(AtomicU64::new(0));
 
-        let f_ref = Arc::clone(&latest_frame);
         let b_ref = Arc::clone(&latest_boxes);
         let p_ref = Arc::clone(&last_peer);
         let c_ref = Arc::clone(&packets_rx);
@@ -113,12 +112,53 @@ impl EdgeRpiLink {
         if let Some(s) = sock {
             let _ = s.set_nonblocking(true);
             let _ = s.set_broadcast(true);
+            // Single-slot latest-JPEG mailbox decouples UDP socket draining from CPU JPEG decode
+            let pending_jpeg: Arc<(Mutex<Option<Vec<u8>>>, Condvar)> =
+                Arc::new((Mutex::new(None), Condvar::new()));
+            let f_dec = Arc::clone(&latest_frame);
+            let mail_dec = Arc::clone(&pending_jpeg);
+            std::thread::Builder::new()
+                .name(format!("isdc-edge-dec{cam_id}"))
+                .spawn(move || {
+                    let mut seq = 1u64;
+                    loop {
+                        let jpeg_opt = {
+                            let (lock, cv) = &*mail_dec;
+                            let Ok(mut guard) = lock.lock() else { break };
+                            while guard.is_none() {
+                                guard = match cv.wait(guard) {
+                                    Ok(g) => g,
+                                    Err(_) => return,
+                                };
+                            }
+                            guard.take()
+                        };
+                        if let Some(jpeg_bytes) = jpeg_opt {
+                            if let Ok(img) = image::load_from_memory(&jpeg_bytes) {
+                                let rgba = img.to_rgba8();
+                                let (w, h) = rgba.dimensions();
+                                seq += 1;
+                                if let Ok(mut fg) = f_dec.lock() {
+                                    *fg = Some(Arc::new(LiveFrame {
+                                        width: w,
+                                        height: h,
+                                        rgba: rgba.into_raw(),
+                                        seq,
+                                    }));
+                                }
+                            }
+                        }
+                    }
+                })
+                .ok();
+
+            let mail_rx = Arc::clone(&pending_jpeg);
             std::thread::Builder::new()
                 .name(format!("isdc-edge-cam{cam_id}-{bind_port}"))
                 .spawn(move || {
                     let mut buf = vec![0u8; 65536];
                     let mut assembler = ChunkAssembler::default();
-                    let mut seq = 1u64;
+                    let seq = 1u64;
                     loop {
                         match s.recv_from(&mut buf) {
                             Ok((len, peer)) => {
@@ -165,18 +205,10 @@ impl EdgeRpiLink {
                                             None
                                         };
                                     if let Some(jpeg_bytes) = maybe_jpeg {
-                                        if let Ok(img) = image::load_from_memory(&jpeg_bytes) {
-                                            let rgba = img.to_rgba8();
-                                            let (w, h) = rgba.dimensions();
-                                            seq += 1;
-                                            if let Ok(mut fg) = f_ref.lock() {
-                                                *fg = Some(Arc::new(LiveFrame {
-                                                    width: w,
-                                                    height: h,
-                                                    rgba: rgba.into_raw(),
-                                                    seq,
-                                                }));
-                                            }
+                                        let (lock, cv) = &*mail_rx;
+                                        if let Ok(mut guard) = lock.lock() {
+                                            *guard = Some(jpeg_bytes);
+                                            cv.notify_one();
                                         }
                                     }
                                 }

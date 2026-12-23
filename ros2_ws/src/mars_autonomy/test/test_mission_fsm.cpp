@@ -171,7 +171,8 @@ TEST(MissionFsmTest, BatteryLowRtlAndAvoidHysteresisAndPolygonUpdate)
   in.odom_z = 1.5 + cfg.search_agl_m;
   in.now_sec = 1.0;
   fsm.step(in);  // -> SEARCH_SWEEP
-  EXPECT_FALSE(fsm.updateSearchPolygon({-5.0, -5.0, 5.0, -5.0, 5.0, 5.0}));
+  // Dynamic SiK polygon upload also succeeds mid-sweep, before terminal RTL_HOME
+  EXPECT_TRUE(fsm.updateSearchPolygon({-5.0, -5.0, 5.0, -5.0, 5.0, 5.0, -5.0, 5.0}));
 
   // Avoidance hysteresis: loom at t=1.1 -> still avoiding at t=1.5 even after looming clears
   in.obstacle_looming = true;
@@ -193,6 +194,7 @@ TEST(MissionFsmTest, BatteryLowRtlAndAvoidHysteresisAndPolygonUpdate)
   out = fsm.step(in);
   EXPECT_EQ(out.phase, mars_autonomy::core::MissionPhase::RTL_HOME);
   EXPECT_STREQ(out.status_text, "BATT_LOW_RTL");
+  EXPECT_FALSE(fsm.updateSearchPolygon({-5.0, -5.0, 5.0, -5.0, 5.0, 5.0}));
 
   // Stale odom or stale vision triggers zero-velocity safety hold
   in.battery_low = false;
@@ -238,6 +240,59 @@ TEST(MissionFsmTest, FovLossInDropCenterClimbsToReacquire)
   EXPECT_STREQ(out.status_text, "REACQUIRING_DROP_RING");
   EXPECT_GT(out.vz_cmd, 0.15);
   EXPECT_FALSE(out.payload_released);
+}
+
+TEST(MissionFsmTest, PixhawkGuidedDisablesWindVelocityFeedforwardWhileKeepingBallisticLead)
+{
+  mars_autonomy::core::MissionConfig cfg;
+  cfg.target_altitudes_ft = {10.0};
+  cfg.search_polygon_xy = {-15.0, -10.0, 15.0, -10.0, 15.0, 10.0, -15.0, 10.0};
+  cfg.visit_drop_ring = true;
+  cfg.wind_feedforward_gain = 0.0;  // Real Pixhawk GUIDED holds ground velocity via PSC
+  cfg.drop_center_tol_m = 0.06;
+
+  mars_autonomy::core::MissionControllerFsm fsm;
+  fsm.configure(cfg);
+
+  mars_autonomy::core::MissionInputs in;
+  in.home_z = 1.5;
+  in.odom_z = 1.5 + cfg.search_agl_m;
+  in.wind_vx_mps = 4.0;
+  in.wind_vy_mps = 0.0;
+  in.now_sec = 1.0;
+  fsm.step(in);  // -> SEARCH_SWEEP
+
+  // Spot ring directly below drone while wind is +4.0 m/s East -> aim point MUST lead upwind
+  mars_autonomy::core::MarkObservation ring{2, 6.0, -4.0, 0.95};
+  in.odom_x = 6.0;
+  in.odom_y = -4.0;
+  in.marks = &ring;
+  in.marks_count = 1;
+  in.now_sec = 1.05;
+  fsm.step(in);  // -> CENTER_DROP_RING
+  in.odom_z = 1.5 + cfg.drop_release_agl_m;
+  in.now_sec = 1.10;
+  auto out = fsm.step(in);
+  // Upwind aim shifts West (-vx) toward ring_x - wind_drag_coeff * wind_vx * t_fall
+  EXPECT_LT(out.vx_world_cmd, -0.05);
+
+  // Move to ballistic upwind aim point and stop: with wind_feedforward_gain=0.0, steady hover command MUST be ~0 (not -3.8!)
+  const double t_fall = std::sqrt((2.0 * cfg.drop_release_agl_m) / 9.81);
+  in.odom_x = 6.0 - cfg.wind_drag_coeff * 4.0 * t_fall;
+  // Step just shy of drop_hold_sec (0.6s) so we stay inside CENTER_DROP_RING while zero-vel hold settles
+  for (int i = 0; i < 8; ++i) {
+    in.now_sec += 0.05;
+    out = fsm.step(in);
+  }
+  EXPECT_EQ(out.phase, mars_autonomy::core::MissionPhase::CENTER_DROP_RING);
+  EXPECT_NEAR(out.vx_world_cmd, 0.0, 0.05);
+
+  // Completing drop_hold_sec releases the payload cleanly
+  for (int i = 0; i < 6; ++i) {
+    in.now_sec += 0.05;
+    out = fsm.step(in);
+  }
+  EXPECT_TRUE(out.payload_released);
 }
 
 int main(int argc, char ** argv)
