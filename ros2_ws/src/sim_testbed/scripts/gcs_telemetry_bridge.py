@@ -21,8 +21,28 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from sensor_msgs.msg import BatteryState, Image, NavSatFix
 from std_msgs.msg import Bool, String, UInt32
 
-sys.path.insert(0, "/home/vedan/isdc_2027/gcs/exporter")
-from mission_exporter import export_isdc_presentation_summary  # noqa: E402
+def _find_repo_root() -> Optional[str]:
+    cur = os.path.dirname(os.path.realpath(__file__))
+    for _ in range(7):
+        if os.path.isdir(os.path.join(cur, "gcs", "exporter")):
+            return cur
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    home_repo = os.path.expanduser("~/isdc_2027")
+    if os.path.isdir(os.path.join(home_repo, "gcs", "exporter")):
+        return home_repo
+    return None
+
+
+_REPO_ROOT = _find_repo_root()
+if _REPO_ROOT:
+    sys.path.insert(0, os.path.join(_REPO_ROOT, "gcs", "exporter"))
+try:
+    from mission_exporter import export_isdc_presentation_summary  # noqa: E402
+except ImportError:
+    export_isdc_presentation_summary = None
 
 MAV_CRC_EXTRA: Dict[int, int] = {
     0: 50,     # HEARTBEAT
@@ -115,7 +135,8 @@ class IsdcGcsBridge(Node):
         self.declare_parameter("jpeg_quality", 55)
         self.declare_parameter("home_lat_deg", 12.8231000)
         self.declare_parameter("home_lon_deg", 77.5102000)
-        self.declare_parameter("evidence_dir", "/home/vedan/isdc_2027/evidence_out")
+        default_ev = os.path.join(_REPO_ROOT, "evidence_out") if _REPO_ROOT else os.path.expanduser("~/isdc_evidence_out")
+        self.declare_parameter("evidence_dir", default_ev)
         self.declare_parameter("auto_execute", False)
 
         raw_host = str(self.get_parameter("gcs_host").value).strip()
@@ -531,7 +552,7 @@ class IsdcGcsBridge(Node):
         self.export_evidence()
 
     def export_evidence(self) -> Optional[Dict[str, str]]:
-        if self.exported_once and not self.bookmarks:
+        if (self.exported_once and not self.bookmarks) or export_isdc_presentation_summary is None:
             return None
         self.exported_once = True
         out = export_isdc_presentation_summary(

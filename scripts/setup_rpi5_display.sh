@@ -72,3 +72,20 @@ if command -v ufw >/dev/null 2>&1 && sudo ufw status 2>/dev/null | grep -q "Stat
 fi
 
 echo "[ISDC RPi5] Ready! Hostname: $(hostname).local | IPs: $(hostname -I)"
+
+if [[ "${1:-}" == "--usb-gadget" ]]; then
+  echo "[ISDC RPi5] Enabling USB-C OTG Ethernet Gadget (usb0 = 10.55.0.1/24)..."
+  CFG_TXT="/boot/firmware/config.txt"
+  [ -f "$CFG_TXT" ] || CFG_TXT="/boot/config.txt"
+  if [ -f "$CFG_TXT" ] && ! grep -q "dtoverlay=dwc2" "$CFG_TXT"; then
+    echo "dtoverlay=dwc2,dr_mode=peripheral" | sudo tee -a "$CFG_TXT" >/dev/null
+  fi
+  if ! grep -q "g_ether" /etc/modules 2>/dev/null; then
+    echo "g_ether" | sudo tee -a /etc/modules >/dev/null
+  fi
+  if command -v nmcli >/dev/null 2>&1; then
+    sudo nmcli con delete "ISDC-USB-Gadget" >/dev/null 2>&1 || true
+    sudo nmcli con add type ethernet ifname usb0 con-name "ISDC-USB-Gadget" ipv4.method manual ipv4.addresses 10.55.0.1/24 >/dev/null 2>&1 || true
+  fi
+  echo "[ISDC RPi5] USB-C Gadget configured. Reboot Pi once, then plug USB-C cable into laptop (10.55.0.1)."
+fi

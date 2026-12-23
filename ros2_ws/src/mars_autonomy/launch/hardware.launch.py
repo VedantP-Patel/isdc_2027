@@ -190,7 +190,7 @@ def _launch_setup(context, *args, **kwargs):
     if with_gcs_bridge:
         actions.append(
             Node(
-                package="sim_testbed",
+                package="mars_autonomy",
                 executable="gcs_telemetry_bridge.py",
                 parameters=[{
                     "auto_execute": auto_exec,

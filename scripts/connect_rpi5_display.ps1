@@ -49,12 +49,15 @@ function Get-PiMacSet {
 
 function Get-ActiveSubnets {
     $subnets = New-Object System.Collections.Generic.List[string]
+    $upIndices = @((Get-NetAdapter | Where-Object { $_.Status -eq "Up" -and $_.InterfaceDescription -notmatch "Hyper-V|WSL|Loopback" }).InterfaceIndex)
     $ifaces = Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
-        $_.InterfaceAlias -notmatch "Loopback|WSL|vEthernet|Hyper-V" -and
+        ($upIndices -contains $_.InterfaceIndex) -and
         $_.IPAddress -notmatch "^127\." -and
         $_.AddressState -eq "Preferred"
     }
     foreach ($iface in $ifaces) {
+        # Skip scanning entire /16 APIPA 169.254.x.y block; direct Ethernet uses ARP + mDNS instead
+        if ($iface.IPAddress -match "^169\.254\.") { continue }
         $parts = $iface.IPAddress.Split(".")
         if ($parts.Length -eq 4) {
             $prefix = "$($parts[0]).$($parts[1]).$($parts[2])"
@@ -74,9 +77,35 @@ function Find-RpiCandidates {
 
     $ipsToCheck = New-Object System.Collections.Generic.List[string]
 
-    # 1. ARP Raspberry Pi MACs first (instant, zero DNS stall)
+    # 1. USB-C OTG Gadget defaults + active ARP neighbors (incl. direct Ethernet 169.254.x.y & Pi MACs)
+    foreach ($usbIp in @("10.55.0.1", "192.168.7.2")) {
+        if (-not $ipsToCheck.Contains($usbIp)) { $ipsToCheck.Add($usbIp) }
+    }
     foreach ($ip in $piMacs.Keys) {
         if (-not $ipsToCheck.Contains($ip)) { $ipsToCheck.Add($ip) }
+    }
+    $linkNeighbors = Get-NetNeighbor -AddressFamily IPv4 | Where-Object {
+        $_.IPAddress -match "^169\.254\." -and $_.State -in @("Reachable", "Stale", "Delay")
+    }
+    foreach ($ln in $linkNeighbors) {
+        if (-not $ipsToCheck.Contains($ln.IPAddress)) { $ipsToCheck.Add($ln.IPAddress) }
+    }
+
+    # 2. Async mDNS with hard 400ms timeout (works for direct Ethernet & USB without blocking Wi-Fi)
+    $mdnsTasks = @()
+    foreach ($mdns in @("raspberrypi.local", "rpi5.local")) {
+        $mdnsTasks += [System.Net.Dns]::GetHostAddressesAsync($mdns)
+    }
+    $swM = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($swM.ElapsedMilliseconds -lt 400 -and ($mdnsTasks | Where-Object { -not $_.IsCompleted })) {
+        Start-Sleep -Milliseconds 30
+    }
+    foreach ($t in $mdnsTasks) {
+        if ($t.IsCompletedSuccessfully) {
+            foreach ($a in ($t.Result | Where-Object { $_.AddressFamily -eq "InterNetwork" })) {
+                if (-not $ipsToCheck.Contains($a.IPAddressToString)) { $ipsToCheck.Add($a.IPAddressToString) }
+            }
+        }
     }
 
     # 3. Full /24 sweep across every active hotspot / Wi-Fi / Ethernet adapter

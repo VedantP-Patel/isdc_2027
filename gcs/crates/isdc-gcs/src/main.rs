@@ -23,6 +23,21 @@ use triple_buffer::TripleBuffer;
 #[global_allocator]
 static GLOBAL: MiMalloc = MiMalloc;
 
+fn read_cached_rpi_ip() -> Option<String> {
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))?;
+    let path = std::path::PathBuf::from(home).join(".isdc_rpi5_display.json");
+    let raw = std::fs::read_to_string(path).ok()?;
+    let idx = raw.find("host_ip")?;
+    let after_colon = raw[idx..].split_once(':')?.1;
+    let first_q = after_colon.find('"')?;
+    let rest = &after_colon[first_q + 1..];
+    let end_q = rest.find('"')?;
+    let cand = rest[..end_q].trim();
+    cand.parse::<std::net::Ipv4Addr>()
+        .ok()
+        .map(|a| a.to_string())
+}
+
 #[derive(Copy, Clone, ValueEnum)]
 enum CliPowerProfile {
     Auto,
@@ -465,6 +480,14 @@ fn main() -> eframe::Result<()> {
                     if rpi_discovery_host.eq_ignore_ascii_case("auto") {
                         edge_front.send_hello("255.255.255.255", cam1_port);
                         edge_nadir.send_hello("255.255.255.255", cam2_port);
+                        if let Some(ip) = read_cached_rpi_ip() {
+                            edge_front.send_hello(&ip, cam1_port);
+                            edge_nadir.send_hello(&ip, cam2_port);
+                        }
+                        for otg in ["10.55.0.1", "192.168.7.2"] {
+                            edge_front.send_hello(otg, cam1_port);
+                            edge_nadir.send_hello(otg, cam2_port);
+                        }
                     } else if !rpi_discovery_host.trim().is_empty() {
                         edge_front.send_hello(&rpi_discovery_host, cam1_port);
                         edge_nadir.send_hello(&rpi_discovery_host, cam2_port);
