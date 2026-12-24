@@ -78,9 +78,8 @@ if [[ "${1:-}" == "--usb-gadget" ]]; then
   CFG_TXT="/boot/firmware/config.txt"
   [ -f "$CFG_TXT" ] || CFG_TXT="/boot/config.txt"
   if [ -f "$CFG_TXT" ]; then
-    if grep -qE '^dtoverlay=dwc2' "$CFG_TXT"; then
-      sudo sed -i 's/^dtoverlay=dwc2.*/dtoverlay=dwc2,dr_mode=peripheral/' "$CFG_TXT"
-    else
+    if ! awk '/^\[/{sec=$0} /^\s*dtoverlay=dwc2,dr_mode=peripheral/{if(sec=="[all]"||sec=="") ok=1} END{exit(ok?0:1)}' "$CFG_TXT"; then
+      grep -q '^\[all\]' "$CFG_TXT" || echo -e "\n[all]" | sudo tee -a "$CFG_TXT" >/dev/null
       echo "dtoverlay=dwc2,dr_mode=peripheral" | sudo tee -a "$CFG_TXT" >/dev/null
     fi
   fi

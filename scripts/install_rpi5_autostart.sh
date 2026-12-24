@@ -23,14 +23,89 @@ GCS_HOST=auto
 EOF
 fi
 
-echo "[2/5] Disabling Wi-Fi power_save across all NetworkManager connections..."
-sudo mkdir -p /etc/NetworkManager/conf.d
+echo "[2/5] Disabling Wi-Fi power_save, configuring dual WPA2/WPA3 profiles & watchdog..."
+sudo mkdir -p /etc/NetworkManager/conf.d /usr/local/sbin
 sudo tee /etc/NetworkManager/conf.d/99-isdc-wifi-powersave.conf >/dev/null <<'EOF'
 [connection]
 wifi.powersave = 2
 connection.autoconnect-retries = 0
 EOF
-sudo systemctl reload NetworkManager >/dev/null 2>&1 || sudo systemctl restart NetworkManager >/dev/null 2>&1 || true
+sudo tee /usr/local/sbin/isdc-sync-wifi-profiles.sh >/dev/null <<'EOF'
+#!/usr/bin/env bash
+set -u
+command -v iw >/dev/null 2>&1 && iw reg set IN >/dev/null 2>&1 || true
+PSK=$(python3 -c '
+import re
+p = "/boot/firmware/network-config"
+try:
+    txt = open(p, "r", encoding="utf-8", errors="ignore").read()
+except OSError:
+    txt = ""
+val = ""
+try:
+    import yaml
+    d = yaml.safe_load(txt) or {}
+    aps = (((d.get("network") or {}).get("wifis") or {}).get("wlan0") or {}).get("access-points") or {}
+    ap = aps.get("aero") or {}
+    if isinstance(ap, dict) and ap.get("password"):
+        val = str(ap["password"])
+except Exception:
+    m = re.search(r"\"?aero\"?\s*:\s*\n\s*password\s*:\s*(.+)", txt)
+    if m:
+        val = m.group(1).strip().strip("\"\x27")
+print(val, end="")
+' 2>/dev/null || true)
+if command -v nmcli >/dev/null 2>&1; then
+  if [ -n "$PSK" ]; then
+    nmcli con delete isdc-aero-wpa2 isdc-aero-wpa3 >/dev/null 2>&1 || true
+    nmcli con add type wifi ifname wlan0 con-name isdc-aero-wpa2 ssid "aero" wifi-sec.key-mgmt wpa-psk wifi-sec.pmf 2 wifi-sec.psk "$PSK" connection.autoconnect yes connection.autoconnect-priority 20 connection.autoconnect-retries 0 >/dev/null 2>&1 || true
+    nmcli con add type wifi ifname wlan0 con-name isdc-aero-wpa3 ssid "aero" wifi-sec.key-mgmt sae wifi-sec.pmf 2 wifi-sec.psk "$PSK" connection.autoconnect yes connection.autoconnect-priority 10 connection.autoconnect-retries 0 >/dev/null 2>&1 || true
+  fi
+  systemctl reload NetworkManager >/dev/null 2>&1 || systemctl restart NetworkManager >/dev/null 2>&1 || true
+fi
+EOF
+sudo chmod 0755 /usr/local/sbin/isdc-sync-wifi-profiles.sh
+sudo tee /usr/local/sbin/isdc-wifi-watch.sh >/dev/null <<'EOF'
+#!/usr/bin/env bash
+set -u
+fails=0
+while true; do
+  st=$(nmcli -t -f DEVICE,STATE dev 2>/dev/null | awk -F: '$1=="wlan0"{print $2; exit}')
+  if [ "$st" = "connected" ]; then
+    fails=0
+  else
+    fails=$((fails + 1))
+    command -v iw >/dev/null 2>&1 && iw reg set IN >/dev/null 2>&1 || true
+    nmcli device wifi rescan ifname wlan0 >/dev/null 2>&1 || true
+    nmcli con up isdc-aero-wpa2 >/dev/null 2>&1 || nmcli con up isdc-aero-wpa3 >/dev/null 2>&1 || true
+    if [ "$fails" -ge 4 ]; then
+      modprobe -r brcmfmac_cyw brcmfmac >/dev/null 2>&1 || true
+      sleep 1
+      modprobe brcmfmac >/dev/null 2>&1 || true
+      fails=0
+    fi
+  fi
+  sleep 15
+done
+EOF
+sudo chmod 0755 /usr/local/sbin/isdc-wifi-watch.sh
+sudo tee /etc/systemd/system/isdc-wifi-watch.service >/dev/null <<'EOF'
+[Unit]
+Description=ISDC RPi 5 Wi-Fi Auto-Reconnect & Dual WPA2/WPA3 Watchdog
+After=NetworkManager.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/isdc-wifi-watch.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo systemctl daemon-reload >/dev/null 2>&1 || true
+sudo systemctl enable --now isdc-wifi-watch.service >/dev/null 2>&1 || true
+sudo /usr/local/sbin/isdc-sync-wifi-profiles.sh >/dev/null 2>&1 || true
 
 echo "[3/5] Disabling USB autosuspend & setting Wi-Fi regdom IN in boot cmdline..."
 sudo tee /etc/udev/rules.d/99-isdc-usb-power.rules >/dev/null <<'EOF'
