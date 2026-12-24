@@ -45,9 +45,15 @@ def _find_repo_root() -> Optional[str]:
 _REPO_ROOT = _find_repo_root()
 if _REPO_ROOT:
     sys.path.insert(0, os.path.join(_REPO_ROOT, "gcs", "exporter"))
+    sys.path.insert(0, os.path.join(_REPO_ROOT, "scripts"))
 try:
     from mission_exporter import export_isdc_presentation_summary  # noqa: E402
 except ImportError:
+    export_isdc_presentation_summary = None  # type: ignore
+try:
+    from isdc_lora_kill import RpiKillMonitor  # noqa: E402
+except ImportError:
+    RpiKillMonitor = None  # type: ignore
     export_isdc_presentation_summary = None
 
 MAV_CRC_EXTRA: Dict[int, int] = {
@@ -244,6 +250,7 @@ class IsdcGcsBridge(Node):
         self.lora_last_scan = 0.0
         self.lora_rx_state: Optional[Tuple[float, float, float, float]] = None  # (rssi, snr, freq, kill_val)
         self.lora_rx_at = 0.0
+        self.kill_mon = RpiKillMonitor(exclude_uart_port=self.exclude_serial_port) if RpiKillMonitor is not None else None
 
         # Incoming mission handshake state
         self.incoming_mission_count = 0
@@ -759,6 +766,8 @@ class IsdcGcsBridge(Node):
                 continue
             if len(data) >= 8 and data[0] in (0xFD, 0xFE):
                 self._register_discovered_gcs(addr[0])
+                if self.kill_mon is not None:
+                    self.kill_mon.fc_uart.write_bytes(data)
             if len(data) < 12 or data[0] != 0xFD:
                 continue
             plen = data[1]
@@ -838,6 +847,14 @@ class IsdcGcsBridge(Node):
         self._sync_active_peers()
         self._poll_gcs_rx()
         self._poll_lora_rx_serial()
+        if self.kill_mon is not None:
+            _killed, kill_alert = self.kill_mon.poll(self.mav_sock, self.gcs_targets, self.mav_port)
+            if self.kill_mon.radio is not None or self.kill_mon.last_rx_at > 0:
+                self.lora_rx_state = self.kill_mon.status_floats()
+                self.lora_rx_at = time.monotonic()
+            if kill_alert:
+                msg_b = kill_alert[:50].encode("ascii", errors="ignore")
+                self._send_mav_comp(253, struct.pack("<B50s", 1, msg_b.ljust(50, b"\x00")), comp_id=191)
         self._probe_and_poll_rpi_bme280()
         t_ms = self._boot_ms()
         self._poll_and_send_rpi_health(t_ms)

@@ -59,12 +59,14 @@ pub enum ParsedLoraLine {
     },
 }
 
-/// Classify sub-GHz frequency (MHz) and India WPC license-exempt compliance (433 / IN865).
+/// Classify sub-GHz or 2.4 GHz ISM frequency (MHz) and India WPC compliance (433 / IN865 / 2.4 GHz).
 pub fn classify_band(freq_mhz: f32) -> (&'static str, bool) {
     if (865.0..=868.0).contains(&freq_mhz) {
         ("IN865 (865-868 MHz)", true)
     } else if (433.05..=434.79).contains(&freq_mhz) {
         ("ISM 433 MHz", true)
+    } else if (2400.0..=2484.0).contains(&freq_mhz) {
+        ("2.4GHz ISM", true)
     } else if (868.0..=870.0).contains(&freq_mhz) {
         ("EU868 (Unlicensed EU)", false)
     } else if (902.0..=928.0).contains(&freq_mhz) {
@@ -78,9 +80,11 @@ pub fn classify_band(freq_mhz: f32) -> (&'static str, bool) {
     }
 }
 
-/// Validate India WPC unlicensed LoRa band compliance (blocks prohibited 915 MHz).
+/// Validate India WPC unlicensed LoRa/ISM band compliance (blocks prohibited 915 MHz).
 pub fn is_india_wpc_compliant(freq_mhz: f32) -> bool {
-    (865.0..=868.0).contains(&freq_mhz) || (433.05..=434.79).contains(&freq_mhz)
+    (865.0..=868.0).contains(&freq_mhz)
+        || (433.05..=434.79).contains(&freq_mhz)
+        || (2400.0..=2484.0).contains(&freq_mhz)
 }
 
 pub fn parse_esp_line(line: &str, local_node_id: u64) -> Option<LoraInterlockFrame> {
@@ -779,6 +783,7 @@ mod tests {
     fn enforces_in865_compliance_and_rejects_915() {
         assert!(is_india_wpc_compliant(865.2));
         assert!(is_india_wpc_compliant(433.5));
+        assert!(is_india_wpc_compliant(2412.0));
         assert!(!is_india_wpc_compliant(915.0));
 
         let ok_line =

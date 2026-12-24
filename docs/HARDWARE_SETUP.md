@@ -43,10 +43,10 @@
   - Headless camera CLI check: `isdc-gcs.exe --verify-cam` (or `--set-cam 1280x720@15`).
 - **Build Pi Packages:** `make build-pi`
 
-## Spotter Kill Switch (`firmware/`)
-- Flash `firmware/esp32-kill-tx` to the ground Spotter ESP32-S3 SX1262 (USB CDC; skipped automatically by the MAVLink serial prober).
-- Flash `firmware/esp32-kill-rx` to the airborne ESP32-S3 SX1262 (GPIO5 connected to relay / flight-termination cut).
-- Operates on **IN865 (`865.2 MHz`)** with anti-replay `boot_epoch` + monotonic `seq_nonce` and `1500 ms` dead-man failsafe.
+## Spotter & RPi 5 Kill Switch Architecture (`firmware/` + `scripts/isdc_lora_kill.py`)
+- **Ground Spotter TX (`firmware/esp32-kill-tx`):** Supports both classic ESP32 (`ESP-WROOM-32`) and ESP32-S3 under Core 2.x/3.x; auto-probes SX1278 (`433.2 MHz`), SX1262 (`865.2 MHz`), and gracefully falls back to USB-Serial JSON + Wi-Fi UDP `:14555` broadcast with NVS `boot_epoch` + `seq_nonce` anti-replay and AES-128 ECB encryption.
+- **Airborne RPi 5 RX + Pixhawk UART (`scripts/isdc_lora_kill.py`):** Runs inside `isdc-companion.service`, enables SPI0 (`dtparam=spi=on`, `dtoverlay=spi0-1cs`, SX1278 `CS=GPIO8 / RST=GPIO25` @ `433.2 MHz`), listens on UDP `:14555`, and bridges Pixhawk GPIO14/15 `/dev/ttyAMA0` (`dtparam=uart0=on`, auto-bauding `57.6k..921.6k`).
+- **Safe-Land-Then-Disarm Policy:** Triggering Kill (`GPIO4`, Spotter UI/Serial `KILL`, or LoRa RX) commands `MAV_CMD_DO_SET_MODE` (`LAND = 9`), monitors `EXTENDED_SYS_STATE.landed_state == ON_GROUND`, and then disarms cleanly (`MAV_CMD_COMPONENT_ARM_DISARM`). Dedicated Hard Force Cut (`21196`) remains separate in **Settings**. CLI check: `isdc-gcs.exe --verify-kill --serial COM19 --baud 115200`.
 
 ---
 

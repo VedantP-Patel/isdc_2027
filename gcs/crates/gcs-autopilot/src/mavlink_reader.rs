@@ -512,6 +512,10 @@ pub struct MavlinkUdpReader {
     fc_kill_rc_reason: Option<String>,
     fc_kill_hb_emergency: bool,
     fc_kill_text_reason: Option<String>,
+    pub landed_state: u8,
+    pub safe_kill_stage: SafeKillStage,
+    safe_kill_started_at: Option<Instant>,
+    safe_kill_last_tx_at: Instant,
     pub mavlink_lora: Option<(LoraInterlockFrame, Instant)>,
     pending_mission: Vec<(f64, f64, f32)>,
     mission_upload_active: bool,
@@ -564,6 +568,13 @@ fn bind_nonblocking_udp(port: u16) -> Option<UdpSocket> {
     let sock = UdpSocket::bind(("0.0.0.0", port)).ok()?;
     sock.set_nonblocking(true).ok()?;
     Some(sock)
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum SafeKillStage {
+    Idle,
+    LandSent,
+    DisarmSent,
 }
 
 /// Inspect ArduPilot `RC5_OPTION..RC8_OPTION` for Emergency Stop (`31`) or Flight Termination (`154`).
@@ -688,6 +699,10 @@ impl MavlinkUdpReader {
             fc_kill_rc_reason: None,
             fc_kill_hb_emergency: false,
             fc_kill_text_reason: None,
+            landed_state: 0,
+            safe_kill_stage: SafeKillStage::Idle,
+            safe_kill_started_at: None,
+            safe_kill_last_tx_at: now - Duration::from_secs(5),
             mavlink_lora: None,
             pending_mission: Vec::new(),
             mission_upload_active: false,
@@ -1078,10 +1093,12 @@ impl MavlinkUdpReader {
                     self.write_bytes_to_active_link(&pkt, true);
                 }
             }
-            // Explicitly request WIND (#168 @ 2Hz), SCALED_PRESSURE2 (#137 @ 2Hz), HYGROMETER_SENSOR (#12920 @ 1Hz)
+            // Explicitly request WIND (#168 @ 2Hz), SCALED_PRESSURE2 (#137 @ 2Hz),
+            // EXTENDED_SYS_STATE (#245 @ 2Hz), HYGROMETER_SENSOR (#12920 @ 1Hz)
             for (msg_id, interval_us) in [
                 (168.0, 500_000.0),
                 (137.0, 500_000.0),
+                (245.0, 500_000.0),
                 (12920.0, 1_000_000.0),
             ] {
                 let interval_req =
@@ -1396,6 +1413,15 @@ impl MavlinkUdpReader {
                         "m1={} m2={} m3={} m4={}",
                         srv.servo1_raw, srv.servo2_raw, srv.servo3_raw, srv.servo4_raw
                     ),
+                );
+            }
+            MavMessage::EXTENDED_SYS_STATE(es) => {
+                self.landed_state = es.landed_state as u8;
+                self.record_msg_stat(
+                    "EXTENDED_SYS_STATE",
+                    hdr.system_id,
+                    hdr.component_id,
+                    format!("landed={} vtol={}", self.landed_state, es.vtol_state as u8),
                 );
             }
             MavMessage::VIBRATION(vb) => {
@@ -1742,7 +1768,8 @@ impl MavlinkUdpReader {
                             _ => {}
                         }
                         let compliant = (865.0..=868.0).contains(&frame.freq_mhz)
-                            || (433.05..=434.79).contains(&frame.freq_mhz);
+                            || (433.05..=434.79).contains(&frame.freq_mhz)
+                            || (2400.0..=2484.0).contains(&frame.freq_mhz);
                         frame.link_healthy = compliant && frame.state == KillSwitchState::ArmedOk;
                         self.mavlink_lora = Some((frame, Instant::now()));
                     }
@@ -2137,6 +2164,7 @@ impl MavlinkUdpReader {
         got_sample |= self.poll_tcp(telem);
 
         self.step_auto_state_machine();
+        self.step_safe_kill(telem.armed, telem.agl_ft / 3.28084);
         self.maybe_send_passive_wakeup();
         if self.log_dl_status.active && self.last_log_req_at.elapsed() >= Duration::from_millis(250)
         {
@@ -2572,6 +2600,94 @@ impl MavlinkUdpReader {
             confirmation: 0,
         });
         self.send_bench_msg(mode, &msg)
+    }
+
+    /// Trigger safe-kill sequence: switch ArduPilot to `LAND` (`custom_mode=9`), then disarm once landed.
+    pub fn trigger_safe_land_kill(&mut self) {
+        self.safe_kill_stage = SafeKillStage::LandSent;
+        self.safe_kill_started_at = Some(Instant::now());
+        self.safe_kill_last_tx_at = Instant::now();
+        self.send_do_set_mode_land();
+    }
+
+    pub fn cancel_safe_kill(&mut self) {
+        self.safe_kill_stage = SafeKillStage::Idle;
+        self.safe_kill_started_at = None;
+    }
+
+    fn send_do_set_mode_land(&mut self) {
+        let msg = MavMessage::COMMAND_LONG(mavlink::ardupilotmega::COMMAND_LONG_DATA {
+            param1: 1.0, // MAV_MODE_FLAG_CUSTOM_MODE_ENABLED
+            param2: 9.0, // ArduCopter LAND mode
+            param3: 0.0,
+            param4: 0.0,
+            param5: 0.0,
+            param6: 0.0,
+            param7: 0.0,
+            command: MavCmd::MAV_CMD_DO_SET_MODE,
+            target_system: 1,
+            target_component: 1,
+            confirmation: 0,
+        });
+        self.send_raw_mav_msg(&msg);
+    }
+
+    fn send_disarm_cmd(&mut self, force_magic: f32) {
+        let msg = MavMessage::COMMAND_LONG(mavlink::ardupilotmega::COMMAND_LONG_DATA {
+            param1: 0.0,
+            param2: force_magic,
+            param3: 0.0,
+            param4: 0.0,
+            param5: 0.0,
+            param6: 0.0,
+            param7: 0.0,
+            command: MavCmd::MAV_CMD_COMPONENT_ARM_DISARM,
+            target_system: 1,
+            target_component: 1,
+            confirmation: 0,
+        });
+        self.send_raw_mav_msg(&msg);
+    }
+
+    /// Advance Safe-Land-Then-Disarm state machine on each poll tick (never requires BenchMode).
+    pub fn step_safe_kill(&mut self, armed: bool, agl_m: f32) {
+        let Some(started) = self.safe_kill_started_at else {
+            return;
+        };
+        let elapsed = started.elapsed();
+        match self.safe_kill_stage {
+            SafeKillStage::Idle => {}
+            SafeKillStage::LandSent => {
+                // Keep LAND sent for at least 350ms so FC logs mode change before checking touchdown
+                if elapsed >= Duration::from_millis(350)
+                    && (self.landed_state == 1
+                        || (!armed && elapsed >= Duration::from_millis(600))
+                        || (agl_m <= 0.25 && elapsed >= Duration::from_millis(1800)))
+                {
+                    self.safe_kill_stage = SafeKillStage::DisarmSent;
+                    self.safe_kill_last_tx_at = Instant::now();
+                    self.send_disarm_cmd(0.0);
+                } else if self.safe_kill_last_tx_at.elapsed() >= Duration::from_millis(400) {
+                    self.safe_kill_last_tx_at = Instant::now();
+                    self.send_do_set_mode_land();
+                }
+            }
+            SafeKillStage::DisarmSent => {
+                if !armed && elapsed >= Duration::from_millis(900) {
+                    return;
+                }
+                if self.safe_kill_last_tx_at.elapsed() >= Duration::from_millis(400) {
+                    self.safe_kill_last_tx_at = Instant::now();
+                    self.send_disarm_cmd(0.0);
+                }
+            }
+        }
+    }
+
+    /// Explicit operator Hard Force Cut (`MAV_CMD_COMPONENT_ARM_DISARM` with magic `21196.0`).
+    pub fn send_hard_kill_fc(&mut self) {
+        self.cancel_safe_kill();
+        self.send_disarm_cmd(21196.0);
     }
 
     /// Initiates MAVLink Mission Protocol upload (`MISSION_CLEAR_ALL` + `MISSION_COUNT`).
@@ -3271,6 +3387,34 @@ mod tests {
         let ml = reader.fresh_mavlink_lora().unwrap();
         assert_eq!(ml.state, KillSwitchState::Triggered);
         assert_eq!(ml.rssi_dbm, -61);
+    }
+
+    #[test]
+    fn safe_kill_fsm_sends_land_before_disarm_and_handles_extended_sys_state() {
+        let mut reader = MavlinkUdpReader::bind(0);
+        let mut telem = NormalizedTelemetry::default();
+        let hdr = mavlink::MavHeader {
+            system_id: 1,
+            component_id: 1,
+            sequence: 1,
+        };
+        reader.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::EXTENDED_SYS_STATE(mavlink::ardupilotmega::EXTENDED_SYS_STATE_DATA {
+                vtol_state: mavlink::ardupilotmega::MavVtolState::MAV_VTOL_STATE_UNDEFINED,
+                landed_state: mavlink::ardupilotmega::MavLandedState::MAV_LANDED_STATE_ON_GROUND,
+            }),
+            ActiveReplyPath::Serial,
+            &mut telem,
+        );
+        assert_eq!(reader.landed_state, 1);
+        reader.trigger_safe_land_kill();
+        assert_eq!(reader.safe_kill_stage, SafeKillStage::LandSent);
+        // Simulate 400ms elapsed on ground -> transitions LandSent -> DisarmSent
+        reader.safe_kill_started_at = Some(Instant::now() - Duration::from_millis(450));
+        reader.step_safe_kill(true, 0.0);
+        assert_eq!(reader.safe_kill_stage, SafeKillStage::DisarmSent);
     }
 
     #[test]

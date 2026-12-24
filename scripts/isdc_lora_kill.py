@@ -1,0 +1,761 @@
+#!/usr/bin/env python3
+"""Raspberry Pi 5 Airborne LoRa (SX1278/SX1262 SPI0 + UDP :14555) & Pixhawk UART Kill Bridge."""
+
+import glob
+import json
+import math
+import os
+import select
+import socket
+import struct
+import termios
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    import spidev  # type: ignore
+except ImportError:
+    spidev = None  # type: ignore
+
+try:
+    import lgpio  # type: ignore
+except ImportError:
+    lgpio = None  # type: ignore
+
+AES_KEY = bytes([
+    0x2B, 0x7E, 0x15, 0x16, 0x28, 0xAE, 0xD2, 0xA6,
+    0xAB, 0xF7, 0xCF, 0x4F, 0x3C, 0x4B, 0xE3, 0xF3,
+])
+
+# Standard NIST FIPS-197 AES-128 ECB (interoperates with mbedtls on ESP32, zero extra deps)
+_SBOX = (
+    0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
+    0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
+    0xb7,0xfd,0x93,0x26,0x36,0x3f,0xf7,0xcc,0x34,0xa5,0xe5,0xf1,0x71,0xd8,0x31,0x15,
+    0x04,0xc7,0x23,0xc3,0x18,0x96,0x05,0x9a,0x07,0x12,0x80,0xe2,0xeb,0x27,0xb2,0x75,
+    0x09,0x83,0x2c,0x1a,0x1b,0x6e,0x5a,0xa0,0x52,0x3b,0xd6,0xb3,0x29,0xe3,0x2f,0x84,
+    0x53,0xd1,0x00,0xed,0x20,0xfc,0xb1,0x5b,0x6a,0xcb,0xbe,0x39,0x4a,0x4c,0x58,0xcf,
+    0xd0,0xef,0xaa,0xfb,0x43,0x4d,0x33,0x85,0x45,0xf9,0x02,0x7f,0x50,0x3c,0x9f,0xa8,
+    0x51,0xa3,0x40,0x8f,0x92,0x9d,0x38,0xf5,0xbc,0xb6,0xda,0x21,0x10,0xff,0xf3,0xd2,
+    0xcd,0x0c,0x13,0xec,0x5f,0x97,0x44,0x17,0xc4,0xa7,0x7e,0x3d,0x64,0x5d,0x19,0x73,
+    0x60,0x81,0x4f,0xdc,0x22,0x2a,0x90,0x88,0x46,0xee,0xb8,0x14,0xde,0x5e,0x0b,0xdb,
+    0xe0,0x32,0x3a,0x0a,0x49,0x06,0x24,0x5c,0xc2,0xd3,0xac,0x62,0x91,0x95,0xe4,0x79,
+    0xe7,0xc8,0x37,0x6d,0x8d,0xd5,0x4e,0xa9,0x6c,0x56,0xf4,0xea,0x65,0x7a,0xae,0x08,
+    0xba,0x78,0x25,0x2e,0x1c,0xa6,0xb4,0xc6,0xe8,0xdd,0x74,0x1f,0x4b,0xbd,0x8b,0x8a,
+    0x70,0x3e,0xb5,0x66,0x48,0x03,0xf6,0x0e,0x61,0x35,0x57,0xb9,0x86,0xc1,0x1d,0x9e,
+    0xe1,0xf8,0x98,0x11,0x69,0xd9,0x8e,0x94,0x9b,0x1e,0x87,0xe9,0xce,0x55,0x28,0xdf,
+    0x8c,0xa1,0x89,0x0d,0xbf,0xe6,0x42,0x68,0x41,0x99,0x2d,0x0f,0xb0,0x54,0xbb,0x16,
+)
+_INV_SBOX = tuple(_SBOX.index(i) for i in range(256))
+_RCON = (0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x1B, 0x36)
+
+
+def _xtime(a: int) -> int:
+    return ((a << 1) ^ 0x1B) & 0xFF if (a & 0x80) else (a << 1)
+
+
+def _gmul(a: int, b: int) -> int:
+    p = 0
+    for _ in range(8):
+        if b & 1:
+            p ^= a
+        a = _xtime(a)
+        b >>= 1
+    return p
+
+
+def _aes128_expand(key: bytes) -> List[List[int]]:
+    w = [list(key[i:i + 4]) for i in range(0, 16, 4)]
+    for i in range(4, 44):
+        t = list(w[i - 1])
+        if i % 4 == 0:
+            t = [_SBOX[t[(j + 1) % 4]] for j in range(4)]
+            t[0] ^= _RCON[(i // 4) - 1]
+        w.append([w[i - 4][j] ^ t[j] for j in range(4)])
+    return w
+
+
+def aes128_encrypt_block(block16: bytes, key: bytes = AES_KEY) -> bytes:
+    w = _aes128_expand(key)
+    s = [[block16[r + 4 * c] for c in range(4)] for r in range(4)]
+    for c in range(4):
+        for r in range(4):
+            s[r][c] ^= w[c][r]
+    for rnd in range(1, 11):
+        s = [[_SBOX[s[r][c]] for c in range(4)] for r in range(4)]
+        s = [[s[r][(c + r) % 4] for c in range(4)] for r in range(4)]
+        if rnd < 10:
+            for c in range(4):
+                a0, a1, a2, a3 = s[0][c], s[1][c], s[2][c], s[3][c]
+                s[0][c] = _xtime(a0) ^ _xtime(a1) ^ a1 ^ a2 ^ a3
+                s[1][c] = a0 ^ _xtime(a1) ^ _xtime(a2) ^ a2 ^ a3
+                s[2][c] = a0 ^ a1 ^ _xtime(a2) ^ _xtime(a3) ^ a3
+                s[3][c] = _xtime(a0) ^ a0 ^ a1 ^ a2 ^ _xtime(a3)
+        for c in range(4):
+            for r in range(4):
+                s[r][c] ^= w[rnd * 4 + c][r]
+    return bytes(s[r][c] for c in range(4) for r in range(4))
+
+
+def aes128_decrypt_block(block16: bytes, key: bytes = AES_KEY) -> bytes:
+    w = _aes128_expand(key)
+    s = [[block16[r + 4 * c] for c in range(4)] for r in range(4)]
+    for c in range(4):
+        for r in range(4):
+            s[r][c] ^= w[40 + c][r]
+    for rnd in range(9, -1, -1):
+        s = [[s[r][(c - r) % 4] for c in range(4)] for r in range(4)]
+        s = [[_INV_SBOX[s[r][c]] for c in range(4)] for r in range(4)]
+        for c in range(4):
+            for r in range(4):
+                s[r][c] ^= w[rnd * 4 + c][r]
+        if rnd > 0:
+            for c in range(4):
+                a0, a1, a2, a3 = s[0][c], s[1][c], s[2][c], s[3][c]
+                s[0][c] = _gmul(a0, 14) ^ _gmul(a1, 11) ^ _gmul(a2, 13) ^ _gmul(a3, 9)
+                s[1][c] = _gmul(a0, 9) ^ _gmul(a1, 14) ^ _gmul(a2, 11) ^ _gmul(a3, 13)
+                s[2][c] = _gmul(a0, 13) ^ _gmul(a1, 9) ^ _gmul(a2, 14) ^ _gmul(a3, 11)
+                s[3][c] = _gmul(a0, 11) ^ _gmul(a1, 13) ^ _gmul(a2, 9) ^ _gmul(a3, 14)
+    return bytes(s[r][c] for c in range(4) for r in range(4))
+
+
+# KillFrame <IIBBbbB3s (16 bytes matching firmware KillFrame)
+_KF_FMT = "<IIBBbbB3s"
+
+
+def decode_kill_frame(raw16: bytes) -> Optional[Tuple[int, int, int, int]]:
+    if len(raw16) != 16:
+        return None
+    dec = aes128_decrypt_block(raw16)
+    epoch, nonce, cmd, ack_flag, _rssi, _snr4, _rel, _res = struct.unpack(_KF_FMT, dec)
+    if ack_flag != 0x00 or cmd not in (0x01, 0x02) or epoch == 0:
+        return None
+    return epoch, nonce, cmd, ack_flag
+
+
+def encode_kill_ack(epoch: int, nonce: int, cmd: int, rssi_dbm: int, snr_db: float, relay_on: int) -> bytes:
+    r_c = max(-127, min(0, int(round(rssi_dbm))))
+    s_q = max(-127, min(127, int(round(snr_db * 4.0))))
+    plain = struct.pack(_KF_FMT, epoch, nonce, cmd, 0xAA, r_c, s_q, 1 if relay_on else 0, b"\x00\x00\x00")
+    return aes128_encrypt_block(plain)
+
+
+class _Sx127xDriver:
+    """Minimal SX1276/SX1278 LoRa driver over Linux spidev + lgpio."""
+
+    def __init__(self, spi, chip_h: Optional[int], cs_pin: Optional[int], rst_pin: Optional[int], freq_mhz: float = 433.2) -> None:
+        self.spi = spi
+        self.chip_h = chip_h
+        self.cs_pin = cs_pin
+        self.rst_pin = rst_pin
+        self.freq_mhz = freq_mhz
+        self.name = f"SX1278@{freq_mhz:.1f}"
+        self._init_radio()
+
+    def _xfer(self, data: List[int]) -> List[int]:
+        if self.chip_h is not None and self.cs_pin is not None and lgpio is not None:
+            lgpio.gpio_write(self.chip_h, self.cs_pin, 0)
+            res = self.spi.xfer2(data)
+            lgpio.gpio_write(self.chip_h, self.cs_pin, 1)
+            return res
+        return self.spi.xfer2(data)
+
+    def _rreg(self, reg: int) -> int:
+        return self._xfer([reg & 0x7F, 0x00])[1]
+
+    def _wreg(self, reg: int, val: int) -> None:
+        self._xfer([reg | 0x80, val & 0xFF])
+
+    def _init_radio(self) -> None:
+        if self.chip_h is not None and self.rst_pin is not None and lgpio is not None:
+            lgpio.gpio_write(self.chip_h, self.rst_pin, 0)
+            time.sleep(0.01)
+            lgpio.gpio_write(self.chip_h, self.rst_pin, 1)
+            time.sleep(0.015)
+        self._wreg(0x01, 0x80)  # Sleep + LoRa
+        time.sleep(0.01)
+        frf = int(round((self.freq_mhz * 1_000_000.0) / (32_000_000.0 / (1 << 19))))
+        self._wreg(0x06, (frf >> 16) & 0xFF)
+        self._wreg(0x07, (frf >> 8) & 0xFF)
+        self._wreg(0x08, frf & 0xFF)
+        self._wreg(0x09, 0x8F)  # PA_BOOST max power
+        self._wreg(0x1D, 0x72)  # BW125 CR4/5 explicit
+        self._wreg(0x1E, 0x74)  # SF7 CRC on
+        self._wreg(0x39, 0x12)  # Sync word 0x12
+        self._wreg(0x0E, 0x00)
+        self._wreg(0x0F, 0x00)
+        self._wreg(0x12, 0xFF)
+        self._wreg(0x01, 0x85)  # RX continuous
+
+    def poll_rx(self) -> Optional[Tuple[bytes, int, float]]:
+        irq = self._rreg(0x12)
+        if not (irq & 0x40):
+            return None
+        crc_err = bool(irq & 0x20)
+        self._wreg(0x12, 0xFF)
+        if crc_err:
+            return None
+        n = self._rreg(0x13)
+        addr = self._rreg(0x10)
+        self._wreg(0x0D, addr)
+        buf = bytes(self._rreg(0x00) for _ in range(min(64, n)))
+        pkt_snr = struct.unpack("b", bytes([self._rreg(0x19)]))[0] / 4.0
+        pkt_rssi = -164 + self._rreg(0x1A) if self.freq_mhz < 700.0 else -157 + self._rreg(0x1A)
+        return buf, int(pkt_rssi), float(pkt_snr)
+
+    def send_tx(self, data: bytes) -> None:
+        self._wreg(0x01, 0x81)  # Standby
+        self._wreg(0x0D, 0x00)
+        self._wreg(0x0E, 0x00)
+        for b in data:
+            self._wreg(0x00, b)
+        self._wreg(0x22, len(data))
+        self._wreg(0x12, 0xFF)
+        self._wreg(0x01, 0x83)  # TX
+        t0 = time.monotonic()
+        while (time.monotonic() - t0) < 0.2:
+            if self._rreg(0x12) & 0x08:
+                break
+            time.sleep(0.002)
+        self._wreg(0x12, 0xFF)
+        self._wreg(0x01, 0x85)
+
+
+def probe_rpi5_lora() -> Optional[Any]:
+    """Scan RPi 5 SPI0 hardware CS and common Waveshare/Ra-02 GPIO CS/RST pins."""
+    if spidev is None:
+        return None
+    chip_h = None
+    if lgpio is not None:
+        for chip_idx in (0, 4):
+            try:
+                chip_h = lgpio.gpiochip_open(chip_idx)
+                break
+            except Exception:
+                pass
+
+    # Candidate tuples: (spidev_bus, spidev_cs, manual_cs_gpio, rst_gpio)
+    # Verified on ISDC RPi 5 hardware: SX1278 RegVersion=0x12 at CS=GPIO8 (spidev0.0), RST=GPIO25
+    candidates = [
+        (0, 0, None, 25),
+        (0, 0, None, 22),
+        (0, 0, None, 17),
+        (0, 0, None, 27),
+        (0, 1, None, 25),
+        (0, 0, 21, 18),
+        (0, 0, 25, 17),
+    ]
+    for bus, dev_cs, man_cs, rst in candidates:
+        if not os.path.exists(f"/dev/spidev{bus}.{dev_cs}"):
+            continue
+        if man_cs is not None and (chip_h is None or lgpio is None):
+            continue
+        spi = spidev.SpiDev()
+        claimed: List[int] = []
+        try:
+            spi.open(bus, dev_cs)
+            spi.max_speed_hz = 500_000
+            spi.mode = 0
+            if chip_h is not None and lgpio is not None:
+                if man_cs is not None:
+                    lgpio.gpio_claim_output(chip_h, man_cs, 1)
+                    claimed.append(man_cs)
+                if rst is not None:
+                    lgpio.gpio_claim_output(chip_h, rst, 1)
+                    claimed.append(rst)
+                    lgpio.gpio_write(chip_h, rst, 0)
+                    time.sleep(0.01)
+                    lgpio.gpio_write(chip_h, rst, 1)
+                    time.sleep(0.015)
+
+            if man_cs is not None and chip_h is not None:
+                lgpio.gpio_write(chip_h, man_cs, 0)
+                ver = spi.xfer2([0x42, 0x00])[1]
+                lgpio.gpio_write(chip_h, man_cs, 1)
+            else:
+                ver = spi.xfer2([0x42, 0x00])[1]
+            if ver == 0x12:
+                return _Sx127xDriver(spi, chip_h, man_cs, rst, freq_mhz=433.2)
+            spi.close()
+        except Exception:
+            try:
+                spi.close()
+            except Exception:
+                pass
+        if chip_h is not None and lgpio is not None:
+            for g in claimed:
+                try:
+                    lgpio.gpio_free(chip_h, g)
+                except Exception:
+                    pass
+    if chip_h is not None and lgpio is not None:
+        try:
+            lgpio.gpiochip_close(chip_h)
+        except Exception:
+            pass
+    return None
+
+
+# --- Stdlib MAVLink v2 Helpers & Pixhawk /dev/ttyAMA0 Bridge ---
+_MAV_CRC_EXTRA: Dict[int, int] = {
+    0: 50,     # HEARTBEAT
+    1: 124,    # SYS_STATUS
+    2: 137,    # SYSTEM_TIME
+    11: 89,    # SET_MODE
+    24: 24,    # GPS_RAW_INT
+    27: 144,   # RAW_IMU
+    29: 115,   # SCALED_PRESSURE
+    30: 39,    # ATTITUDE
+    33: 104,   # GLOBAL_POSITION_INT
+    66: 148,   # REQUEST_DATA_STREAM
+    74: 20,    # VFR_HUD
+    76: 152,   # COMMAND_LONG
+    77: 143,   # COMMAND_ACK
+    116: 76,   # SCALED_IMU2
+    125: 203,  # POWER_STATUS
+    147: 154,  # BATTERY_STATUS
+    163: 127,  # AHRS
+    165: 21,   # HWSTATUS
+    168: 1,    # WIND
+    193: 71,   # EKF_STATUS_REPORT
+    241: 90,   # VIBRATION
+    245: 130,  # EXTENDED_SYS_STATE
+    251: 170,  # NAMED_VALUE_FLOAT
+    253: 83,   # STATUSTEXT
+}
+
+
+def has_valid_mavlink_packet(buf: bytes) -> bool:
+    """Verify at least one CRC-valid MAVLink v1 or v2 packet so wrong UART bauds never false-lock."""
+    n = len(buf)
+    i = 0
+    while i < n:
+        stx = buf[i]
+        if stx == 0xFD and (i + 12) <= n:
+            plen = buf[i + 1]
+            incompat = buf[i + 2]
+            flen = 12 + plen + (13 if (incompat & 0x01) else 0)
+            if incompat in (0, 1) and (i + flen) <= n:
+                msg_id = buf[i + 7] | (buf[i + 8] << 8) | (buf[i + 9] << 16)
+                extra = _MAV_CRC_EXTRA.get(msg_id)
+                if extra is not None:
+                    calc = mav_x25_crc(buf[i + 1:i + 10 + plen] + bytes([extra]))
+                    got = struct.unpack_from("<H", buf, i + 10 + plen)[0]
+                    if calc == got:
+                        return True
+        elif stx == 0xFE and (i + 8) <= n:
+            plen = buf[i + 1]
+            flen = 8 + plen
+            if (i + flen) <= n:
+                msg_id = buf[i + 5]
+                extra = _MAV_CRC_EXTRA.get(msg_id)
+                if extra is not None:
+                    calc = mav_x25_crc(buf[i + 1:i + 6 + plen] + bytes([extra]))
+                    got = struct.unpack_from("<H", buf, i + 6 + plen)[0]
+                    if calc == got:
+                        return True
+        i += 1
+    return False
+
+
+def mav_x25_crc(data: bytes) -> int:
+    crc = 0xFFFF
+    for b in data:
+        tmp = b ^ (crc & 0xFF)
+        tmp ^= (tmp << 4) & 0xFF
+        crc = ((crc >> 8) ^ (tmp << 8) ^ (tmp << 3) ^ (tmp >> 4)) & 0xFFFF
+    return crc
+
+
+def pack_mav2(msg_id: int, payload: bytes, seq: int, sys_id: int = 1, comp_id: int = 191) -> bytes:
+    trimmed = payload.rstrip(b"\x00") or b"\x00"
+    hdr = struct.pack("<BBBBBBB", 0xFD, len(trimmed), 0, 0, seq & 0xFF, sys_id, comp_id) + struct.pack("<I", msg_id)[:3]
+    crc = mav_x25_crc(hdr[1:] + trimmed + bytes([_MAV_CRC_EXTRA[msg_id]]))
+    return hdr + trimmed + struct.pack("<H", crc)
+
+
+def build_cmd_long(cmd_id: int, p1: float = 0.0, p2: float = 0.0, seq: int = 0, target_sys: int = 1) -> bytes:
+    # COMMAND_LONG payload order: param1..7 (f32), command (u16), target_system (u8), target_component (u8), confirmation (u8)
+    payload = struct.pack("<fffffffHBBB", p1, p2, 0.0, 0.0, 0.0, 0.0, 0.0, cmd_id, target_sys, 1, 0)
+    return pack_mav2(76, payload, seq, sys_id=255, comp_id=191)
+
+
+class RpiPixhawkUartBridge:
+    """Zero-dependency /dev/ttyAMA0 MAVLink relay + onboard Safe-Land-Then-Disarm executor."""
+
+    def __init__(self, exclude_port: str = "") -> None:
+        self.exclude_port = exclude_port.strip()
+        self.fd: Optional[int] = None
+        self.port_label: Optional[str] = None
+        self.baud: int = 0
+        self.rx_buf = bytearray()
+        self.last_scan = 0.0
+        self.last_rx_at = 0.0
+        self.probe_fd: Optional[int] = None
+        self.probe_dev: Optional[str] = None
+        self.probe_baud: int = 0
+        self.probe_started_at: float = 0.0
+        self.probe_buf = bytearray()
+        self.probe_queue: List[Tuple[str, int, int]] = []
+        self.probe_idx: int = 0
+        self.tx_seq = 0
+        self.fc_sys_id = 1
+        self.fc_armed = False
+        self.fc_custom_mode = 0
+        self.landed_state = 0  # MAV_LANDED_STATE_ON_GROUND = 1
+        self.rel_alt_m = 0.0
+        self.kill_stage = "IDLE"  # IDLE | LAND_SENT | DISARM_SENT
+        self.kill_started_at = 0.0
+        self.last_stage_tx = 0.0
+
+    @staticmethod
+    def candidate_uart_ports(exclude_port: str = "") -> List[str]:
+        """Prioritize Pi 5 GPIO14/15 (/dev/ttyAMA0) + USB ACM and skip ttyAMA10 debug header."""
+        out: List[str] = []
+        excl_real = os.path.realpath(exclude_port) if exclude_port else ""
+        cands = (["/dev/ttyAMA0"] if os.path.exists("/dev/ttyAMA0") else [])
+        for pat in ("/dev/ttyACM*", "/dev/ttyUSB*", "/dev/ttyAMA*"):
+            for p in sorted(glob.glob(pat)):
+                if os.path.basename(p) == "ttyAMA10":
+                    continue
+                if p not in cands:
+                    cands.append(p)
+        for p in cands:
+            if excl_real and os.path.realpath(p) == excl_real:
+                continue
+            out.append(p)
+        return out
+
+    def _close_probe(self) -> None:
+        if self.probe_fd is not None:
+            try:
+                os.close(self.probe_fd)
+            except OSError:
+                pass
+            self.probe_fd = None
+        self.probe_buf.clear()
+
+    def ensure_connected(self) -> None:
+        now = time.monotonic()
+        if self.fd is not None:
+            if self.last_rx_at > 0 and (now - self.last_rx_at) > 5.0:
+                self.close()
+            return
+
+        # Poll currently active non-blocking baud probe (zero camera frame stalls)
+        if self.probe_fd is not None:
+            try:
+                while True:
+                    r, _, _ = select.select([self.probe_fd], [], [], 0.0)
+                    if self.probe_fd not in r:
+                        break
+                    chunk = os.read(self.probe_fd, 512)
+                    if not chunk:
+                        break
+                    self.probe_buf.extend(chunk)
+            except OSError:
+                self._close_probe()
+                return
+
+            if has_valid_mavlink_packet(bytes(self.probe_buf)):
+                self.fd = self.probe_fd
+                self.port_label = self.probe_dev
+                self.baud = self.probe_baud
+                self.rx_buf.extend(self.probe_buf)
+                self.probe_fd = None
+                self.probe_buf.clear()
+                self.last_rx_at = now
+                print(f"[ISDC-FC-UART] Pixhawk detected on {self.port_label} @ {self.baud}", flush=True)
+                self._inspect_mav_frames()
+                return
+
+            if (now - self.probe_started_at) >= 1.25:
+                self._close_probe()
+            else:
+                return
+
+        # Advance or rebuild probe queue across ports and bauds
+        if self.probe_idx >= len(self.probe_queue):
+            if (now - self.last_scan) < 1.5:
+                return
+            self.last_scan = now
+            baud_map = [
+                (57600, termios.B57600),
+                (921600, getattr(termios, "B921600", termios.B115200)),
+                (115200, termios.B115200),
+                (230400, getattr(termios, "B230400", termios.B115200)),
+                (460800, getattr(termios, "B460800", termios.B115200)),
+            ]
+            self.probe_queue = [
+                (dev, b_val, b_const)
+                for dev in self.candidate_uart_ports(self.exclude_port)
+                for (b_val, b_const) in baud_map
+            ]
+            self.probe_idx = 0
+
+        while self.probe_idx < len(self.probe_queue):
+            dev, b_val, b_const = self.probe_queue[self.probe_idx]
+            self.probe_idx += 1
+            fd = None
+            try:
+                fd = os.open(dev, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+                attrs = termios.tcgetattr(fd)
+                attrs[0] = attrs[1] = attrs[3] = 0
+                attrs[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+                attrs[4] = attrs[5] = b_const
+                termios.tcsetattr(fd, termios.TCSANOW, attrs)
+                termios.tcflush(fd, termios.TCIFLUSH)
+                # Send GCS HEARTBEAT so unrequested Pixhawk TELEM ports wake up immediately
+                hb = pack_mav2(0, struct.pack("<IBBBBB", 0, 6, 8, 0, 0, 3), 0, sys_id=255, comp_id=190)
+                try:
+                    os.write(fd, hb)
+                except OSError:
+                    pass
+                self.probe_fd = fd
+                self.probe_dev = dev
+                self.probe_baud = b_val
+                self.probe_started_at = now
+                self.probe_buf.clear()
+                return
+            except OSError:
+                if fd is not None:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+
+    def write_bytes(self, data: bytes) -> None:
+        if self.fd is None or not data:
+            return
+        try:
+            os.write(self.fd, data)
+        except OSError:
+            self.close()
+
+    def trigger_safe_land_kill(self) -> None:
+        if self.kill_stage == "IDLE":
+            self.kill_stage = "LAND_SENT"
+            self.kill_started_at = time.monotonic()
+            self.last_stage_tx = 0.0
+
+    def reset_kill_fsm(self) -> None:
+        self.kill_stage = "IDLE"
+
+    def step_safe_kill(self) -> None:
+        if self.fd is None or self.kill_stage == "IDLE":
+            return
+        now = time.monotonic()
+        if self.kill_stage == "LAND_SENT":
+            # Confirm landed state -> transition to Disarm
+            if self.landed_state == 1 or (not self.fc_armed and (now - self.kill_started_at) > 0.5):
+                self.kill_stage = "DISARM_SENT"
+                self.last_stage_tx = 0.0
+            elif (self.rel_alt_m <= 0.25 and (now - self.kill_started_at) > 1.8):
+                self.kill_stage = "DISARM_SENT"
+                self.last_stage_tx = 0.0
+            elif (now - self.last_stage_tx) >= 0.4:
+                self.last_stage_tx = now
+                self.write_bytes(build_cmd_long(176, 1.0, 9.0, self.tx_seq, self.fc_sys_id))  # MAV_CMD_DO_SET_MODE -> LAND(9)
+                self.tx_seq = (self.tx_seq + 1) & 0xFF
+        elif self.kill_stage == "DISARM_SENT":
+            if not self.fc_armed:
+                return
+            if (now - self.last_stage_tx) >= 0.4:
+                self.last_stage_tx = now
+                self.write_bytes(build_cmd_long(400, 0.0, 0.0, self.tx_seq, self.fc_sys_id))  # MAV_CMD_COMPONENT_ARM_DISARM -> Disarm
+                self.tx_seq = (self.tx_seq + 1) & 0xFF
+
+    def poll_forward_to_gcs(self, gcs_sock: socket.socket, targets: List[str], mav_port: int) -> None:
+        self.ensure_connected()
+        self.step_safe_kill()
+        if self.fd is None:
+            return
+        try:
+            r, _, _ = select.select([self.fd], [], [], 0.0)
+            if self.fd not in r:
+                return
+            chunk = os.read(self.fd, 4096)
+            if not chunk:
+                return
+            self.last_rx_at = time.monotonic()
+            for host in targets:
+                try:
+                    gcs_sock.sendto(chunk, (host, mav_port))
+                except OSError:
+                    pass
+            self.rx_buf.extend(chunk)
+            if len(self.rx_buf) > 8192:
+                del self.rx_buf[:-2048]
+            self._inspect_mav_frames()
+        except OSError:
+            self.close()
+
+    def _inspect_mav_frames(self) -> None:
+        while len(self.rx_buf) >= 12:
+            if self.rx_buf[0] not in (0xFD, 0xFE):
+                idx_v2 = self.rx_buf.find(b"\xfd")
+                idx_v1 = self.rx_buf.find(b"\xfe")
+                cuts = [i for i in (idx_v2, idx_v1) if i >= 0]
+                if not cuts:
+                    self.rx_buf.clear()
+                    return
+                del self.rx_buf[:min(cuts)]
+                continue
+            if self.rx_buf[0] == 0xFE:
+                plen = self.rx_buf[1]
+                flen = plen + 8
+                if len(self.rx_buf) < flen:
+                    return
+                msg_id = self.rx_buf[5]
+                payload = bytes(self.rx_buf[6:6 + plen])
+                sys_id = self.rx_buf[3]
+                del self.rx_buf[:flen]
+            else:
+                plen = self.rx_buf[1]
+                incompat = self.rx_buf[2]
+                flen = 12 + plen + (13 if (incompat & 0x01) else 0)
+                if len(self.rx_buf) < flen:
+                    return
+                msg_id = self.rx_buf[7] | (self.rx_buf[8] << 8) | (self.rx_buf[9] << 16)
+                payload = bytes(self.rx_buf[10:10 + plen])
+                sys_id = self.rx_buf[5]
+                del self.rx_buf[:flen]
+            self.fc_sys_id = sys_id or 1
+            if msg_id == 0 and len(payload) >= 7:
+                custom_mode, _t, _ap, base_mode = struct.unpack("<IBBB", payload[:7])
+                self.fc_custom_mode = custom_mode
+                self.fc_armed = bool(base_mode & 128)
+            elif msg_id == 245 and len(payload) >= 2:
+                self.landed_state = payload[1]
+            elif msg_id == 33 and len(payload) >= 20:
+                _t, _la, _lo, _alt, rel_mm = struct.unpack("<Iiiii", payload[:20])
+                self.rel_alt_m = rel_mm / 1000.0
+
+    def close(self) -> None:
+        if self.fd is not None:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+            self.fd = None
+            self.port_label = None
+
+
+class RpiKillMonitor:
+    """Combines RPi 5 LoRa RF + Hotspot UDP (:14555) + Pixhawk UART (/dev/ttyAMA0) kill enforcement."""
+
+    def __init__(self, exclude_uart_port: str = "") -> None:
+        self.radio = probe_rpi5_lora()
+        self.fc_uart = RpiPixhawkUartBridge(exclude_port=exclude_uart_port)
+        self.udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.udp_sock.setblocking(False)
+        try:
+            self.udp_sock.bind(("0.0.0.0", 14555))
+        except OSError:
+            pass
+        self.last_epoch = 0
+        self.last_nonce = 0
+        self.state = "UNKNOWN"  # ARMED_OK | TRIGGERED | UNKNOWN
+        self.rssi_dbm = -120
+        self.snr_db = -20.0
+        self.freq_mhz = 433.2 if self.radio is not None else 2412.0
+        self.last_rx_at = 0.0
+        self.last_warn_at = 0.0
+
+    def _is_fresh(self, epoch: int, nonce: int) -> bool:
+        if epoch > self.last_epoch:
+            return True
+        return epoch == self.last_epoch and nonce > self.last_nonce
+
+    def poll(self, gcs_sock: socket.socket, gcs_targets: List[str], mav_port: int) -> Tuple[bool, Optional[str]]:
+        now = time.monotonic()
+        killed_edge = False
+        alert: Optional[str] = None
+
+        # 1. SPI0 LoRa RX
+        if self.radio is not None:
+            pkt = self.radio.poll_rx()
+            if pkt is not None:
+                raw, rssi, snr = pkt
+                self.rssi_dbm = rssi
+                self.snr_db = snr
+                decoded = decode_kill_frame(raw)
+                if decoded and self._is_fresh(decoded[0], decoded[1]):
+                    epoch, nonce, cmd, _ = decoded
+                    self.last_epoch, self.last_nonce = epoch, nonce
+                    self.last_rx_at = now
+                    prev = self.state
+                    self.state = "TRIGGERED" if cmd == 0x02 else ("ARMED_OK" if prev != "TRIGGERED" else "TRIGGERED")
+                    ack = encode_kill_ack(epoch, nonce, cmd, rssi, snr, 0 if self.state == "TRIGGERED" else 1)
+                    self.radio.send_tx(ack)
+                    if self.state == "TRIGGERED" and prev != "TRIGGERED":
+                        killed_edge = True
+                        alert = f"RPi5 LoRa KILL -> LAND+DISARM (RSSI {rssi}dBm)"
+
+        # 2. Hotspot UDP :14555 from Spotter ESP32 / GCS
+        while True:
+            try:
+                data, addr = self.udp_sock.recvfrom(1024)
+            except (BlockingIOError, OSError):
+                break
+            if len(data) == 16:
+                decoded = decode_kill_frame(data)
+                if decoded and self._is_fresh(decoded[0], decoded[1]):
+                    epoch, nonce, cmd, _ = decoded
+                    self.last_epoch, self.last_nonce = epoch, nonce
+                    self.last_rx_at = now
+                    self.rssi_dbm = -45
+                    self.snr_db = 9.0
+                    prev = self.state
+                    self.state = "TRIGGERED" if cmd == 0x02 else "ARMED_OK"
+                    if self.state == "ARMED_OK":
+                        self.fc_uart.reset_kill_fsm()
+                    ack = encode_kill_ack(epoch, nonce, cmd, self.rssi_dbm, self.snr_db, 0 if self.state == "TRIGGERED" else 1)
+                    try:
+                        self.udp_sock.sendto(ack, addr)
+                    except OSError:
+                        pass
+                    if self.state == "TRIGGERED" and prev != "TRIGGERED":
+                        killed_edge = True
+                        alert = f"Spotter UDP KILL ({addr[0]}) -> LAND+DISARM"
+            elif data.startswith(b"{"):
+                try:
+                    obj = json.loads(data.decode("utf-8", errors="ignore"))
+                    st = str(obj.get("kill_switch_state", "")).upper()
+                    prev = self.state
+                    self.last_rx_at = now
+                    if "rssi" in obj or "lora_rssi" in obj:
+                        self.rssi_dbm = int(obj.get("lora_rssi", obj.get("rssi", -45)))
+                    if "KILL" in st or "TRIGGER" in st:
+                        self.state = "TRIGGERED"
+                        if prev != "TRIGGERED":
+                            killed_edge = True
+                            alert = f"Spotter KILL ({addr[0]}) -> LAND+DISARM"
+                    elif "ARMED" in st:
+                        self.state = "ARMED_OK"
+                        self.fc_uart.reset_kill_fsm()
+                    ack_js = json.dumps({
+                        "ack": True,
+                        "kill_switch_state": self.state,
+                        "fc_uart": self.fc_uart.port_label or "none",
+                        "kill_stage": self.fc_uart.kill_stage,
+                    }).encode("utf-8")
+                    self.udp_sock.sendto(ack_js, addr)
+                except ValueError:
+                    pass
+
+        # Dead-man check when radio or UDP was paired
+        if self.last_rx_at > 0 and (now - self.last_rx_at) > 2.5 and self.state == "ARMED_OK":
+            self.state = "UNKNOWN"
+
+        if killed_edge or self.state == "TRIGGERED":
+            self.fc_uart.trigger_safe_land_kill()
+
+        # Poll & relay Pixhawk /dev/ttyAMA0 MAVLink <-> GCS
+        self.fc_uart.poll_forward_to_gcs(gcs_sock, gcs_targets, mav_port)
+        return self.state == "TRIGGERED", alert
+
+    def status_floats(self) -> Tuple[float, float, float, float]:
+        k_val = 1.0 if self.state == "TRIGGERED" else (0.5 if self.state == "ARMED_OK" else 0.0)
+        return float(self.rssi_dbm), float(self.snr_db), float(self.freq_mhz), k_val

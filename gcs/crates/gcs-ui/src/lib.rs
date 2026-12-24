@@ -131,6 +131,8 @@ pub enum BenchCommand {
     PingLora,
     RescanLora,
     SendLoraCmd(String),
+    SafeKillFc,
+    HardKillFc,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

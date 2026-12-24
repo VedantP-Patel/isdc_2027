@@ -21,6 +21,7 @@ A 1-page guide to where every responsibility lives across the repository.
 | **Bridge / Cam** | [`scripts/rpi_camera_backend.py`](file:///home/vedan/isdc_2027/ros2_ws/src/mars_autonomy/scripts/rpi_camera_backend.py) | Shared CSI (`Picamera2` / `rpicam-vid`) + non-ISP V4L2 USB (`mmap` MJPG + OpenCV) discovery and live resolution reconfiguration |
 | **Bridge / Cam** | [`scripts/gcs_telemetry_bridge.py`](file:///home/vedan/isdc_2027/ros2_ws/src/mars_autonomy/scripts/gcs_telemetry_bridge.py) | Unified sim & RPi 5 MAVLink (`:14550`, `comp_id=191` RPi health), bound `:5600`/`:5601` chunked JPEG, `12s` peer TTL, live `SET_CAM_CFG` relay, LoRa & report exporter |
 | **Bridge / Cam** | [`scripts/dual_camera_v4l2_node.py`](file:///home/vedan/isdc_2027/ros2_ws/src/mars_autonomy/scripts/dual_camera_v4l2_node.py) | CSI + USB UVC ROS 2 publisher with `single_camera_role`, `3s` hotplug recovery, and runtime `/camera/control` resolution/FPS switching |
+| **Bridge / Cam** | [`scripts/isdc_lora_kill.py`](file:///home/vedan/isdc_2027/scripts/isdc_lora_kill.py) | RPi 5 SPI0 SX1278 (`433.2 MHz`) + AES-128 UDP `:14555` kill monitor + non-blocking `/dev/ttyAMA0` Pixhawk Safe-Land-Disarm bridge |
 | **Launch** | [`launch/hardware.launch.py`](file:///home/vedan/isdc_2027/ros2_ws/src/mars_autonomy/launch/hardware.launch.py) | Zero-Gazebo Raspberry Pi 4B/5 launch (`companion_mode:=auto\|camera_only\|flight`, `single_camera_role:=front`, `auto_execute:=false` default) |
 
 ## 2. `ros2_ws/src/sim_testbed/` (Gazebo Harmonic Testbed)

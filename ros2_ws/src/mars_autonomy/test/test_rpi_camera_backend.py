@@ -17,6 +17,16 @@ from rpi_camera_backend import (  # noqa: E402
     select_best_mode,
 )
 from rpi5_cam_stream import PeerRegistry, build_isdc_chunks  # noqa: E402
+from isdc_lora_kill import (  # noqa: E402
+    RpiPixhawkUartBridge,
+    aes128_decrypt_block,
+    aes128_encrypt_block,
+    build_cmd_long,
+    decode_kill_frame,
+    encode_kill_ack,
+    has_valid_mavlink_packet,
+    pack_mav2,
+)
 
 
 class TestRpiCameraStack(unittest.TestCase):
@@ -64,6 +74,56 @@ class TestRpiCameraStack(unittest.TestCase):
         cams = [CameraDescriptor(kind="uvc", device="/dev/video0", name="HZ Cam")]
         self.assertEqual(resolve_camera_selection("auto", cams, 0).device, "/dev/video0")
         self.assertIsNone(resolve_camera_selection("auto", cams, 1))
+
+    def test_aes128_kill_frame_and_ack_roundtrip(self):
+        import struct
+        plain = struct.pack("<IIBBbbB3s", 123, 7, 0x02, 0x00, 0, 0, 0, b"\x00\x00\x00")
+        cipher = aes128_encrypt_block(plain)
+        self.assertEqual(len(cipher), 16)
+        self.assertEqual(aes128_decrypt_block(cipher), plain)
+        self.assertEqual(decode_kill_frame(cipher), (123, 7, 0x02, 0x00))
+
+        ack_cipher = encode_kill_ack(123, 7, 0x02, -58, 9.25, 0)
+        ack_plain = aes128_decrypt_block(ack_cipher)
+        ep, nn, cm, flag, rssi, snr4, rel, _ = struct.unpack("<IIBBbbB3s", ack_plain)
+        self.assertEqual((ep, nn, cm, flag, rssi, snr4, rel), (123, 7, 0x02, 0xAA, -58, 37, 0))
+        self.assertIsNone(decode_kill_frame(ack_cipher))
+
+    def test_rpi_uart_safe_land_then_disarm_fsm(self):
+        tx_log = []
+        bridge = RpiPixhawkUartBridge()
+        bridge.fd = 999  # mock fd for unit testing without hardware UART
+        bridge.fc_armed = True
+        bridge.landed_state = 2  # IN_AIR
+        bridge.rel_alt_m = 4.5
+        bridge.write_bytes = lambda b: tx_log.append(b)
+
+        bridge.trigger_safe_land_kill()
+        bridge.step_safe_kill()
+        self.assertEqual(bridge.kill_stage, "LAND_SENT")
+        self.assertEqual(len(tx_log), 1)
+        # Verify MAV_CMD_DO_SET_MODE (176) param2=9 (LAND)
+        p1, p2, _, _, _, _, _, cmd_id, _, _, _ = __import__("struct").unpack("<fffffffHBBB", tx_log[-1][10:43])
+        self.assertEqual(cmd_id, 176)
+        self.assertEqual((p1, p2), (1.0, 9.0))
+
+        # Touchdown via EXTENDED_SYS_STATE landed_state == 1 -> Disarm (400)
+        bridge.landed_state = 1
+        bridge.step_safe_kill()
+        self.assertEqual(bridge.kill_stage, "DISARM_SENT")
+        bridge.step_safe_kill()
+        self.assertEqual(len(tx_log), 2)
+        dp1, dp2, _, _, _, _, _, dcmd, _, _, _ = __import__("struct").unpack("<fffffffHBBB", tx_log[-1][10:43])
+        self.assertEqual(dcmd, 400)
+        self.assertEqual((dp1, dp2), (0.0, 0.0))
+
+        # Candidate ports never include ttyAMA10
+        for p in RpiPixhawkUartBridge.candidate_uart_ports():
+            self.assertNotIn("ttyAMA10", p)
+        hb_pkt = pack_mav2(0, __import__("struct").pack("<IBBBBB", 0, 2, 3, 0, 4, 3), 1, sys_id=1, comp_id=1)
+        self.assertTrue(has_valid_mavlink_packet(hb_pkt))
+        self.assertFalse(has_valid_mavlink_packet(bytes.fromhex("e6608000009878000680808678060060869880009866181e9e9efee686800000")))
+        _ = build_cmd_long(176, 1.0, 9.0, 0, 1)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,18 @@
 #include <Arduino.h>
 #include <RadioLib.h>
 #include <mbedtls/aes.h>
+#include <esp_idf_version.h>
 #include <esp_task_wdt.h>
+
+static void init_watchdog(uint32_t sec) {
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
+    esp_task_wdt_config_t cfg = {sec * 1000U, 0U, true};
+    esp_task_wdt_reconfigure(&cfg);
+#else
+    esp_task_wdt_init(sec, true);
+#endif
+    esp_task_wdt_add(nullptr);
+}
 
 static constexpr int PIN_PROPULSION_ENABLE = 5;  // LOW = Immediate Propulsion Cut
 static constexpr unsigned long DEAD_MAN_MS = 1500;
@@ -53,10 +64,14 @@ void setup() {
     Serial.begin(115200);
     pinMode(PIN_PROPULSION_ENABLE, OUTPUT);
     digitalWrite(PIN_PROPULSION_ENABLE, LOW);
-    esp_task_wdt_init(3, true);
-    esp_task_wdt_add(nullptr);
+    init_watchdog(3);
 
+#if defined(RADIOLIB_VERSION_MAJOR) && (RADIOLIB_VERSION_MAJOR >= 8)
+    ConfigLoRa_t cfg{865200000UL, 250000UL, 7, 5, 0x12, 22, 8};
+    if (radio.begin(cfg) != RADIOLIB_ERR_NONE) {
+#else
     if (radio.begin(865.2, 250.0, 7, 5, 0x12, 22, 8) != RADIOLIB_ERR_NONE) {
+#endif
         engage_hardware_cutoff();
         while (true) { delay(100); }
     }

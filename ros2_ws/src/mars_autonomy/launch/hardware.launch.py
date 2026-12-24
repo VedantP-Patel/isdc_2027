@@ -58,16 +58,20 @@ def _sniff_mavlink(dev_path: str, baud_const: int, wait_s: float = 0.35) -> bool
 def _candidate_devices() -> list:
     seen = set()
     devs = []
+    # Prioritize RPi 5 GPIO 14/15 (/dev/ttyAMA0) + USB ACM/USB; skip ttyAMA10 debug UART
     for pattern in (
         "/dev/serial/by-id/*",
+        "/dev/ttyAMA0",
         "/dev/ttyACM*",
         "/dev/ttyUSB*",
-        "/dev/serial0",
         "/dev/ttyAMA*",
+        "/dev/serial0",
         "/dev/ttyS0",
     ):
         for p in sorted(glob.glob(pattern)):
             real = os.path.realpath(p)
+            if os.path.basename(p) == "ttyAMA10" or os.path.basename(real) == "ttyAMA10":
+                continue
             if real not in seen and os.path.exists(real):
                 seen.add(real)
                 devs.append(p)

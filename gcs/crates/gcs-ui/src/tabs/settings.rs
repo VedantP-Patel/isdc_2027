@@ -381,6 +381,18 @@ impl GcsApp {
                                     if ui.button("Ping / Query Band").clicked() {
                                         let _ = self.bench_tx.send(BenchCommand::PingLora);
                                     }
+                                    if ui.button("Spotter KILL").clicked() {
+                                        let _ = self.bench_tx.send(BenchCommand::SendLoraCmd("KILL".to_string()));
+                                    }
+                                    if ui.button("Spotter ARM").clicked() {
+                                        let _ = self.bench_tx.send(BenchCommand::SendLoraCmd("ARM".to_string()));
+                                    }
+                                    if ui.button("SAFE LAND + DISARM FC").clicked() {
+                                        let _ = self.bench_tx.send(BenchCommand::SafeKillFc);
+                                    }
+                                    if ui.button("FORCE CUT (21196)").clicked() {
+                                        let _ = self.bench_tx.send(BenchCommand::HardKillFc);
+                                    }
                                     for (band, lbl) in [("ALL", "Scan ALL"), ("IN865", "IN865"), ("433", "433 MHz")] {
                                         if ui.button(lbl).clicked() {
                                             let _ = self.bench_tx.send(BenchCommand::SendLoraCmd(

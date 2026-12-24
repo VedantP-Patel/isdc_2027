@@ -5,7 +5,18 @@
 #include <Arduino.h>
 #include <RadioLib.h>
 #include <mbedtls/aes.h>
+#include <esp_idf_version.h>
 #include <esp_task_wdt.h>
+
+static void init_watchdog(uint32_t sec) {
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 0, 0)
+    esp_task_wdt_config_t cfg = {sec * 1000U, 0U, true};
+    esp_task_wdt_reconfigure(&cfg);
+#else
+    esp_task_wdt_init(sec, true);
+#endif
+    esp_task_wdt_add(nullptr);
+}
 
 SX1262 radio = new Module(10, 2, 3, 9);
 
@@ -63,8 +74,13 @@ static void handle_serial_cmds() {
 }
 
 static void probe_frequency(float freq_mhz, float bw_khz, uint8_t sf, uint8_t sync_word) {
+#if defined(RADIOLIB_VERSION_MAJOR) && (RADIOLIB_VERSION_MAJOR >= 8)
+    radio.setFrequency(static_cast<uint32_t>(freq_mhz * 1000000.0f));
+    radio.setBandwidth(static_cast<uint32_t>(bw_khz * 1000.0f));
+#else
     radio.setFrequency(freq_mhz);
     radio.setBandwidth(bw_khz);
+#endif
     radio.setSpreadingFactor(sf);
     radio.setSyncWord(sync_word);
 
@@ -99,9 +115,13 @@ static void probe_frequency(float freq_mhz, float bw_khz, uint8_t sf, uint8_t sy
 
 void setup() {
     Serial.begin(115200);
-    esp_task_wdt_init(5, true);
-    esp_task_wdt_add(nullptr);
+    init_watchdog(5);
+#if defined(RADIOLIB_VERSION_MAJOR) && (RADIOLIB_VERSION_MAJOR >= 8)
+    ConfigLoRa_t cfg{865200000UL, 250000UL, 7, 5, 0x12, 10, 8};
+    if (radio.begin(cfg) != RADIOLIB_ERR_NONE) {
+#else
     if (radio.begin(865.2, 250.0, 7, 5, 0x12, 10, 8) != RADIOLIB_ERR_NONE) {
+#endif
         while (true) {
             Serial.println("{\"type\":\"rf_hit\",\"freq_mhz\":865.2,\"rssi\":-127,\"snr\":-20.0,\"sf\":0,\"bw_khz\":0,\"pkt_len\":0,\"proto\":\"SX1262_INIT_FAIL\"}");
             delay(1000);

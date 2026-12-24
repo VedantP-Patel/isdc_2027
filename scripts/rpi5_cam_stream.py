@@ -26,6 +26,7 @@ from rpi_camera_backend import (  # noqa: E402
     open_camera_stream,
     resolve_camera_selection,
 )
+from isdc_lora_kill import RpiKillMonitor  # noqa: E402
 
 # Minimal MAVLink v2 CRC_EXTRA subset matching gcs_telemetry_bridge.py
 _MAV_CRC_EXTRA: Dict[int, int] = {
@@ -148,6 +149,12 @@ class StandaloneCamCompanion:
         self.mav_seq = 0
         self.running = True
         self.cam_err_msg: Optional[str] = None
+        self.kill_mon = RpiKillMonitor()
+        print(
+            f"[ISDC-CAM] LoRa RF={'none' if self.kill_mon.radio is None else self.kill_mon.radio.name} "
+            f"| Kill UDP :14555 active | Pixhawk UART auto-scan ready",
+            flush=True,
+        )
 
     @staticmethod
     def _make_udp(port: int) -> socket.socket:
@@ -258,6 +265,8 @@ class StandaloneCamCompanion:
                     print(f"[ISDC-CAM] Active GCS peer -> {addr[0]}", flush=True)
                 if data.startswith(b"ISDC_HELLO"):
                     self._send_caps([addr[0]])
+                elif len(data) >= 8 and data[0] in (0xFD, 0xFE):
+                    self.kill_mon.fc_uart.write_bytes(data)
                 elif data.startswith(b"{"):
                     try:
                         cmd = json.loads(data.decode("utf-8", errors="ignore"))
@@ -290,12 +299,25 @@ class StandaloneCamCompanion:
             self.last_uv_warn_at = now
             msg_b = self.cam_err_msg[:50].encode("ascii", errors="ignore")
             self._send_mav(253, struct.pack("<B50s", 4, msg_b.ljust(50, b"\x00")), comp_id=191)
+        if self.kill_mon.radio is not None or self.kill_mon.last_rx_at > 0:
+            lrssi, lsnr, lfreq, lkill = self.kill_mon.status_floats()
+            for kname, kval in (
+                (b"lora_rssi\x00", lrssi),
+                (b"lora_snr\x00\x00", lsnr),
+                (b"lora_freq\x00", lfreq),
+                (b"lora_kill\x00", lkill),
+            ):
+                self._send_mav(251, struct.pack("<If10s", t_ms, kval, kname), comp_id=191)
 
     def run(self) -> None:
         self._open_or_reprobe(force=True)
         fails = 0
         while self.running:
             self._poll_rx()
+            _killed, kill_alert = self.kill_mon.poll(self.mav_sock, self.peers.active(), self.mav_port)
+            if kill_alert:
+                msg_b = kill_alert[:50].encode("ascii", errors="ignore")
+                self._send_mav(253, struct.pack("<B50s", 1, msg_b.ljust(50, b"\x00")), comp_id=191)
             self._tick_health()
             self._open_or_reprobe(force=False)
             if self.stream is None:

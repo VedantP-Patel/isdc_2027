@@ -42,7 +42,16 @@ if [ -f "$CMDLINE" ] && ! grep -q "usbcore.autosuspend=-1" "$CMDLINE"; then
   sudo sed -i 's/$/ usbcore.autosuspend=-1/' "$CMDLINE"
 fi
 
-echo "[4/5] Bounding systemd journal size (80M) to protect SD card..."
+echo "[4/5] Enabling SPI0 + UART0 (/dev/ttyAMA0), bounding journald, and adding user groups..."
+CFG_TXT="/boot/firmware/config.txt"
+[ -f "$CFG_TXT" ] || CFG_TXT="/boot/config.txt"
+if [ -f "$CFG_TXT" ]; then
+  sudo sed -i 's/^#dtparam=spi=on/dtparam=spi=on/' "$CFG_TXT"
+  grep -qE '^\s*dtparam=spi=on' "$CFG_TXT" || echo "dtparam=spi=on" | sudo tee -a "$CFG_TXT" >/dev/null
+  grep -qE '^\s*dtoverlay=spi0-1cs' "$CFG_TXT" || echo "dtoverlay=spi0-1cs" | sudo tee -a "$CFG_TXT" >/dev/null
+  grep -qE '^\s*dtparam=uart0=on' "$CFG_TXT" || echo "dtparam=uart0=on" | sudo tee -a "$CFG_TXT" >/dev/null
+fi
+sudo usermod -aG spi,gpio,dialout "$PI_USER" >/dev/null 2>&1 || true
 sudo mkdir -p /etc/systemd/journald.conf.d
 sudo tee /etc/systemd/journald.conf.d/99-isdc-size.conf >/dev/null <<'EOF'
 [Journal]

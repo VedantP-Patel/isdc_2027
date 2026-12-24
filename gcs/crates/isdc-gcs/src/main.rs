@@ -61,7 +61,9 @@ fn local_ipv4_subnets_and_bcasts() -> (Vec<String>, Vec<std::net::Ipv4Addr>) {
     #[cfg(windows)]
     {
         use std::net::Ipv4Addr;
-        use windows_sys::Win32::NetworkManagement::IpHelper::{GetIpAddrTable, MIB_IPADDRTABLE};
+        use windows_sys::Win32::NetworkManagement::IpHelper::{
+            GetIfEntry, GetIpAddrTable, MIB_IFROW, MIB_IPADDRTABLE,
+        };
         let mut sz: u32 = 0;
         unsafe {
             let _ = GetIpAddrTable(std::ptr::null_mut(), &mut sz, 0);
@@ -75,13 +77,27 @@ fn local_ipv4_subnets_and_bcasts() -> (Vec<String>, Vec<std::net::Ipv4Addr>) {
                         let ip = Ipv4Addr::from(u32::from_be(row.dwAddr));
                         let mask = Ipv4Addr::from(u32::from_be(row.dwMask));
                         let oct = ip.octets();
-                        // Skip loopback, APIPA link-local without mask, and virtual WSL/Docker 172.16-31.x bridges
-                        if ip.is_loopback()
-                            || row.dwMask == 0
-                            || (oct[0] == 169 && oct[1] == 254)
-                            || (oct[0] == 172 && (16..=31).contains(&oct[1]))
-                        {
+                        if ip.is_loopback() || row.dwMask == 0 || (oct[0] == 169 && oct[1] == 254) {
                             continue;
+                        }
+                        // Query actual adapter description via GetIfEntry so virtual WSL/Hyper-V/Docker bridges
+                        // are skipped while physical Wi-Fi / Mobile Hotspot (including 172.16-31.x) works!
+                        let mut if_row: MIB_IFROW = std::mem::zeroed();
+                        if_row.dwIndex = row.dwIndex;
+                        if GetIfEntry(&mut if_row) == 0 {
+                            let dlen = (if_row.dwDescrLen as usize).min(if_row.bDescr.len());
+                            let desc = String::from_utf8_lossy(&if_row.bDescr[..dlen])
+                                .to_ascii_lowercase();
+                            if desc.contains("wsl")
+                                || desc.contains("hyper-v")
+                                || desc.contains("vethernet")
+                                || desc.contains("virtualbox")
+                                || desc.contains("vmware")
+                                || desc.contains("docker")
+                                || desc.contains("loopback")
+                            {
+                                continue;
+                            }
                         }
                         self_ips.push(ip);
                         let ip_u = u32::from(ip);
@@ -278,6 +294,8 @@ struct Cli {
     reboot: bool,
     #[arg(long)]
     verify_cam: bool,
+    #[arg(long)]
+    verify_kill: bool,
     #[arg(long)]
     set_cam: Option<String>,
 }
@@ -529,6 +547,128 @@ fn run_headless_verify_cam(cli: &Cli) -> i32 {
     2
 }
 
+fn dispatch_udp_kill_notice(rpi_ip: Option<&str>, state_str: &str) {
+    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+        let _ = sock.set_broadcast(true);
+        let payload = format!("{{\"kill_switch_state\":\"{state_str}\",\"source\":\"ISDC_GCS\"}}");
+        if let Some(ip) = rpi_ip {
+            let _ = sock.send_to(payload.as_bytes(), format!("{ip}:14555"));
+        }
+        let (bcasts, _) = local_ipv4_subnets_and_bcasts();
+        for b in bcasts {
+            let _ = sock.send_to(payload.as_bytes(), format!("{b}:14555"));
+        }
+    }
+}
+
+fn run_headless_verify_kill(cli: &Cli) -> i32 {
+    println!("=== ISDC End-to-End Kill Switch Verifier (Safe Land -> Disarm) ===");
+    let mut lora_mgr = gcs_lora_bridge::LoraManager::new(0x15DC_0001);
+    let mut mav_udp = build_cli_mav_reader(cli);
+    let mut telem = NormalizedTelemetry::default();
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let mut last_ping = Instant::now() - Duration::from_secs(2);
+    let mut fc_live = false;
+    let mut spotter_ok = false;
+
+    while Instant::now() < deadline {
+        if last_ping.elapsed() >= Duration::from_millis(600) {
+            last_ping = Instant::now();
+            let _ = lora_mgr.send_command(None, r#"{"cmd":"PING"}"#);
+        }
+        let mut excl = Vec::new();
+        if let Some(ref p) = mav_udp.active_serial_port {
+            excl.push(p.clone());
+        }
+        lora_mgr.poll(&excl);
+        if !lora_mgr.devices().is_empty() {
+            spotter_ok = true;
+        }
+        mav_udp.poll_into(&mut telem);
+        if mav_udp.packets_rx >= 3 && !fc_live {
+            fc_live = true;
+            println!(
+                "[FC LIVE] link={} armed={} landed_state={} pkts={}",
+                mav_udp.active_link_label, telem.armed, mav_udp.landed_state, mav_udp.packets_rx
+            );
+            println!("[KILL TEST] Triggering Safe Land (mode=9) -> Disarm sequence...");
+            if spotter_ok {
+                let _ = lora_mgr.send_command(None, "KILL");
+            }
+            dispatch_udp_kill_notice(
+                (!cli.remote_host.eq_ignore_ascii_case("auto")).then_some(cli.remote_host.as_str()),
+                "TRIGGERED",
+            );
+            mav_udp.trigger_safe_land_kill();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+
+    if !fc_live {
+        eprintln!(
+            "[ERR] No Pixhawk MAVLink telemetry received within 12s ({})",
+            mav_udp.active_link_label
+        );
+        return 2;
+    }
+
+    let pump_until = Instant::now() + Duration::from_secs(4);
+    let mut saw_land_ack = false;
+    let mut saw_disarm_ack = false;
+    while Instant::now() < pump_until {
+        mav_udp.poll_into(&mut telem);
+        lora_mgr.poll(&[]);
+        if let Some(ref ack_s) = mav_udp.last_command_ack {
+            if ack_s.contains("DO_SET_MODE") && ack_s.contains("ACCEPTED") {
+                saw_land_ack = true;
+            }
+            if ack_s.contains("COMPONENT_ARM_DISARM") && ack_s.contains("ACCEPTED") {
+                saw_disarm_ack = true;
+            }
+        }
+        if matches!(
+            mav_udp.safe_kill_stage,
+            gcs_autopilot::mavlink_reader::SafeKillStage::DisarmSent
+        ) && saw_disarm_ack
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+
+    let final_stage = mav_udp.safe_kill_stage;
+    if spotter_ok {
+        let _ = lora_mgr.send_command(None, "ARM");
+    }
+    dispatch_udp_kill_notice(
+        (!cli.remote_host.eq_ignore_ascii_case("auto")).then_some(cli.remote_host.as_str()),
+        "ARMED_OK",
+    );
+    mav_udp.cancel_safe_kill();
+
+    println!(
+        "[KILL RESULT] stage={:?} landed_state={} land_ack={} disarm_ack={} last_ack={:?} spotter_devices={} lora_rx_at_fc={}",
+        final_stage,
+        mav_udp.landed_state,
+        saw_land_ack,
+        saw_disarm_ack,
+        mav_udp.last_command_ack,
+        lora_mgr.devices().len(),
+        mav_udp.mavlink_lora.is_some()
+    );
+    if matches!(
+        final_stage,
+        gcs_autopilot::mavlink_reader::SafeKillStage::DisarmSent
+            | gcs_autopilot::mavlink_reader::SafeKillStage::LandSent
+    ) && (saw_land_ack || saw_disarm_ack)
+    {
+        0
+    } else {
+        3
+    }
+}
+
 fn main() -> eframe::Result<()> {
     tracing_subscriber::fmt().init();
     let cli = Cli::parse();
@@ -537,6 +677,9 @@ fn main() -> eframe::Result<()> {
     }
     if cli.verify_cam {
         std::process::exit(run_headless_verify_cam(&cli));
+    }
+    if cli.verify_kill {
+        std::process::exit(run_headless_verify_kill(&cli));
     }
 
     let mut mode = if cli.bench_mode {
@@ -774,6 +917,7 @@ fn main() -> eframe::Result<()> {
             let mut cam1_fps = 0.0f32;
             let mut cam2_fps = 0.0f32;
             let mut last_sys_poll = Instant::now() - Duration::from_secs(5);
+            let mut prev_lora_kill_triggered = false;
             let mut sys_pwr = query_system_power();
             let mut panel_hz = query_display_refresh_hz();
 
@@ -921,7 +1065,36 @@ fn main() -> eframe::Result<()> {
                             let _ = lora_cmd_tx.send(LoraThreadCmd::Rescan);
                         }
                         BenchCommand::SendLoraCmd(s) => {
-                            let _ = lora_cmd_tx.send(LoraThreadCmd::Send(s));
+                            let _ = lora_cmd_tx.send(LoraThreadCmd::Send(s.clone()));
+                            let up = s.to_ascii_uppercase();
+                            let peer = edge_front
+                                .last_peer
+                                .lock()
+                                .ok()
+                                .and_then(|g| *g)
+                                .map(|a| a.ip().to_string())
+                                .or_else(|| mdns_ip_slot.lock().ok().and_then(|g| g.clone()));
+                            if up.contains("KILL") {
+                                dispatch_udp_kill_notice(peer.as_deref(), "TRIGGERED");
+                                mav_udp.trigger_safe_land_kill();
+                            } else if up.contains("ARM") || up.contains("RESET") {
+                                dispatch_udp_kill_notice(peer.as_deref(), "ARMED_OK");
+                                mav_udp.cancel_safe_kill();
+                            }
+                        }
+                        BenchCommand::SafeKillFc => {
+                            let peer = edge_front
+                                .last_peer
+                                .lock()
+                                .ok()
+                                .and_then(|g| *g)
+                                .map(|a| a.ip().to_string())
+                                .or_else(|| mdns_ip_slot.lock().ok().and_then(|g| g.clone()));
+                            dispatch_udp_kill_notice(peer.as_deref(), "TRIGGERED");
+                            mav_udp.trigger_safe_land_kill();
+                        }
+                        BenchCommand::HardKillFc => {
+                            mav_udp.send_hard_kill_fc();
                         }
                     }
                 }
@@ -1031,6 +1204,24 @@ fn main() -> eframe::Result<()> {
                             last_rx_age_ms: 0,
                         });
                     }
+                }
+
+                // Rising-edge hardware kill switch hook: Safe Land (mode=9) -> Wait Touchdown -> Disarm
+                let kill_now =
+                    lora_usb_live && lora.state == gcs_protocol::KillSwitchState::Triggered;
+                if kill_now && !prev_lora_kill_triggered {
+                    prev_lora_kill_triggered = true;
+                    let peer = edge_front
+                        .last_peer
+                        .lock()
+                        .ok()
+                        .and_then(|g| *g)
+                        .map(|a| a.ip().to_string())
+                        .or_else(|| mdns_ip_slot.lock().ok().and_then(|g| g.clone()));
+                    dispatch_udp_kill_notice(peer.as_deref(), "TRIGGERED");
+                    mav_udp.trigger_safe_land_kill();
+                } else if lora_usb_live && lora.state == gcs_protocol::KillSwitchState::ArmedOk {
+                    prev_lora_kill_triggered = false;
                 }
 
                 let (gpu_name, gpu_tier) = gpu_slot_worker

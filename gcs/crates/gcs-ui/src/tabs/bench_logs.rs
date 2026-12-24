@@ -466,6 +466,17 @@ impl GcsApp {
                                         (theme::TEXT_MUTED, "LoRa USB Interlock: Not Connected (N/C)".to_string())
                                     };
                                     ui.colored_label(lora_col, lora_msg);
+                                    ui.horizontal_wrapped(|ui| {
+                                        if ui.button("Safe Land + Disarm FC").clicked() {
+                                            let _ = self.bench_tx.send(BenchCommand::SafeKillFc);
+                                        }
+                                        if ui.button("Spotter KILL").clicked() {
+                                            let _ = self.bench_tx.send(BenchCommand::SendLoraCmd("KILL".to_string()));
+                                        }
+                                        if ui.button("Spotter ARM").clicked() {
+                                            let _ = self.bench_tx.send(BenchCommand::SendLoraCmd("ARM".to_string()));
+                                        }
+                                    });
                                 });
                             }
                             CalSubTab::PidTune => {
