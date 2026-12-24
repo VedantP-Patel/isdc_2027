@@ -648,6 +648,17 @@ fn run_headless_verify_kill(cli: &Cli) -> i32 {
     mav_udp.cancel_safe_kill();
 
     println!(
+        "[TELEM CHECK] mode={} agl_ft={:.2} batt_v={:.3}V sats={} landed={} bme=({:?},{:?},{:?})",
+        telem.flight_mode,
+        telem.agl_ft,
+        telem.battery_v,
+        telem.gps_sats,
+        mav_udp.landed_state,
+        telem.esp_temp_c,
+        telem.esp_pressure_hpa,
+        telem.esp_humidity_pct,
+    );
+    println!(
         "[KILL RESULT] stage={:?} landed_state={} land_ack={} disarm_ack={} last_ack={:?} spotter_devices={} lora_rx_at_fc={}",
         final_stage,
         mav_udp.landed_state,
@@ -1180,30 +1191,40 @@ fn main() -> eframe::Result<()> {
                     } else {
                         (LoraInterlockFrame::default(), false, Vec::new(), Vec::new())
                     };
-                if !lora_usb_live {
-                    if let Some(bridged) = mav_udp.fresh_mavlink_lora() {
+                if let Some(bridged) = mav_udp.fresh_mavlink_lora() {
+                    let (band_lbl, wpc_ok) = gcs_lora_bridge::classify_band(bridged.freq_mhz);
+                    if !lora_usb_live {
                         lora = bridged.clone();
                         lora_usb_live = true;
-                        let (band_lbl, wpc_ok) = gcs_lora_bridge::classify_band(bridged.freq_mhz);
-                        lora_devices.push(LoraDeviceSummary {
-                            port_name: "MAVLink Bridge".to_string(),
-                            adapter_label: mav_udp.active_link_label.clone(),
-                            vid: None,
-                            pid: None,
-                            baud: mav_udp.active_serial_baud.unwrap_or(0),
-                            module_type: gcs_protocol::LoraModuleType::IsdcEsp32Kill,
-                            freq_mhz: bridged.freq_mhz,
-                            band_label: band_lbl.to_string(),
-                            wpc_compliant: wpc_ok,
-                            rssi_dbm: bridged.rssi_dbm,
-                            snr_db: bridged.snr_db,
-                            state: bridged.state,
-                            rx_frames: 1,
-                            tx_frames: 0,
-                            connected: true,
-                            last_rx_age_ms: 0,
-                        });
+                    } else {
+                        if bridged.state == gcs_protocol::KillSwitchState::Triggered {
+                            lora.state = gcs_protocol::KillSwitchState::Triggered;
+                            lora.link_healthy = false;
+                        }
+                        if (bridged.freq_mhz - 433.2).abs() < 2.0
+                            && (lora.freq_mhz - 2412.0).abs() < 50.0
+                        {
+                            lora.freq_mhz = bridged.freq_mhz;
+                        }
                     }
+                    lora_devices.push(LoraDeviceSummary {
+                        port_name: "RPi5 SPI0 LoRa".to_string(),
+                        adapter_label: "MAVLink comp_id=191".to_string(),
+                        vid: None,
+                        pid: None,
+                        baud: 0,
+                        module_type: gcs_protocol::LoraModuleType::IsdcEsp32Kill,
+                        freq_mhz: bridged.freq_mhz,
+                        band_label: band_lbl.to_string(),
+                        wpc_compliant: wpc_ok,
+                        rssi_dbm: bridged.rssi_dbm,
+                        snr_db: bridged.snr_db,
+                        state: bridged.state,
+                        rx_frames: 1,
+                        tx_frames: 0,
+                        connected: true,
+                        last_rx_age_ms: 0,
+                    });
                 }
 
                 // Rising-edge hardware kill switch hook: Safe Land (mode=9) -> Wait Touchdown -> Disarm

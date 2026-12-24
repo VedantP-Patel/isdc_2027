@@ -91,6 +91,30 @@ pub fn is_valid_gps_coord(lat: f64, lon: f64) -> bool {
         && (lat.abs() > 0.05 || lon.abs() > 0.05)
 }
 
+/// Decode ArduCopter `HEARTBEAT.custom_mode` into a human-readable flight mode label.
+pub fn ardupilot_mode_name(custom_mode: u32) -> &'static str {
+    match custom_mode {
+        0 => "STABILIZE",
+        1 => "ACRO",
+        2 => "ALT_HOLD",
+        3 => "AUTO",
+        4 => "GUIDED",
+        5 => "LOITER",
+        6 => "RTL",
+        7 => "CIRCLE",
+        9 => "LAND",
+        11 => "DRIFT",
+        13 => "SPORT",
+        14 => "FLIP",
+        15 => "AUTOTUNE",
+        16 => "POSHOLD",
+        17 => "BRAKE",
+        20 => "GUIDED_NOGPS",
+        21 => "SMART_RTL",
+        _ => "CUSTOM",
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkMode {
     Auto,
@@ -1234,6 +1258,7 @@ impl MavlinkUdpReader {
                     self.last_fc_hb_at = Some(Instant::now());
                     telem.autopilot = detect_autopilot_from_mav_type(hb.autopilot as u8);
                     telem.armed = (hb.base_mode.bits() & 128) != 0;
+                    telem.flight_mode = ardupilot_mode_name(hb.custom_mode).to_string();
                     self.fc_kill_hb_emergency = matches!(
                         hb.system_status,
                         MavState::MAV_STATE_EMERGENCY | MavState::MAV_STATE_POWEROFF
@@ -1287,13 +1312,19 @@ impl MavlinkUdpReader {
                         .last_rel_alt_at
                         .map(|t| t.elapsed().as_secs_f32() < 2.5)
                         .unwrap_or(false);
-                if !has_better_agl && hud.alt.is_finite() {
-                    let rel_m = if hud.alt.abs() > 25.0 {
-                        let datum = *self.vfr_alt_datum_m.get_or_insert(hud.alt);
-                        (hud.alt - datum).max(0.0)
-                    } else {
-                        hud.alt.max(0.0)
-                    };
+                let on_ground_no_rf = self.landed_state == 1
+                    && !self
+                        .last_rangefinder_at
+                        .map(|t| t.elapsed().as_secs_f32() < 1.5)
+                        .unwrap_or(false);
+                if on_ground_no_rf {
+                    telem.agl_ft = 0.0;
+                } else if !has_better_agl && hud.alt.is_finite() {
+                    if !telem.armed && self.vfr_alt_datum_m.is_none() {
+                        self.vfr_alt_datum_m = Some(hud.alt);
+                    }
+                    let datum = self.vfr_alt_datum_m.unwrap_or(0.0);
+                    let rel_m = (hud.alt - datum).max(0.0);
                     telem.agl_ft = rel_m * 3.28084;
                 }
                 self.record_msg_stat(
@@ -1309,7 +1340,8 @@ impl MavlinkUdpReader {
             MavMessage::GLOBAL_POSITION_INT(gp) => {
                 let lat = gp.lat as f64 / 1e7;
                 let lon = gp.lon as f64 / 1e7;
-                if is_valid_gps_coord(lat, lon) {
+                let gps_valid = is_valid_gps_coord(lat, lon);
+                if gps_valid {
                     telem.gps_lat = lat;
                     telem.gps_lon = lon;
                 }
@@ -1317,7 +1349,7 @@ impl MavlinkUdpReader {
                 telem.vx_mps = gp.vy as f32 / 100.0;
                 telem.vy_mps = gp.vx as f32 / 100.0;
                 self.last_gps_vel_at = Some(Instant::now());
-                self.last_rel_alt_at = Some(Instant::now());
+                let rel_m = gp.relative_alt as f32 / 1000.0;
                 let has_lidar_agl = self
                     .last_named_agl_at
                     .map(|t| t.elapsed().as_secs_f32() < 1.5)
@@ -1326,8 +1358,15 @@ impl MavlinkUdpReader {
                         .last_rangefinder_at
                         .map(|t| t.elapsed().as_secs_f32() < 1.5)
                         .unwrap_or(false);
-                if !has_lidar_agl {
-                    telem.agl_ft = (gp.relative_alt as f32 / 1000.0).max(0.0) * 3.28084;
+                if self.landed_state == 1 && !has_lidar_agl {
+                    // Reject indoor unreferenced EKF relative_alt offsets while FC confirms ON_GROUND
+                    telem.agl_ft = 0.0;
+                } else if gps_valid || rel_m.abs() <= 3.0 {
+                    // Trust large relative_alt only with valid GPS/origin; otherwise let datum-zeroed VFR_HUD drive bench AGL
+                    self.last_rel_alt_at = Some(Instant::now());
+                    if !has_lidar_agl {
+                        telem.agl_ft = rel_m.max(0.0) * 3.28084;
+                    }
                 }
                 self.record_msg_stat(
                     "GLOBAL_POSITION_INT",
@@ -1417,6 +1456,18 @@ impl MavlinkUdpReader {
             }
             MavMessage::EXTENDED_SYS_STATE(es) => {
                 self.landed_state = es.landed_state as u8;
+                if self.landed_state == 1
+                    && !self
+                        .last_rangefinder_at
+                        .map(|t| t.elapsed().as_secs_f32() < 1.5)
+                        .unwrap_or(false)
+                    && !self
+                        .last_named_agl_at
+                        .map(|t| t.elapsed().as_secs_f32() < 1.5)
+                        .unwrap_or(false)
+                {
+                    telem.agl_ft = 0.0;
+                }
                 self.record_msg_stat(
                     "EXTENDED_SYS_STATE",
                     hdr.system_id,
@@ -3110,6 +3161,58 @@ mod tests {
         });
         reader.handle_decoded_msg(2, hdr, vfr, ActiveReplyPath::Serial, &mut telem);
         assert!((telem.agl_ft - 0.8202).abs() < 0.05);
+
+        // Regression test from real indoor Pixhawk bench capture:
+        // No GPS fix (0,0), landed_state=1 (ON_GROUND), VFR_HUD=-0.17m, but GLOBAL_POSITION_INT.rel=15.01m.
+        let mut r2 = MavlinkUdpReader::bind(0);
+        let mut t2 = NormalizedTelemetry::default();
+        r2.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::HEARTBEAT(mavlink::ardupilotmega::HEARTBEAT_DATA {
+                custom_mode: 9,
+                mavtype: MavType::MAV_TYPE_QUADROTOR,
+                autopilot: mavlink::ardupilotmega::MavAutopilot::MAV_AUTOPILOT_ARDUPILOTMEGA,
+                base_mode: mavlink::ardupilotmega::MavModeFlag::empty(),
+                system_status: MavState::MAV_STATE_STANDBY,
+                mavlink_version: 3,
+            }),
+            ActiveReplyPath::Serial,
+            &mut t2,
+        );
+        assert_eq!(t2.flight_mode, "LAND");
+        r2.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::EXTENDED_SYS_STATE(mavlink::ardupilotmega::EXTENDED_SYS_STATE_DATA {
+                vtol_state: mavlink::ardupilotmega::MavVtolState::MAV_VTOL_STATE_UNDEFINED,
+                landed_state: mavlink::ardupilotmega::MavLandedState::MAV_LANDED_STATE_ON_GROUND,
+            }),
+            ActiveReplyPath::Serial,
+            &mut t2,
+        );
+        r2.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::GLOBAL_POSITION_INT(mavlink::ardupilotmega::GLOBAL_POSITION_INT_DATA {
+                time_boot_ms: 200,
+                lat: 0,
+                lon: 0,
+                alt: -170,
+                relative_alt: 15_010,
+                vx: 0,
+                vy: 0,
+                vz: 0,
+                hdg: 1170,
+            }),
+            ActiveReplyPath::Serial,
+            &mut t2,
+        );
+        assert!(
+            t2.agl_ft < 0.1,
+            "expected 0.0 ft indoors, got {}",
+            t2.agl_ft
+        );
     }
 
     #[test]

@@ -284,7 +284,10 @@ impl GcsApp {
                 let ekf_ok = snap.ekf_vel_var < 1.0 && snap.ekf_pos_var < 1.0;
                 let vibe_ok = snap.vibe_xyz.iter().all(|&v| v < 15.0);
                 let gps_ok = snap.telemetry.telemetry_live && snap.telemetry.gps_sats >= 6;
-                let batt_ok = snap.telemetry.telemetry_live && bat_pct > 20;
+                let usb_only_pwr = snap.telemetry.telemetry_live && snap.telemetry.battery_v < 3.0;
+                let batt_ok = snap.telemetry.telemetry_live
+                    && snap.telemetry.battery_v >= 3.0
+                    && bat_pct > 20;
                 let lora_ok = snap.lora.link_healthy;
                 let all_ready = snap.telemetry.telemetry_live
                     && ekf_ok
@@ -319,17 +322,20 @@ impl GcsApp {
                     pf_col,
                 );
                 let pf_lbl = if !active_errs.is_empty() {
+                    let kind_word = if has_crit_err { "FAULT" } else { "WARN" };
                     if compact_hud {
                         format!(
-                            "GPS {} • {} ERR",
+                            "GPS {} • {} {}",
                             snap.telemetry.gps_sats,
-                            active_errs.len()
+                            active_errs.len(),
+                            kind_word
                         )
                     } else {
                         format!(
-                            "GPS {} SATS • {} FAULT{} / CHECK",
+                            "GPS {} SATS • {} {}{} / CHECK",
                             snap.telemetry.gps_sats,
                             active_errs.len(),
+                            kind_word,
                             if active_errs.len() == 1 { "" } else { "S" }
                         )
                     }
@@ -388,10 +394,15 @@ impl GcsApp {
                     } else {
                         "RC / MAVLink".to_string()
                     };
+                    let batt_pf_lbl = if usb_only_pwr {
+                        format!("USB {:.1}V (NO BATT)", snap.telemetry.battery_v)
+                    } else {
+                        "Battery >20%".to_string()
+                    };
                     let items = [
                         ("EKF3 / IMU", ekf_ok && vibe_ok),
                         ("GPS 3D Fix", gps_ok),
-                        ("Battery >20%", batt_ok),
+                        (batt_pf_lbl.as_str(), batt_ok),
                         (rc_lbl.as_str(), snap.mavlink_packets > 0),
                         (
                             if snap.lora_usb_connected {
@@ -497,7 +508,9 @@ impl GcsApp {
                     egui::vec2(tr_w, 34.0),
                 );
                 theme::paint_glass_card(p, top_right, 17.0);
-                let bat_col = if bat_pct <= 20 {
+                let bat_col = if usb_only_pwr {
+                    theme::ACCENT_CYAN
+                } else if bat_pct <= 20 {
                     theme::SEMANTIC_CRIT
                 } else {
                     theme::SEMANTIC_SAFE
@@ -505,16 +518,36 @@ impl GcsApp {
                 draw_micro_icon(
                     p,
                     egui::pos2(top_right.left() + 20.0, top_right.center().y),
-                    MicroIcon::Battery(bat_smooth / 100.0),
+                    MicroIcon::Battery(if usb_only_pwr {
+                        0.0
+                    } else {
+                        bat_smooth / 100.0
+                    }),
                     bat_col,
                 );
                 let health_str = if compact_hud {
+                    if usb_only_pwr {
+                        format!(
+                            "USB {:.1}V • {} • N={}",
+                            snap.telemetry.battery_v,
+                            lora_short,
+                            snap.nodes.len()
+                        )
+                    } else {
+                        format!(
+                            "{}% • {:02}:{:02} • {} • N={}",
+                            bat_pct,
+                            hover_s / 60,
+                            hover_s % 60,
+                            lora_short,
+                            snap.nodes.len()
+                        )
+                    }
+                } else if usb_only_pwr {
                     format!(
-                        "{}% • {:02}:{:02} • {} • N={}",
-                        bat_pct,
-                        hover_s / 60,
-                        hover_s % 60,
-                        lora_short,
+                        "USB {:.1}V (NO BATT)  •  {}  •  N={}",
+                        snap.telemetry.battery_v,
+                        lora_txt,
                         snap.nodes.len()
                     )
                 } else {
@@ -910,8 +943,16 @@ impl GcsApp {
                     .as_ref()
                     .map(|f| (f.width, f.height))
                     .unwrap_or((1280, 720));
-                let rng_m =
-                    (snap.rangefinder_m.max(snap.telemetry.agl_ft / 3.28084) * 1.4).max(1.0);
+                let mode_tag = if snap.telemetry.telemetry_live {
+                    snap.telemetry.flight_mode.as_str()
+                } else {
+                    "NO LINK"
+                };
+                let rng_txt = if snap.rangefinder_m > 0.05 {
+                    format!("RNG {:.1}m", snap.rangefinder_m)
+                } else {
+                    "RNG N/A".to_string()
+                };
                 let mono_sz = if compact_hud { 8.5 } else { 9.5 };
                 let gps_line = if has_gps_fix {
                     format!(
@@ -931,7 +972,7 @@ impl GcsApp {
                 tp_card.text(
                     telem_card.min + egui::vec2(10.0, 34.0),
                     egui::Align2::LEFT_CENTER,
-                    format!("RNG {:.1}m • AZM {:03.0}°", rng_m, hdg_deg),
+                    format!("{} • {} • {:03.0}°", mode_tag, rng_txt, hdg_deg),
                     egui::FontId::monospace(mono_sz),
                     theme::TEXT_PRIMARY,
                 );
