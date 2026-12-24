@@ -10,8 +10,8 @@ sudo mkdir -p /etc/isdc
 if [ ! -f /etc/isdc/companion.env ]; then
   sudo tee /etc/isdc/companion.env >/dev/null <<'EOF'
 # ISDC 2027 RPi 5 Companion Configuration
-# ISDC_MODE: auto | camera_only | flight | standalone_cam
-ISDC_MODE=auto
+# ISDC_MODE: standalone_cam | auto | camera_only | flight
+ISDC_MODE=standalone_cam
 SINGLE_CAMERA_ROLE=front
 # Competition safety: keep false on boot so drone never arms/moves autonomously on power-up
 AUTO_EXECUTE=false
