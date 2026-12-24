@@ -74,7 +74,7 @@ fi
 echo "[ISDC RPi5] Ready! Hostname: $(hostname).local | IPs: $(hostname -I)"
 
 if [[ "${1:-}" == "--usb-gadget" ]]; then
-  echo "[ISDC RPi5] Enabling USB-C OTG Ethernet Gadget (usb0 = 10.55.0.1/24)..."
+  echo "[ISDC RPi5] Enabling plug-and-play USB-C OTG NCM Ethernet (usb0 = 10.55.0.1/24)..."
   CFG_TXT="/boot/firmware/config.txt"
   [ -f "$CFG_TXT" ] || CFG_TXT="/boot/config.txt"
   if [ -f "$CFG_TXT" ]; then
@@ -85,15 +85,64 @@ if [[ "${1:-}" == "--usb-gadget" ]]; then
   fi
   CMDLINE="/boot/firmware/cmdline.txt"
   [ -f "$CMDLINE" ] || CMDLINE="/boot/cmdline.txt"
-  if [ -f "$CMDLINE" ] && ! grep -q "modules-load=.*g_ether" "$CMDLINE"; then
-    sudo sed -i 's/rootwait/rootwait modules-load=dwc2,g_ether/' "$CMDLINE"
+  if [ -f "$CMDLINE" ]; then
+    sudo sed -i 's/ modules-load=dwc2,g_ether//g' "$CMDLINE"
+    if ! grep -q "modules-load=.*libcomposite" "$CMDLINE"; then
+      sudo sed -i 's/rootwait/rootwait modules-load=dwc2,libcomposite/' "$CMDLINE"
+    fi
   fi
-  if ! grep -q "g_ether" /etc/modules 2>/dev/null; then
-    echo "g_ether" | sudo tee -a /etc/modules >/dev/null
-  fi
+  sudo sed -i '/^g_ether$/d' /etc/modules 2>/dev/null || true
+  grep -qE '^libcomposite$' /etc/modules 2>/dev/null || echo "libcomposite" | sudo tee -a /etc/modules >/dev/null
+
+  sudo tee /usr/local/sbin/isdc-usb-ncm.sh >/dev/null <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+modprobe libcomposite || true
+mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config
+G="/sys/kernel/config/usb_gadget/isdc_ncm"
+[ -d "$G" ] && exit 0
+UDC="$(ls /sys/class/udc 2>/dev/null | head -n1 || true)"
+[ -n "$UDC" ] || exit 0
+mkdir -p "$G"/{strings/0x409,configs/c.1/strings/0x409,functions/ncm.usb0}
+echo 0x1d6b > "$G/idVendor"
+echo 0x0104 > "$G/idProduct"
+echo 0x0100 > "$G/bcdDevice"
+echo 0x0200 > "$G/bcdUSB"
+SER="$(tr -d '\0\n' </proc/device-tree/serial-number 2>/dev/null || echo isdc-rpi5)"
+echo "$SER" > "$G/strings/0x409/serialnumber"
+echo "ISDC Robotics" > "$G/strings/0x409/manufacturer"
+echo "ISDC RPi5 USB NCM" > "$G/strings/0x409/product"
+echo "ISDC NCM Config" > "$G/configs/c.1/strings/0x409/configuration"
+echo 250 > "$G/configs/c.1/MaxPower"
+# Deterministic locally-administered MACs so Windows keeps adapter settings across boots
+H_BYTE="$(printf '%s' "$SER" | tail -c 4 | od -An -tx1 | awk '{print $1$2}' || echo 'a0b1')"
+echo "02:55:00:01:${H_BYTE:0:2}:${H_BYTE:2:2}" > "$G/functions/ncm.usb0/host_addr"
+echo "02:55:00:02:${H_BYTE:0:2}:${H_BYTE:2:2}" > "$G/functions/ncm.usb0/dev_addr"
+ln -s "$G/functions/ncm.usb0" "$G/configs/c.1/"
+echo "$UDC" > "$G/UDC"
+EOF
+  sudo chmod 0755 /usr/local/sbin/isdc-usb-ncm.sh
+  sudo tee /etc/systemd/system/isdc-usb-ncm.service >/dev/null <<'EOF'
+[Unit]
+Description=ISDC RPi 5 USB-C NCM Ethernet Gadget (Windows/macOS/Linux Plug-and-Play)
+Before=NetworkManager.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/isdc-usb-ncm.sh
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  sudo systemctl daemon-reload >/dev/null 2>&1 || true
+  sudo systemctl enable isdc-usb-ncm.service >/dev/null 2>&1 || true
   if command -v nmcli >/dev/null 2>&1; then
     sudo nmcli con delete "ISDC-USB-Gadget" >/dev/null 2>&1 || true
-    sudo nmcli con add type ethernet ifname usb0 con-name "ISDC-USB-Gadget" ipv4.method manual ipv4.addresses 10.55.0.1/24 >/dev/null 2>&1 || true
+    # Use shared (DHCP server on 10.55.0.1/24) when dnsmasq is installed, else manual 10.55.0.1/24
+    sudo nmcli con add type ethernet ifname usb0 con-name "ISDC-USB-Gadget" ipv4.method shared ipv4.addresses 10.55.0.1/24 connection.autoconnect yes >/dev/null 2>&1 \
+      || sudo nmcli con add type ethernet ifname usb0 con-name "ISDC-USB-Gadget" ipv4.method manual ipv4.addresses 10.55.0.1/24 connection.autoconnect yes >/dev/null 2>&1 || true
   fi
-  echo "[ISDC RPi5] USB-C Gadget configured. Reboot Pi once, then plug USB-C cable into laptop (10.55.0.1)."
+  echo "[ISDC RPi5] USB-C NCM Gadget configured. Reboot Pi once, then plug USB-C cable into laptop (10.55.0.1)."
 fi
