@@ -96,11 +96,20 @@ if [[ "${1:-}" == "--usb-gadget" ]]; then
 
   sudo tee /usr/local/sbin/isdc-usb-ncm.sh >/dev/null <<'EOF'
 #!/usr/bin/env bash
-set -euo pipefail
-modprobe libcomposite || true
-mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config
+set -u
+systemctl stop rpi-usb-gadget.service >/dev/null 2>&1 || true
+modprobe libcomposite >/dev/null 2>&1 || true
+mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config 2>/dev/null || true
 G="/sys/kernel/config/usb_gadget/isdc_ncm"
-[ -d "$G" ] && exit 0
+if [ -d "$G" ] && [ -s "$G/UDC" ]; then
+  exit 0
+fi
+for udc_file in /sys/kernel/config/usb_gadget/*/UDC; do
+  [ -w "$udc_file" ] && echo "" > "$udc_file" 2>/dev/null || true
+done
+for mod in g_ether g_cdc g_serial usb_f_rndis; do
+  modprobe -r "$mod" >/dev/null 2>&1 || true
+done
 UDC="$(ls /sys/class/udc 2>/dev/null | head -n1 || true)"
 [ -n "$UDC" ] || exit 0
 mkdir -p "$G"/{strings/0x409,configs/c.1/strings/0x409,functions/ncm.usb0}
@@ -108,17 +117,26 @@ echo 0x1d6b > "$G/idVendor"
 echo 0x0104 > "$G/idProduct"
 echo 0x0100 > "$G/bcdDevice"
 echo 0x0200 > "$G/bcdUSB"
+echo 0x00 > "$G/bDeviceClass"
+echo 0x00 > "$G/bDeviceSubClass"
+echo 0x00 > "$G/bDeviceProtocol"
 SER="$(tr -d '\0\n' </proc/device-tree/serial-number 2>/dev/null || echo isdc-rpi5)"
 echo "$SER" > "$G/strings/0x409/serialnumber"
 echo "ISDC Robotics" > "$G/strings/0x409/manufacturer"
 echo "ISDC RPi5 USB NCM" > "$G/strings/0x409/product"
 echo "ISDC NCM Config" > "$G/configs/c.1/strings/0x409/configuration"
 echo 250 > "$G/configs/c.1/MaxPower"
-# Deterministic locally-administered MACs so Windows keeps adapter settings across boots
+# Microsoft OS Descriptors so Windows 11 auto-binds usbncm.inf (UsbNcm Host Device)
+echo 1 > "$G/os_desc/use" 2>/dev/null || true
+echo 0xbc > "$G/os_desc/b_vendor_code" 2>/dev/null || true
+echo MSFT100 > "$G/os_desc/qw_sign" 2>/dev/null || true
 H_BYTE="$(printf '%s' "$SER" | tail -c 4 | od -An -tx1 | awk '{print $1$2}' || echo 'a0b1')"
-echo "02:55:00:01:${H_BYTE:0:2}:${H_BYTE:2:2}" > "$G/functions/ncm.usb0/host_addr"
-echo "02:55:00:02:${H_BYTE:0:2}:${H_BYTE:2:2}" > "$G/functions/ncm.usb0/dev_addr"
-ln -s "$G/functions/ncm.usb0" "$G/configs/c.1/"
+echo "02:55:00:01:${H_BYTE:0:2}:${H_BYTE:2:2}" > "$G/functions/ncm.usb0/host_addr" 2>/dev/null || true
+echo "02:55:00:02:${H_BYTE:0:2}:${H_BYTE:2:2}" > "$G/functions/ncm.usb0/dev_addr" 2>/dev/null || true
+mkdir -p "$G/functions/ncm.usb0/os_desc/interface.ncm" 2>/dev/null || true
+echo "WINNCM" > "$G/functions/ncm.usb0/os_desc/interface.ncm/compatible_id" 2>/dev/null || true
+ln -sfn "$G/functions/ncm.usb0" "$G/configs/c.1/ncm.usb0"
+ln -sfn "$G/configs/c.1" "$G/os_desc/c.1" 2>/dev/null || true
 echo "$UDC" > "$G/UDC"
 EOF
   sudo chmod 0755 /usr/local/sbin/isdc-usb-ncm.sh
@@ -137,12 +155,12 @@ ExecStart=/usr/local/sbin/isdc-usb-ncm.sh
 WantedBy=multi-user.target
 EOF
   sudo systemctl daemon-reload >/dev/null 2>&1 || true
+  sudo systemctl mask rpi-usb-gadget.service >/dev/null 2>&1 || true
   sudo systemctl enable isdc-usb-ncm.service >/dev/null 2>&1 || true
   if command -v nmcli >/dev/null 2>&1; then
     sudo nmcli con delete "ISDC-USB-Gadget" >/dev/null 2>&1 || true
-    # Use shared (DHCP server on 10.55.0.1/24) when dnsmasq is installed, else manual 10.55.0.1/24
-    sudo nmcli con add type ethernet ifname usb0 con-name "ISDC-USB-Gadget" ipv4.method shared ipv4.addresses 10.55.0.1/24 connection.autoconnect yes >/dev/null 2>&1 \
-      || sudo nmcli con add type ethernet ifname usb0 con-name "ISDC-USB-Gadget" ipv4.method manual ipv4.addresses 10.55.0.1/24 connection.autoconnect yes >/dev/null 2>&1 || true
+    sudo nmcli con add type ethernet ifname usb0 con-name "ISDC-USB-Gadget" ipv4.method shared ipv4.addresses "10.55.0.1/24, 169.254.55.1/16" connection.autoconnect yes >/dev/null 2>&1 \
+      || sudo nmcli con add type ethernet ifname usb0 con-name "ISDC-USB-Gadget" ipv4.method manual ipv4.addresses "10.55.0.1/24, 169.254.55.1/16" connection.autoconnect yes >/dev/null 2>&1 || true
   fi
   echo "[ISDC RPi5] USB-C NCM Gadget configured. Reboot Pi once, then plug USB-C cable into laptop (10.55.0.1)."
 fi
