@@ -28,10 +28,11 @@ sudo mkdir -p /etc/NetworkManager/conf.d
 sudo tee /etc/NetworkManager/conf.d/99-isdc-wifi-powersave.conf >/dev/null <<'EOF'
 [connection]
 wifi.powersave = 2
+connection.autoconnect-retries = 0
 EOF
 sudo systemctl reload NetworkManager >/dev/null 2>&1 || sudo systemctl restart NetworkManager >/dev/null 2>&1 || true
 
-echo "[3/5] Disabling USB autosuspend for UVC cameras & udev persistence..."
+echo "[3/5] Disabling USB autosuspend & setting Wi-Fi regdom IN in boot cmdline..."
 sudo tee /etc/udev/rules.d/99-isdc-usb-power.rules >/dev/null <<'EOF'
 ACTION=="add", SUBSYSTEM=="usb", ATTR{power/control}="on"
 EOF
@@ -40,6 +41,9 @@ CMDLINE="/boot/firmware/cmdline.txt"
 [ -f "$CMDLINE" ] || CMDLINE="/boot/cmdline.txt"
 if [ -f "$CMDLINE" ] && ! grep -q "usbcore.autosuspend=-1" "$CMDLINE"; then
   sudo sed -i 's/$/ usbcore.autosuspend=-1/' "$CMDLINE"
+fi
+if [ -f "$CMDLINE" ] && ! grep -q "cfg80211.ieee80211_regdom=" "$CMDLINE"; then
+  sudo sed -i 's/$/ cfg80211.ieee80211_regdom=IN/' "$CMDLINE"
 fi
 
 echo "[4/5] Enabling SPI0 + UART0 (/dev/ttyAMA0), bounding journald, and adding user groups..."

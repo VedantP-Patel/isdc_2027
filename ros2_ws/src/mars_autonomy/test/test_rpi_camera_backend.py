@@ -16,7 +16,7 @@ from rpi_camera_backend import (  # noqa: E402
     resolve_camera_selection,
     select_best_mode,
 )
-from rpi5_cam_stream import PeerRegistry, build_isdc_chunks  # noqa: E402
+from rpi5_cam_stream import PeerRegistry, _local_ipv4_bcasts, build_isdc_chunks  # noqa: E402
 from isdc_lora_kill import (  # noqa: E402
     RpiPixhawkUartBridge,
     aes128_decrypt_block,
@@ -124,6 +124,15 @@ class TestRpiCameraStack(unittest.TestCase):
         self.assertTrue(has_valid_mavlink_packet(hb_pkt))
         self.assertFalse(has_valid_mavlink_packet(bytes.fromhex("e6608000009878000680808678060060869880009866181e9e9efee686800000")))
         _ = build_cmd_long(176, 1.0, 9.0, 0, 1)
+
+    def test_local_ipv4_bcasts_returns_valid_non_loopback_ips(self):
+        import socket
+        bcasts = _local_ipv4_bcasts()
+        self.assertIsInstance(bcasts, list)
+        for ip in bcasts:
+            socket.inet_aton(ip)
+            self.assertNotEqual(ip, "0.0.0.0")
+            self.assertNotEqual(ip, "127.255.255.255")
 
 
 if __name__ == "__main__":

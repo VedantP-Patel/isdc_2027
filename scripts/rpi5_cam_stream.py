@@ -2,6 +2,7 @@
 """Zero-dependency RPi 5 Companion Camera + Health Streamer (Native Debian Trixie)."""
 
 import argparse
+import fcntl
 import glob
 import json
 import os
@@ -34,6 +35,32 @@ _MAV_CRC_EXTRA: Dict[int, int] = {
     251: 170,  # NAMED_VALUE_FLOAT
     253: 83,   # STATUSTEXT
 }
+
+
+def _local_ipv4_bcasts() -> List[str]:
+    """Return directed IPv4 broadcast addresses for all non-loopback UP links."""
+    bcasts: List[str] = []
+    try:
+        ifaces = sorted(os.listdir("/sys/class/net"))
+    except OSError:
+        return bcasts
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        for ifname in ifaces:
+            if ifname == "lo":
+                continue
+            try:
+                ifreq = struct.pack("256s", ifname[:15].encode("ascii", errors="ignore"))
+                # SIOCGIFBRDADDR = 0x8919 on Linux
+                res = fcntl.ioctl(probe.fileno(), 0x8919, ifreq)
+                bcast_ip = socket.inet_ntoa(res[20:24])
+                if bcast_ip not in ("0.0.0.0", "127.255.255.255") and bcast_ip not in bcasts:
+                    bcasts.append(bcast_ip)
+            except OSError:
+                continue
+    finally:
+        probe.close()
+    return bcasts
 
 
 def x25_crc(data: bytes) -> int:
@@ -160,6 +187,10 @@ class StandaloneCamCompanion:
     def _make_udp(port: int) -> socket.socket:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        except OSError:
+            pass
         s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4 * 1024 * 1024)
         s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 512 * 1024)
         s.setblocking(False)
@@ -265,6 +296,8 @@ class StandaloneCamCompanion:
                     print(f"[ISDC-CAM] Active GCS peer -> {addr[0]}", flush=True)
                 if data.startswith(b"ISDC_HELLO"):
                     self._send_caps([addr[0]])
+                    if sock is self.mav_sock:
+                        self._send_mav(0, struct.pack("<IBBBBB", 0, 18, 8, 0, 4, 3), comp_id=191)
                 elif len(data) >= 8 and data[0] in (0xFD, 0xFE):
                     self.kill_mon.fc_uart.write_bytes(data)
                 elif data.startswith(b"{"):
@@ -279,7 +312,13 @@ class StandaloneCamCompanion:
         now = time.monotonic()
         if (now - self.last_caps_at) >= 2.0:
             self.last_caps_at = now
-            self._send_caps()
+            active_peers = self.peers.active(now)
+            if active_peers:
+                self._send_caps(active_peers)
+            else:
+                bcasts = _local_ipv4_bcasts()
+                if bcasts:
+                    self._send_caps(bcasts)
         if (now - self.last_health_at) < 2.0:
             return
         self.last_health_at = now
