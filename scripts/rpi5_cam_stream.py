@@ -338,7 +338,7 @@ class StandaloneCamCompanion:
                     fails = 0
                 continue
             fails = 0
-            if (now - self.last_frame_at) < min_dt * 0.9:
+            if self.fps < 28.0 and (now - self.last_frame_at) < min_dt * 0.72:
                 continue
             self.last_frame_at = now
 

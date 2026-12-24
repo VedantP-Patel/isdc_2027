@@ -51,6 +51,8 @@ _VIDIOC_DQBUF = 0xC0585611
 _VIDIOC_STREAMON = 0x40045612
 _VIDIOC_STREAMOFF = 0x40045613
 _VIDIOC_S_PARM = 0xC0CC5616
+_VIDIOC_S_CTRL = 0xC008561C
+_V4L2_CID_EXPOSURE_AUTO_PRIORITY = 0x009A0903
 
 
 @dataclass
@@ -282,6 +284,13 @@ class V4l2MmapMjpegStream:
             raise RuntimeError(f"{self.dev_path} rejected MJPG pixel format (got 0x{actual_pf:08x})")
         self.width = int(actual_w)
         self.height = int(actual_h)
+
+        # Disable dynamic low-light framerate halving so indoor UVC streams hold requested FPS
+        try:
+            ctrl = bytearray(struct.pack("<Ii", _V4L2_CID_EXPOSURE_AUTO_PRIORITY, 0))
+            fcntl.ioctl(self._fd, _VIDIOC_S_CTRL, ctrl)
+        except OSError:
+            pass
 
         # Request target frame interval (best effort; some cameras lock to 30fps MJPG)
         parm = bytearray(204)

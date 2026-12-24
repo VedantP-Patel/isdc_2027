@@ -46,14 +46,17 @@ pub fn apply_tactical_theme(ctx: &egui::Context) {
     visuals.widgets.noninteractive.bg_fill = BG_PANEL;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER_HAIRLINE);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
-    visuals.widgets.inactive.bg_fill = BG_ELEVATED;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER_HAIRLINE);
+    visuals.widgets.inactive.bg_fill = Color32::from_rgb(54, 62, 76);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, GLASS_STROKE);
     visuals.widgets.inactive.rounding = Rounding::same(8.0);
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(44, 49, 58);
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, SEMANTIC_MESH);
+    visuals.widgets.hovered.bg_fill = Color32::from_rgb(66, 76, 94);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT_CYAN);
     visuals.widgets.hovered.rounding = Rounding::same(8.0);
-    visuals.widgets.active.bg_fill = Color32::from_rgb(52, 58, 68);
+    visuals.widgets.active.bg_fill = Color32::from_rgb(74, 86, 106);
     visuals.widgets.active.rounding = Rounding::same(8.0);
+    visuals.selection.bg_fill = ACCENT_CYAN;
+    visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT_CYAN);
+    visuals.slider_trailing_fill = true;
     visuals.window_rounding = Rounding::same(14.0);
 
     let mut style: Style = (*ctx.style()).clone();

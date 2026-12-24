@@ -1022,7 +1022,7 @@ impl GcsApp {
                         .unwrap_or_else(default_cam_modes);
                     egui::Area::new(ui.id().with("hud_cam_ctrl_pop"))
                         .order(egui::Order::Foreground)
-                        .fixed_pos(egui::pos2(telem_card.left() - 228.0, telem_card.top()))
+                        .fixed_pos(egui::pos2(telem_card.left() - 244.0, telem_card.top()))
                         .show(ctx, |ui| {
                             egui::Frame::none()
                                 .fill(theme::GLASS_CAPSULE)
@@ -1030,7 +1030,8 @@ impl GcsApp {
                                 .rounding(10.0)
                                 .inner_margin(8.0)
                                 .show(ui, |ui| {
-                                    ui.set_width(204.0);
+                                    ui.set_width(224.0);
+                                    ui.spacing_mut().slider_width = 132.0;
                                     ui.strong("Live Cam Stream Config");
                                     ui.horizontal_wrapped(|ui| {
                                         for m in modes.iter().take(6) {
