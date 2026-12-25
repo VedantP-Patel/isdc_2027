@@ -5,6 +5,8 @@ edition.workspace = true
 
 [dependencies]
 gcs-protocol = { path = "../gcs-protocol" }
-serialport.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+serialport.workspace = true

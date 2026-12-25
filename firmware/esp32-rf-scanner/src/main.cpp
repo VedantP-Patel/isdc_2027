@@ -97,7 +97,7 @@ static void probe_frequency(float freq_mhz, float bw_khz, uint8_t sf, uint8_t sy
         if (plen == 16 && sync_word == 0x12) {
             KillFrame kf{};
             aes_decrypt_frame(rx_buf, kf);
-            if ((kf.cmd == 0x01 || kf.cmd == 0x02) && kf.boot_epoch > 0) {
+            if ((kf.cmd == 0x01 || kf.cmd == 0x02 || kf.cmd == 0x03) && kf.boot_epoch > 0) {
                 proto = (kf.ack_flag == 0xAA) ? "ISDC_KILL_RX" : "ISDC_KILL_TX";
             } else {
                 proto = "ENCRYPTED_LORA_16B";
@@ -135,6 +135,7 @@ void loop() {
 
     if (g_band == BAND_ALL || g_band == BAND_IN865) {
         for (float f = 865.0f; f <= 868.01f; f += 0.20f) {
+            esp_task_wdt_reset();
             probe_frequency(f, 250.0f, 7, 0x12);
             if (fabsf(f - 865.2f) < 0.05f || fabsf(f - 866.0f) < 0.05f) {
                 probe_frequency(f, 125.0f, 9, 0x34);
@@ -144,12 +145,14 @@ void loop() {
     }
     if (g_band == BAND_ALL || g_band == BAND_433) {
         for (float f = 433.10f; f <= 434.70f; f += 0.20f) {
+            esp_task_wdt_reset();
             probe_frequency(f, 125.0f, 7, 0x12);
             handle_serial_cmds();
         }
     }
     if (g_band == BAND_ALL) {
         for (float f = 903.0f; f <= 927.0f; f += 2.0f) {
+            esp_task_wdt_reset();
             probe_frequency(f, 125.0f, 7, 0x12);
             handle_serial_cmds();
         }

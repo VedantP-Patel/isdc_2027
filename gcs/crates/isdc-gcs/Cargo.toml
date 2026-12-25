@@ -3,6 +3,11 @@ name = "isdc-gcs"
 version.workspace = true
 edition.workspace = true
 
+[lib]
+name = "isdc_gcs"
+path = "src/lib.rs"
+crate-type = ["lib", "cdylib"]
+
 [[bin]]
 name = "isdc-gcs"
 path = "src/main.rs"
@@ -14,7 +19,6 @@ gcs-autopilot = { path = "../gcs-autopilot" }
 gcs-vision = { path = "../gcs-vision" }
 gcs-lora-bridge = { path = "../gcs-lora-bridge" }
 gcs-ui = { path = "../gcs-ui" }
-mimalloc.workspace = true
 clap.workspace = true
 eframe.workspace = true
 egui.workspace = true
@@ -22,6 +26,15 @@ wgpu.workspace = true
 triple_buffer.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+mimalloc.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { workspace = true, features = ["android-native-activity"] }
+winit.workspace = true
+android_logger.workspace = true
+log.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

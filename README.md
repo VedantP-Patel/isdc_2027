@@ -18,9 +18,25 @@ Hardware-first, stage-by-stage ROS 2 + Rust WGPU Ground Control Station + ESP32 
 
 ## Download & Run (Zero-Config Quick Start)
 
-### Option A — Prebuilt Windows GCS (No Rust Install Needed)
-1. Open the GitHub **Actions** tab on the latest green `ISDC 2027 CI` run and download the **`isdc-gcs-windows-x64`** artifact `.zip`.
-2. Extract anywhere and double-click **`Launch_ISDC_2027_GCS.bat`** (or **`RPi5_Desktop.bat`** to open your Raspberry Pi 5 full Linux desktop over Wi-Fi/hotspot/Ethernet).
+### Option A — Prebuilt GitHub Releases (Recommended — Zero Build Tools Needed)
+Download the matching archive directly from the [GitHub Releases](https://github.com/VedantP-Patel/isdc_2027/releases) page:
+
+- **Windows 10/11 (`isdc-2027-vX.Y.Z-gcs-windows-x64.zip`)**: Static CRT build (no VC++ Redistributable required). Extract anywhere and double-click **`Launch_ISDC_2027_GCS.bat`** (or **`Launch_ISDC_2027_GCS_SafeMode_OpenGL.bat`** on older GPUs). Run **`Setup_Windows_GCS_Prereqs.ps1`** as Administrator once to allow UDP `:14550`, `:5600`, `:5601` through Windows Firewall.
+- **Android Phone/Tablet (`isdc-2027-vX.Y.Z-gcs-android-arm64.apk`)**: 100% standalone native WGPU GCS APK. Connect your phone/tablet directly via **USB-C OTG** to any telemetry radio (SiK **433 / 868 / 915 MHz**, CP210x, FTDI, CH340), Pixhawk USB-C, or Spotter ESP32, plus direct Wi-Fi Cam1/Cam2 feeds.
+- **Ubuntu 22.04 / 24.04 / Linux x64 (`isdc-2027-vX.Y.Z-gcs-linux-x64.tar.gz`)**: Extract, run `./install_linux_deps.sh` once, then launch with `./launch_isdc_gcs.sh`.
+- **macOS Apple Silicon (`isdc-2027-vX.Y.Z-gcs-macos-arm64.tar.gz`)**: Extract and launch with `./launch_isdc_gcs_mac.sh` (clears Gatekeeper quarantine automatically).
+- **Raspberry Pi 4B / Pi 5 Companion (`isdc-2027-vX.Y.Z-rpi-companion.tar.gz`)**: Extract on the Pi and run `./setup_companion.sh`.
+- **ESP32 / ESP32-S3 LoRa Firmware (`isdc-2027-vX.Y.Z-esp32-firmware.zip`)**: Pre-built `.bin` images + `Flash_ESP32.ps1` / `flash_esp32.sh`.
+
+#### Versioning & Safe Updates
+- Check updates without touching recordings (`isdc_recordings/`), map tiles (`isdc_map_cache/`), or `.env`:
+  - Windows: `.\Check_For_Updates.ps1 -Apply`
+  - Linux/macOS: `./check_for_updates.sh --apply`
+- Maintainers bumping versions across `VERSION`, `CHANGELOG.md`, Rust `gcs/Cargo.toml`, ROS 2 `package.xml`s, and `android-gcs/app/build.gradle.kts`:
+  ```bash
+  python3 scripts/bump_version.py patch --commit --tag
+  git push origin main --follow-tags
+  ```
 
 ### Option B — Windows Source Clone (`git clone`)
 ```powershell

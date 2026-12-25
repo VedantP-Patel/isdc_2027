@@ -176,7 +176,8 @@ class StandaloneCamCompanion:
         self.mav_seq = 0
         self.running = True
         self.cam_err_msg: Optional[str] = None
-        self.kill_mon = RpiKillMonitor()
+        self.kill_mon = RpiKillMonitor(rc_log_channel=7)
+        self.kill_mon.start_background_loop(self.mav_sock, lambda: self.peers.active(), self.mav_port, hz=50.0)
         print(
             f"[ISDC-CAM] LoRa RF={'none' if self.kill_mon.radio is None else self.kill_mon.radio.name} "
             f"| Kill UDP :14555 active | Pixhawk UART auto-scan ready",
@@ -395,6 +396,7 @@ class StandaloneCamCompanion:
                 if len(chunks) > 20 and (idx % 6) == 5:
                     time.sleep(0.0002)
 
+        self.kill_mon.stop()
         self._close_camera()
 
 

@@ -3,6 +3,8 @@ use crate::{collect_active_errors, default_cam_modes, theme, BenchCommand, GcsAp
 use eframe::egui;
 use gcs_autopilot::{is_valid_baud, LinkMode, StreamRateProfile, STANDARD_BAUDS};
 use gcs_protocol::CameraViewMode;
+use gcs_vision::recorder::{AtmoLogMode, CaptureCamTarget, PhotoFormat, VideoFormat};
+use std::path::PathBuf;
 use std::time::Duration;
 
 impl GcsApp {
@@ -355,7 +357,133 @@ impl GcsApp {
                                 ui.horizontal(|ui| {
                                     ui.label("Recording Output:");
                                     ui.text_edit_singleline(&mut self.output_dir);
+                                    if ui.button("Open Folder").clicked() {
+                                        let dir = PathBuf::from(&self.output_dir);
+                                        let _ = std::fs::create_dir_all(&dir);
+                                        let abs = std::fs::canonicalize(&dir)
+                                            .map(|p| {
+                                                let s = p.to_string_lossy();
+                                                PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s))
+                                            })
+                                            .unwrap_or(dir);
+                                        #[cfg(windows)]
+                                        let _ = std::process::Command::new("explorer")
+                                            .arg(&abs)
+                                            .spawn();
+                                        #[cfg(not(windows))]
+                                        let _ = std::process::Command::new("xdg-open")
+                                            .arg(&abs)
+                                            .spawn();
+                                    }
                                 });
+                                ui.horizontal(|ui| {
+                                    ui.label("Capture Cams:");
+                                    for tgt in [
+                                        CaptureCamTarget::Both,
+                                        CaptureCamTarget::Cam1Only,
+                                        CaptureCamTarget::Cam2Only,
+                                    ] {
+                                        ui.selectable_value(
+                                            &mut self.capture_cam_target,
+                                            tgt,
+                                            tgt.label(),
+                                        );
+                                    }
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("Photo Format (SNAP):");
+                                    for fmt in [PhotoFormat::Jpg, PhotoFormat::Png] {
+                                        ui.selectable_value(
+                                            &mut self.photo_format,
+                                            fmt,
+                                            fmt.label(),
+                                        );
+                                    }
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("Video Format (REC):");
+                                    for fmt in [
+                                        VideoFormat::AviMjpeg,
+                                        VideoFormat::Mp4Ffmpeg,
+                                        VideoFormat::TelemetryOnly,
+                                    ] {
+                                        ui.selectable_value(
+                                            &mut self.video_format,
+                                            fmt,
+                                            fmt.label(),
+                                        );
+                                    }
+                                });
+                                let resolved = std::fs::canonicalize(&self.output_dir)
+                                    .map(|p| {
+                                        let s = p.to_string_lossy();
+                                        s.strip_prefix(r"\\?\").unwrap_or(&s).to_string()
+                                    })
+                                    .unwrap_or_else(|_| self.output_dir.clone());
+                                ui.colored_label(
+                                    theme::TEXT_MUTED,
+                                    format!(
+                                        "Photos: {resolved}{}snaps | Video: {resolved}{}videos",
+                                        std::path::MAIN_SEPARATOR,
+                                        std::path::MAIN_SEPARATOR,
+                                    ),
+                                );
+                                ui.separator();
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label("BME280 CSV Log (2 Hz):");
+                                    for lm in [
+                                        AtmoLogMode::RcCh7,
+                                        AtmoLogMode::RcCh5,
+                                        AtmoLogMode::RcCh6,
+                                        AtmoLogMode::RcCh8,
+                                        AtmoLogMode::AlwaysOn,
+                                        AtmoLogMode::Off,
+                                    ] {
+                                        ui.selectable_value(&mut self.atmo_log_mode, lm, lm.label());
+                                    }
+                                });
+                                if let Some(ch) = self.atmo_log_mode.rc_channel_1based() {
+                                    let opt_key = format!("RC{ch}_OPTION");
+                                    let opt_val = snap.fc_params.get(&opt_key).copied().unwrap_or(0.0).round() as i32;
+                                    if matches!(opt_val, 31 | 154) {
+                                        ui.colored_label(
+                                            theme::SEMANTIC_CRIT,
+                                            format!("WARNING: FC {opt_key}={opt_val} (E-Stop/Term)! Set {opt_key}=0 before using CH{ch} for logging."),
+                                        );
+                                    }
+                                }
+                                let (log_lbl, log_col) = if self.atmo_logger.active {
+                                    (
+                                        format!(
+                                            "LOGGING ON (S{} • {} rows @ 2Hz)",
+                                            self.atmo_logger.session_id,
+                                            self.atmo_logger.rows_written
+                                        ),
+                                        theme::SEMANTIC_SAFE,
+                                    )
+                                } else if let Some(ch) = self.atmo_log_mode.rc_channel_1based() {
+                                    (
+                                        format!(
+                                            "STANDBY (CH{}={}us • flip >1500 to log • {} rows)",
+                                            ch,
+                                            snap.rc_channels[ch - 1],
+                                            self.atmo_logger.rows_written
+                                        ),
+                                        theme::TEXT_MUTED,
+                                    )
+                                } else {
+                                    (
+                                        format!("IDLE ({} rows)", self.atmo_logger.rows_written),
+                                        theme::TEXT_MUTED,
+                                    )
+                                };
+                                ui.colored_label(log_col, log_lbl);
+                                if let Some(ref csvp) = self.atmo_logger.current_csv_path {
+                                    ui.colored_label(
+                                        theme::ACCENT_CYAN,
+                                        format!("CSV: {}", csvp.display()),
+                                    );
+                                }
                             });
                             bento_card().show(&mut cols[1], |ui| {
                                 ui.heading(format!("Elastic Mesh (N={}) & Co-Pilot Split", snap.nodes.len()));

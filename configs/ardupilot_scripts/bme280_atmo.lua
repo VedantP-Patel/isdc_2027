@@ -1,13 +1,14 @@
--- ArduPilot Humidity-Only Coexistence Lua Driver for Bosch BME280 (External I2C)
--- Keeps native Barometer 1 (#29) and Barometer 2 (#137 via BARO_PROBE_EXT=2) active in ArduPilot
--- for Pressure and Temperature, while Lua reads Humidity + t_fine and broadcasts:
---   1) Native MAVLink HYGROMETER_SENSOR (#12920, id=0 -> Mission Planner hygrohumi1/hygrotemp1)
---   2) NAMED_VALUE_FLOAT hum_pct & bme_chip (0x60=BME280, 0x58=BMP280 -> 100%, 0=not found)
--- Uses 1 cached I2C handle per bus (<= 4 total, respecting SCRIPTING_MAX_NUM_I2C_DEVICE=4) + set_address().
+-- ArduPilot Unified Bosch BME280 / BMP280 Lua Driver (External I2C)
+-- Works cleanly with BARO_PROBE_EXT=0 (zero I2C contention) OR alongside native Baro2 if active.
+-- Reads Pressure + Temperature + Humidity in one burst at 2 Hz (500 ms) and broadcasts:
+--   1) MAVLink SCALED_PRESSURE2 (#137 -> Mission Planner press_abs2/temp2, when Baro2 absent)
+--   2) MAVLink HYGROMETER_SENSOR (#12920 -> Mission Planner hygrohumi1/hygrotemp1)
+--   3) NAMED_VALUE_FLOAT bme_chip, temp_c, press_hpa, hum_pct (for ISDC GCS)
 
-local POLL_MS = 1000
+local POLL_MS = 500
 local SCAN_BUSES = { 0, 1, 2, 3 }
 local SCAN_ADDRS = { 0x76, 0x77 }
+local MSG_SCALED_PRESSURE2 = 137
 local MSG_HYGROMETER_SENSOR = 12920
 
 local bus_handles = {}
@@ -15,6 +16,7 @@ local dev = nil
 local chip_id = 0
 local cal = {}
 local mav_inited = false
+local bad_reads = 0
 
 local function to_s8(v)
     return (v >= 128) and (v - 256) or v
@@ -45,12 +47,21 @@ local function read_s16_le(reg)
     return to_s16(u)
 end
 
-local function read_humidity_calibration()
-    -- T1..T3 needed solely for Bosch t_fine temperature-compensation of humidity
+local function read_calibration()
     cal.T1 = read_u16_le(0x88)
     cal.T2 = read_s16_le(0x8A)
     cal.T3 = read_s16_le(0x8C)
-    if not (cal.T1 and cal.T2 and cal.T3) then
+    cal.P1 = read_u16_le(0x8E)
+    cal.P2 = read_s16_le(0x90)
+    cal.P3 = read_s16_le(0x92)
+    cal.P4 = read_s16_le(0x94)
+    cal.P5 = read_s16_le(0x96)
+    cal.P6 = read_s16_le(0x98)
+    cal.P7 = read_s16_le(0x9A)
+    cal.P8 = read_s16_le(0x9C)
+    cal.P9 = read_s16_le(0x9E)
+    if not (cal.T1 and cal.T2 and cal.T3 and cal.P1 and cal.P2 and cal.P3
+            and cal.P4 and cal.P5 and cal.P6 and cal.P7 and cal.P8 and cal.P9) then
         return false
     end
 
@@ -72,19 +83,28 @@ local function read_humidity_calibration()
     return true
 end
 
-local function ensure_humidity_enabled()
-    if chip_id ~= 0x60 then
-        return
-    end
-    local ctrl_h = read_u8(0xF2)
-    if ctrl_h and (ctrl_h % 8) == 0 then
-        local ctrl_m = read_u8(0xF4) or 0x27
-        if (ctrl_m % 4) == 0 then
+local function ensure_sensor_configured()
+    local ctrl_m = read_u8(0xF4) or 0
+    if chip_id == 0x60 then
+        local ctrl_h = read_u8(0xF2)
+        if not ctrl_h or (ctrl_h % 8) == 0 then
+            dev:write_register(0xF2, 0x01)
             ctrl_m = 0x27
         end
-        dev:write_register(0xF2, 0x01)
-        -- Writing ctrl_meas back (unchanged from AP_Baro_BMP280) latches ctrl_hum
-        dev:write_register(0xF4, ctrl_m)
+    end
+    -- Normal mode (bits 1:0 == 3) + 1x temp/press oversampling if sleeping or unconfigured
+    if (ctrl_m % 4) ~= 3 then
+        dev:write_register(0xF5, 0xA0)
+        dev:write_register(0xF4, 0x27)
+    end
+end
+
+local function init_mav()
+    if not mav_inited then
+        mav_inited = true
+        if mavlink and mavlink.init then
+            pcall(mavlink.init, mavlink, 1, 1)
+        end
     end
 end
 
@@ -92,12 +112,7 @@ local function send_hygrometer(temp_c, hum_pct)
     if not (mavlink and mavlink.send_chan and string and string.pack) then
         return
     end
-    if not mav_inited then
-        mav_inited = true
-        if mavlink.init then
-            pcall(mavlink.init, mavlink, 1, 1)
-        end
-    end
+    init_mav()
     local t_cdeg = math.floor(temp_c * 100.0 + 0.5)
     local h_cper = math.floor(hum_pct * 100.0 + 0.5)
     if t_cdeg < -32768 then t_cdeg = -32768 elseif t_cdeg > 32767 then t_cdeg = 32767 end
@@ -106,6 +121,28 @@ local function send_hygrometer(temp_c, hum_pct)
     local payload = string.pack("<i2I2B", t_cdeg, h_cper, 0)
     for ch = 0, 3 do
         pcall(mavlink.send_chan, mavlink, ch, MSG_HYGROMETER_SENSOR, payload)
+    end
+end
+
+local function send_scaled_pressure2(press_hpa, temp_c)
+    if not (mavlink and mavlink.send_chan and string and string.pack) then
+        return
+    end
+    if not press_hpa or press_hpa < 200.0 or press_hpa > 1200.0 then
+        return
+    end
+    init_mav()
+    local boot_ms = 0
+    if millis then
+        local ok, ms = pcall(function() return math.floor(millis():tofloat()) end)
+        if ok and ms then boot_ms = ms end
+    end
+    local t_cdeg = math.floor(temp_c * 100.0 + 0.5)
+    if t_cdeg < -32768 then t_cdeg = -32768 elseif t_cdeg > 32767 then t_cdeg = 32767 end
+    -- SCALED_PRESSURE2 (#137): uint32 time_boot_ms, float press_abs(hPa), float press_diff(hPa), int16 temperature(cdegC)
+    local payload = string.pack("<I4ffi2", boot_ms, press_hpa, 0.0, t_cdeg)
+    for ch = 0, 3 do
+        pcall(mavlink.send_chan, mavlink, ch, MSG_SCALED_PRESSURE2, payload)
     end
 end
 
@@ -138,13 +175,13 @@ local function probe_bme280()
                 if id == 0x60 or id == 0x58 then
                     dev = d
                     chip_id = id
-                    if read_humidity_calibration() then
-                        ensure_humidity_enabled()
+                    if read_calibration() then
+                        ensure_sensor_configured()
                         gcs:send_named_float("bme_chip", chip_id)
                         if chip_id == 0x60 then
-                            gcs:send_text(6, string.format("BME280 (0x60) RH + #12920 active bus %d 0x%02X", bus, addr))
+                            gcs:send_text(6, string.format("BME280 (0x60) P+T+RH (#137+#12920) bus %d 0x%02X", bus, addr))
                         else
-                            gcs:send_text(4, string.format("BMP280 (0x58) bus %d 0x%02X - NO RH hardware, sending 100%%", bus, addr))
+                            gcs:send_text(4, string.format("BMP280 (0x58) P+T bus %d 0x%02X - NO RH hardware", bus, addr))
                         end
                         return true
                     end
@@ -163,26 +200,26 @@ local function update()
         if not probe_bme280() then
             return update, 5000
         end
+        bad_reads = 0
         return update, POLL_MS
     end
 
-    gcs:send_named_float("bme_chip", chip_id)
-    if chip_id ~= 0x60 then
-        -- BMP280 (0x58) has no humidity sensor silicon: publish 100% sentinel
-        local bt = (baro and baro.get_temperature) and (baro:get_temperature(1) or baro:get_temperature(0) or 25.0) or 25.0
-        gcs:send_named_float("hum_pct", 100.0)
-        send_hygrometer(bt, 100.0)
-        return update, POLL_MS
-    end
+    ensure_sensor_configured()
 
-    ensure_humidity_enabled()
-
+    local p_msb = read_u8(0xF7)
+    local p_lsb = read_u8(0xF8)
+    local p_xlsb = read_u8(0xF9)
     local t_msb = read_u8(0xFA)
     local t_lsb = read_u8(0xFB)
     local t_xlsb = read_u8(0xFC)
-    local h_msb = read_u8(0xFD)
-    local h_lsb = read_u8(0xFE)
-    if not (t_msb and t_lsb and t_xlsb and h_msb and h_lsb) then
+    if not (p_msb and p_lsb and p_xlsb and t_msb and t_lsb and t_xlsb) then
+        bad_reads = bad_reads + 1
+        if bad_reads >= 5 then
+            dev = nil
+            chip_id = 0
+            bad_reads = 0
+            return update, 2000
+        end
         return update, POLL_MS
     end
 
@@ -192,15 +229,58 @@ local function update()
     local t_fine = var1 + (d_t * d_t) * cal.T3
     local temp_c = t_fine / 5120.0
 
-    local adc_H = h_msb * 256 + h_lsb
-    local h = t_fine - 76800.0
-    h = (adc_H - (cal.H4 * 64.0 + cal.H5 / 16384.0 * h))
-        * (cal.H2 / 65536.0 * (1.0 + cal.H6 / 67108864.0 * h * (1.0 + cal.H3 / 67108864.0 * h)))
-    h = h * (1.0 - cal.H1 * h / 524288.0)
-    if h < 0.0 then h = 0.0 end
-    if h > 99.9 then h = 99.9 end
+    local adc_P = p_msb * 4096 + p_lsb * 16 + math.floor(p_xlsb / 16)
+    local pv1 = (t_fine / 2.0) - 64000.0
+    local pv2 = pv1 * pv1 * cal.P6 / 32768.0
+    pv2 = pv2 + pv1 * cal.P5 * 2.0
+    pv2 = (pv2 / 4.0) + (cal.P4 * 65536.0)
+    pv1 = (cal.P3 * pv1 * pv1 / 524288.0 + cal.P2 * pv1) / 524288.0
+    pv1 = (1.0 + pv1 / 32768.0) * cal.P1
+    local press_hpa = nil
+    if pv1 ~= 0.0 then
+        local p = 1048576.0 - adc_P
+        p = (p - (pv2 / 4096.0)) * 6250.0 / pv1
+        pv1 = cal.P9 * (p / 32768.0) * (p / 65536.0)
+        pv2 = p * cal.P8 / 32768.0
+        p = p + (pv1 + pv2 + cal.P7) / 16.0
+        press_hpa = p / 100.0
+    end
 
+    local h = 100.0
+    if chip_id == 0x60 then
+        local h_msb = read_u8(0xFD)
+        local h_lsb = read_u8(0xFE)
+        if not (h_msb and h_lsb) then
+            bad_reads = bad_reads + 1
+            if bad_reads >= 5 then
+                dev = nil
+                chip_id = 0
+                bad_reads = 0
+                return update, 2000
+            end
+            return update, POLL_MS
+        end
+        local adc_H = h_msb * 256 + h_lsb
+        h = t_fine - 76800.0
+        h = (adc_H - (cal.H4 * 64.0 + cal.H5 / 16384.0 * h))
+            * (cal.H2 / 65536.0 * (1.0 + cal.H6 / 67108864.0 * h * (1.0 + cal.H3 / 67108864.0 * h)))
+        h = h * (1.0 - cal.H1 * h / 524288.0)
+        if h < 0.0 then h = 0.0 end
+        if h > 99.9 then h = 99.9 end
+    end
+    bad_reads = 0
+
+    gcs:send_named_float("bme_chip", chip_id)
+    gcs:send_named_float("temp_c", temp_c)
+    if press_hpa then
+        gcs:send_named_float("press_hpa", press_hpa)
+    end
     gcs:send_named_float("hum_pct", h)
+
+    local native_baro2_ok = baro and baro.num_instances and baro:num_instances() >= 2 and baro:get_pressure(1)
+    if not native_baro2_ok and press_hpa then
+        send_scaled_pressure2(press_hpa, temp_c)
+    end
     send_hygrometer(temp_c, h)
 
     return update, POLL_MS

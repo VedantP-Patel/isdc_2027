@@ -1,0 +1,367 @@
+name: ISDC 2027 Multi-Platform Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify-gcs:
+    name: Verify Version Sync & Rust Workspace
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Semantic Version Synchronization
+        id: ver
+        run: |
+          python3 scripts/bump_version.py --check
+          VER="$(tr -d ' \t\r\n' < VERSION)"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VER" >> "$GITHUB_OUTPUT"
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            TAG_VER="${GITHUB_REF#refs/tags/v}"
+            if [ "$TAG_VER" != "$VER" ]; then
+              echo "::error::Git tag v$TAG_VER does not match VERSION ($VER)"
+              exit 1
+            fi
+          fi
+
+      - name: Install Linux Serial Dev Libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libudev-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Verify Formatting & Rust Tests
+        working-directory: gcs
+        run: |
+          cargo fmt --check
+          cargo check --workspace
+          cargo test --workspace
+
+      - name: Check Shell Scripts Syntax
+        run: bash -n scripts/*.sh scripts/release/*.sh
+
+  verify-ros2:
+    name: Verify ROS 2 & Python Suite
+    runs-on: ubuntu-24.04
+    container:
+      image: ros:jazzy-ros-base
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ROS 2 & Python Test Dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            python3-pytest python3-yaml python3-opencv \
+            ros-jazzy-cv-bridge ros-jazzy-rclcpp-components \
+            ros-jazzy-geometry-msgs ros-jazzy-nav-msgs ros-jazzy-sensor-msgs
+          rm -rf /var/lib/apt/lists/*
+
+      - name: Build & Test ROS 2 Packages
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          cd ros2_ws
+          colcon build --packages-select drone_interfaces mars_autonomy
+          colcon test --packages-select mars_autonomy
+          colcon test-result --all --verbose
+
+      - name: Run Python Unit Tests
+        run: |
+          python3 -m pytest gcs/exporter/test_exporter.py -v
+          python3 -m pytest ros2_ws/src/mars_autonomy/test/test_rpi_camera_backend.py -v
+          python3 ros2_ws/src/sim_testbed/scripts/generate_mars_world.py \
+            --seed 42 --out-sdf /tmp/release_world.sdf --out-yaml /tmp/release_world.yaml
+
+  build-windows-gcs:
+    name: Build Windows x64 GCS (Static CRT)
+    needs: [verify-gcs, verify-ros2]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Static-CRT isdc-gcs.exe
+        working-directory: gcs
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: |
+          cargo build --release --bin isdc-gcs
+          .\target\release\isdc-gcs.exe --version
+
+      - name: Package Portable Windows Archive
+        shell: pwsh
+        run: |
+          $tag = "${{ needs.verify-gcs.outputs.tag }}"
+          $root = "dist/isdc-2027-$tag-gcs-windows-x64"
+          New-Item -ItemType Directory -Force -Path "$root/configs" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$root/scripts" | Out-Null
+          Copy-Item "gcs/target/release/isdc-gcs.exe" "$root/"
+          Copy-Item "VERSION", "CHANGELOG.md", "requirements.txt", "README.md" "$root/"
+          Copy-Item -Recurse "configs/*" "$root/configs/"
+          Copy-Item "scripts/release/Launch_ISDC_2027_GCS.bat" "$root/"
+          Copy-Item "scripts/release/Launch_ISDC_2027_GCS_SafeMode_OpenGL.bat" "$root/"
+          Copy-Item "scripts/release/Setup_Windows_GCS_Prereqs.ps1" "$root/"
+          Copy-Item "scripts/release/Install_Optional_Python_Tools.bat" "$root/"
+          Copy-Item "scripts/release/Check_For_Updates.ps1" "$root/"
+          Copy-Item "scripts/RPi5_Desktop.bat", "scripts/connect_rpi5_display.ps1", "scripts/setup_rpi5_display.sh", "scripts/bme_rc_kill_logger.py" "$root/scripts/"
+          New-Item -ItemType Directory -Force -Path "release_out" | Out-Null
+          Compress-Archive -Path $root -DestinationPath "release_out/isdc-2027-$tag-gcs-windows-x64.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asset-windows-x64
+          path: release_out/*.zip
+
+  build-linux-gcs:
+    name: Build Linux x64 GCS (Ubuntu 22.04+)
+    needs: [verify-gcs, verify-ros2]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libudev-dev pkg-config libvulkan-dev libxkbcommon-dev \
+            libwayland-dev libgl1-mesa-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build isdc-gcs (Release)
+        working-directory: gcs
+        run: |
+          cargo build --release --bin isdc-gcs
+          ./target/release/isdc-gcs --version
+
+      - name: Package Portable Linux Tarball
+        run: |
+          TAG="${{ needs.verify-gcs.outputs.tag }}"
+          ROOT="dist/isdc-2027-${TAG}-gcs-linux-x64"
+          mkdir -p "$ROOT/configs" release_out
+          cp gcs/target/release/isdc-gcs "$ROOT/"
+          cp VERSION CHANGELOG.md requirements.txt README.md "$ROOT/"
+          cp -r configs/* "$ROOT/configs/"
+          cp scripts/release/install_linux_deps.sh "$ROOT/"
+          cp scripts/release/launch_isdc_gcs.sh "$ROOT/"
+          cp scripts/release/check_for_updates.sh "$ROOT/"
+          chmod +x "$ROOT/isdc-gcs" "$ROOT"/*.sh
+          tar -C dist -czf "release_out/isdc-2027-${TAG}-gcs-linux-x64.tar.gz" "isdc-2027-${TAG}-gcs-linux-x64"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asset-linux-x64
+          path: release_out/*.tar.gz
+
+  build-macos-gcs:
+    name: Build macOS arm64 GCS (Apple Silicon)
+    needs: [verify-gcs, verify-ros2]
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Build isdc-gcs (macOS arm64)
+        working-directory: gcs
+        run: |
+          cargo build --release --target aarch64-apple-darwin --bin isdc-gcs
+          ./target/aarch64-apple-darwin/release/isdc-gcs --version
+
+      - name: Package Portable macOS Tarball
+        run: |
+          TAG="${{ needs.verify-gcs.outputs.tag }}"
+          ROOT="dist/isdc-2027-${TAG}-gcs-macos-arm64"
+          mkdir -p "$ROOT/configs" release_out
+          cp gcs/target/aarch64-apple-darwin/release/isdc-gcs "$ROOT/"
+          cp VERSION CHANGELOG.md requirements.txt README.md "$ROOT/"
+          cp -r configs/* "$ROOT/configs/"
+          cp scripts/release/launch_isdc_gcs_mac.sh "$ROOT/"
+          cp scripts/release/check_for_updates.sh "$ROOT/"
+          chmod +x "$ROOT/isdc-gcs" "$ROOT"/*.sh
+          tar -C dist -czf "release_out/isdc-2027-${TAG}-gcs-macos-arm64.tar.gz" "isdc-2027-${TAG}-gcs-macos-arm64"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asset-macos-arm64
+          path: release_out/*.tar.gz
+
+  build-android-apk:
+    name: Build Standalone Android ARM64 APK
+    needs: [verify-gcs, verify-ros2]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK 26 & SDK 34
+        run: |
+          yes | sdkmanager "ndk;26.3.11579264" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/26.3.11579264" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Build Native Rust Core (arm64-v8a)
+        working-directory: gcs
+        run: |
+          mkdir -p ../android-gcs/app/src/main/jniLibs
+          cargo ndk -t arm64-v8a -p 26 -o ../android-gcs/app/src/main/jniLibs \
+            build -p isdc-gcs --release --lib
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Assemble Standalone Android APK
+        working-directory: android-gcs
+        run: |
+          gradle :app:assembleRelease --no-daemon
+          TAG="${{ needs.verify-gcs.outputs.tag }}"
+          mkdir -p ../release_out
+          APK_PATH="$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)"
+          cp "$APK_PATH" "../release_out/isdc-2027-${TAG}-gcs-android-arm64.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asset-android-arm64
+          path: release_out/*.apk
+
+  build-rpi-and-esp32:
+    name: Build RPi Companion & ESP32 Firmware Bundles
+    needs: [verify-gcs, verify-ros2]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Package Raspberry Pi Companion Bundle
+        run: |
+          TAG="${{ needs.verify-gcs.outputs.tag }}"
+          ROOT="dist/isdc-2027-${TAG}-rpi-companion"
+          mkdir -p "$ROOT/ros2_ws/src" "$ROOT/scripts" release_out
+          cp VERSION CHANGELOG.md requirements.txt Makefile README.md "$ROOT/"
+          cp -r configs "$ROOT/"
+          cp -r scripts/*.py scripts/*.sh "$ROOT/scripts/" 2>/dev/null || true
+          cp scripts/release/setup_companion.sh "$ROOT/"
+          cp -r ros2_ws/src/drone_interfaces ros2_ws/src/mars_autonomy "$ROOT/ros2_ws/src/"
+          chmod +x "$ROOT"/*.sh "$ROOT"/scripts/*.sh 2>/dev/null || true
+          tar -C dist -czf "release_out/isdc-2027-${TAG}-rpi-companion.tar.gz" "isdc-2027-${TAG}-rpi-companion"
+
+      - name: Install PlatformIO & Esptool
+        run: python3 -m pip install --upgrade platformio esptool
+
+      - name: Compile Pre-Built ESP32 & ESP32-S3 Firmware Binaries
+        run: |
+          TAG="${{ needs.verify-gcs.outputs.tag }}"
+          OUT="dist/isdc-2027-${TAG}-esp32-firmware"
+          mkdir -p "$OUT"
+          cp VERSION CHANGELOG.md "$OUT/"
+          cp scripts/release/Flash_ESP32.ps1 scripts/release/flash_esp32.sh "$OUT/"
+          chmod +x "$OUT/flash_esp32.sh"
+
+          for PROJ in esp32-kill-tx esp32-kill-rx esp32-rf-scanner; do
+            for ENV in esp32dev esp32s3; do
+              echo "=== Building $PROJ ($ENV) ==="
+              pio run -d "firmware/$PROJ" -e "$ENV"
+              BDIR="firmware/$PROJ/.pio/build/$ENV"
+              cp "$BDIR/firmware.bin" "$OUT/${PROJ}-${ENV}-firmware.bin"
+              [ -f "$BDIR/bootloader.bin" ] && cp "$BDIR/bootloader.bin" "$OUT/${PROJ}-${ENV}-bootloader.bin"
+              [ -f "$BDIR/partitions.bin" ] && cp "$BDIR/partitions.bin" "$OUT/${PROJ}-${ENV}-partitions.bin"
+
+              CHIP="esp32"
+              BOOT_OFF="0x1000"
+              if [ "$ENV" = "esp32s3" ]; then
+                CHIP="esp32s3"
+                BOOT_OFF="0x0"
+              fi
+              if [ -f "$BDIR/bootloader.bin" ] && [ -f "$BDIR/partitions.bin" ]; then
+                python3 -m esptool --chip "$CHIP" merge_bin \
+                  -o "$OUT/${PROJ}-${ENV}-merged.bin" \
+                  "$BOOT_OFF" "$BDIR/bootloader.bin" \
+                  0x8000 "$BDIR/partitions.bin" \
+                  0x10000 "$BDIR/firmware.bin"
+              fi
+            done
+          done
+
+          (cd dist && python3 -m zipfile -c "../release_out/isdc-2027-${TAG}-esp32-firmware.zip" "isdc-2027-${TAG}-esp32-firmware")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: asset-rpi-and-esp32
+          path: release_out/*
+
+  publish-release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - verify-gcs
+      - verify-ros2
+      - build-windows-gcs
+      - build-linux-gcs
+      - build-macos-gcs
+      - build-android-apk
+      - build-rpi-and-esp32
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release_artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256 Checksums & Release Notes
+        run: |
+          cd release_artifacts
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          cd ..
+          python3 - "${{ needs.verify-gcs.outputs.version }}" <<'PY' > /tmp/release_notes.md
+          import re, sys
+          ver = sys.argv[1]
+          txt = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(rf"(?ms)^## \[{re.escape(ver)}\].*?(?=^## \[|\Z)", txt)
+          body = m.group(0).strip() if m else f"ISDC 2027 v{ver}"
+          print(body)
+          print("\n### Download Guide")
+          print("- **Windows 10/11**: `isdc-2027-v" + ver + "-gcs-windows-x64.zip` (zero-dependency static CRT; extract & run `Launch_ISDC_2027_GCS.bat`)")
+          print("- **Linux x86_64**: `isdc-2027-v" + ver + "-gcs-linux-x64.tar.gz` (run `./install_linux_deps.sh` once, then `./launch_isdc_gcs.sh`)")
+          print("- **macOS Apple Silicon**: `isdc-2027-v" + ver + "-gcs-macos-arm64.tar.gz` (run `./launch_isdc_gcs_mac.sh`)")
+          print("- **Android Phone/Tablet (ARM64)**: `isdc-2027-v" + ver + "-gcs-android-arm64.apk` (100% standalone native APK with USB OTG telemetry across 433/868/915 MHz + Wi-Fi Cam1/Cam2)")
+          print("- **Raspberry Pi 4B / Pi 5 Companion**: `isdc-2027-v" + ver + "-rpi-companion.tar.gz` (run `./setup_companion.sh`)")
+          print("- **ESP32 / ESP32-S3 LoRa Firmware**: `isdc-2027-v" + ver + "-esp32-firmware.zip` (pre-built `.bin` + `Flash_ESP32.ps1` / `flash_esp32.sh`)")
+          PY
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: "ISDC 2027 ${{ needs.verify-gcs.outputs.tag }}"
+          body_path: /tmp/release_notes.md
+          files: release_artifacts/*
+          draft: false
+          prerelease: false

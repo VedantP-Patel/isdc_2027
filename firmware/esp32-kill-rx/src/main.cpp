@@ -29,7 +29,7 @@ static const uint8_t AES_KEY[16] = {
 struct __attribute__((packed)) KillFrame {
     uint32_t boot_epoch;
     uint32_t seq_nonce;
-    uint8_t cmd;          // 0x01 = ARMED_OK, 0x02 = KILL_TRIGGERED
+    uint8_t cmd;          // 0x01 = ARMED_OK, 0x02 = KILL_TRIGGERED, 0x03 = ARM_RESET
     uint8_t ack_flag;
     int8_t rx_rssi_dbm;
     int8_t rx_snr_q4;
@@ -83,7 +83,8 @@ void setup() {
 void loop() {
     esp_task_wdt_reset();
 
-    if (millis() - g_last_heartbeat_ms > DEAD_MAN_MS) {
+    // Only enforce dead-man cutoff after pairing with TX (prevents boot lockout before TX starts)
+    if (g_last_boot_epoch > 0 && (millis() - g_last_heartbeat_ms > DEAD_MAN_MS)) {
         engage_hardware_cutoff();
     }
 
@@ -103,6 +104,10 @@ void loop() {
                 g_last_seq_nonce = pkt.seq_nonce;
                 if (pkt.cmd == 0x02) {
                     engage_hardware_cutoff();
+                } else if (pkt.cmd == 0x03) {
+                    g_latched_kill = false;
+                    g_last_heartbeat_ms = millis();
+                    digitalWrite(PIN_PROPULSION_ENABLE, HIGH);
                 } else if (pkt.cmd == 0x01 && !g_latched_kill) {
                     g_last_heartbeat_ms = millis();
                     digitalWrite(PIN_PROPULSION_ENABLE, HIGH);
@@ -133,7 +138,9 @@ void loop() {
 
     if (millis() - g_last_serial_report_ms >= 1000) {
         g_last_serial_report_ms = millis();
-        const bool alive = (millis() - g_last_heartbeat_ms <= DEAD_MAN_MS) && !g_latched_kill;
+        const bool alive = (g_last_boot_epoch > 0)
+            && (millis() - g_last_heartbeat_ms <= DEAD_MAN_MS)
+            && !g_latched_kill;
         Serial.printf(
             "{\"lora_rssi\":%d,\"lora_snr\":%.1f,\"freq_mhz\":865.2,\"kill_switch_state\":\"%s\"}\n",
             static_cast<int>(g_last_rssi), g_last_snr, g_latched_kill ? "TRIGGERED" : (alive ? "ARMED_OK" : "UNKNOWN"));

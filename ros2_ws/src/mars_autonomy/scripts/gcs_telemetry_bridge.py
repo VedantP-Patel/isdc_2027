@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unified UDP MAVLink v2 + ISDC Chunked Dual-Cam + Post-Flight Report Exporter Bridge."""
 
+import csv
 import fcntl
 import glob
 import json
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import termios
 import time
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
@@ -250,7 +252,16 @@ class IsdcGcsBridge(Node):
         self.lora_last_scan = 0.0
         self.lora_rx_state: Optional[Tuple[float, float, float, float]] = None  # (rssi, snr, freq, kill_val)
         self.lora_rx_at = 0.0
-        self.kill_mon = RpiKillMonitor(exclude_uart_port=self.exclude_serial_port) if RpiKillMonitor is not None else None
+        self.kill_mon = (
+            RpiKillMonitor(exclude_uart_port=self.exclude_serial_port, evidence_dir=self.evidence_dir, rc_log_channel=7)
+            if RpiKillMonitor is not None
+            else None
+        )
+        if self.kill_mon is not None:
+            self.kill_mon.start_background_loop(self.mav_sock, lambda: list(self.gcs_targets), self.mav_port, hz=50.0)
+        self.atmo_csv_fp: Optional[Any] = None
+        self.atmo_csv_writer: Optional[Any] = None
+        self.last_atmo_csv_at = 0.0
 
         # Incoming mission handshake state
         self.incoming_mission_count = 0
@@ -440,7 +451,7 @@ class IsdcGcsBridge(Node):
                                 os.close(fd)
                             except OSError:
                                 pass
-        if self.rpi_i2c_dev is None or (now - self.rpi_i2c_last_poll) < 1.0:
+        if self.rpi_i2c_dev is None or (now - self.rpi_i2c_last_poll) < 0.5:
             return
         self.rpi_i2c_last_poll = now
         fd, _addr, cid, cal = self.rpi_i2c_dev
@@ -843,22 +854,77 @@ class IsdcGcsBridge(Node):
                     except OSError:
                         pass
 
+    def _write_atmo_timeseries_2hz(self, agl_m: float) -> None:
+        if self.last_atmo is None or not self.last_atmo.valid:
+            return
+        now = time.monotonic()
+        if (now - self.last_atmo_csv_at) < 0.48:
+            return
+        self.last_atmo_csv_at = now
+        if self.atmo_csv_writer is None:
+            try:
+                os.makedirs(self.evidence_dir, exist_ok=True)
+                p = os.path.join(self.evidence_dir, "ISDC_2027_Science_Run_atmo_timeseries.csv")
+                self.atmo_csv_fp = open(p, "w", newline="", encoding="utf-8", buffering=1)
+                self.atmo_csv_writer = csv.writer(self.atmo_csv_fp)
+                self.atmo_csv_writer.writerow([
+                    "utc_time", "elapsed_s", "phase", "agl_m", "agl_ft",
+                    "gps_lat", "gps_lon", "temp_c", "pressure_hpa", "humidity_pct",
+                    "air_density_kg_m3", "dew_point_c", "source",
+                ])
+            except OSError:
+                return
+        tc = float(self.last_atmo.temperature_c)
+        ph = float(self.last_atmo.pressure_hpa)
+        rh = float(self.last_atmo.humidity_pct)
+        rho = (ph * 100.0) / (287.05 * max(50.0, tc + 273.15)) if ph > 10.0 else 0.0
+        dp = ""
+        if 0.5 <= rh <= 99.8:
+            g = math.log(rh / 100.0) + (17.625 * tc) / (243.04 + tc)
+            dp = f"{(243.04 * g) / (17.625 - g):.2f}"
+        phase = self.last_status.phase if self.last_status is not None else (self.last_phase or "IDLE")
+        assert self.atmo_csv_writer is not None and self.atmo_csv_fp is not None
+        self.atmo_csv_writer.writerow([
+            datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
+            f"{now - self.t0:.2f}",
+            phase,
+            f"{agl_m:.2f}",
+            f"{agl_m * 3.28084:.2f}",
+            f"{self.lat_deg:.7f}",
+            f"{self.lon_deg:.7f}",
+            f"{tc:.2f}" if -60.0 <= tc <= 100.0 else "",
+            f"{ph:.2f}" if 200.0 <= ph <= 1200.0 else "",
+            f"{rh:.1f}" if 0.0 <= rh <= 100.0 else "",
+            f"{rho:.4f}" if rho > 0.0 else "",
+            dp,
+            str(getattr(self.last_atmo, "source", "")),
+        ])
+        self.atmo_csv_fp.flush()
+
     def _mav_tx_and_rx_tick(self) -> None:
         self._sync_active_peers()
         self._poll_gcs_rx()
         self._poll_lora_rx_serial()
+        self._probe_and_poll_rpi_bme280()
+        extra_atmo = None
+        if self.last_atmo is not None and self.last_atmo.valid:
+            extra_atmo = (
+                float(self.last_atmo.temperature_c),
+                float(self.last_atmo.pressure_hpa),
+                float(self.last_atmo.humidity_pct),
+            )
         if self.kill_mon is not None:
-            _killed, kill_alert = self.kill_mon.poll(self.mav_sock, self.gcs_targets, self.mav_port)
+            _killed, kill_alert = self.kill_mon.poll(self.mav_sock, self.gcs_targets, self.mav_port, extra_atmo=extra_atmo)
             if self.kill_mon.radio is not None or self.kill_mon.last_rx_at > 0:
                 self.lora_rx_state = self.kill_mon.status_floats()
                 self.lora_rx_at = time.monotonic()
             if kill_alert:
                 msg_b = kill_alert[:50].encode("ascii", errors="ignore")
                 self._send_mav_comp(253, struct.pack("<B50s", 1, msg_b.ljust(50, b"\x00")), comp_id=191)
-        self._probe_and_poll_rpi_bme280()
         t_ms = self._boot_ms()
         self._poll_and_send_rpi_health(t_ms)
         agl = self.agl_m if self.agl_m > 0.05 else self.odom_z
+        self._write_atmo_timeseries_2hz(agl)
 
         # HEARTBEAT (id=0): custom_mode(u32), type(u8=2 QUADROTOR), autopilot(u8=3 ARDUPILOTMEGA), base_mode(u8), status(u8=4), ver(u8=3)
         base_mode = 128 if self.armed else 0
@@ -954,6 +1020,13 @@ def main(args=None) -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        if node.kill_mon is not None:
+            node.kill_mon.stop()
+        if node.atmo_csv_fp is not None:
+            try:
+                node.atmo_csv_fp.close()
+            except OSError:
+                pass
         if node.bookmarks or node.total_frames > 0:
             node.export_evidence()
         node.destroy_node()

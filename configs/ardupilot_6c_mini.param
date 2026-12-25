@@ -22,11 +22,11 @@ SR1_EXTRA2,5
 SR1_EXTRA3,1
 SR1_POSITION,3
 SR1_RC_CHAN,2
-SR1_RAW_SENS,1
+SR1_RAW_SENS,2
 
-# Companion Computer Link on TELEM2 (SERIAL2 / Pi UART5 @ 921600 — or 57/115 if SiK is wired here)
+# Companion Computer Link on TELEM2 (SERIAL2 / Pi UART5 @ 57600 baud)
 SERIAL2_PROTOCOL,2
-SERIAL2_BAUD,921600
+SERIAL2_BAUD,57
 SERIAL2_OPTIONS,0
 SR2_EXT_STAT,2
 SR2_EXTRA1,10
@@ -61,17 +61,60 @@ EK3_DRAG_BCOEF_Y,18.0
 EK3_DRAG_MCOEF,0.18
 BARO1_WCF_ENABLE,1
 
-# Pilot B Spotter Kill Switch (RC7 = Motor Emergency Stop) & RTL (RC8)
-RC7_OPTION,31
-RC8_OPTION,4
+# Flight Modes (CH6 3-pos: STABILIZE -> ALT_HOLD -> LOITER; LAND removed from accidental edge flips)
+FLTMODE_CH,6
+FLTMODE1,0
+FLTMODE2,0
+FLTMODE3,0
+FLTMODE4,2
+FLTMODE5,0
+FLTMODE6,5
+
+# AUX Channels: CH7 = 2 Hz BME280 CSV logging toggle; CH8 = Arm/Disarm (153)
+RC7_OPTION,0
+RC8_OPTION,153
+
+# Harmonic Notch Filter (throttle-based) + Full-IMU Batch FFT Logging + Thrust Linearization
+INS_GYRO_FILTER,20
+INS_ACCEL_FILTER,20
+INS_HNTCH_ENABLE,1
+INS_HNTCH_MODE,1
+INS_HNTCH_REF,0.44
+INS_HNTCH_FREQ,80
+INS_HNTCH_BW,40
+INS_HNTCH_ATT,40
+INS_HNTCH_HMNCS,3
+INS_LOG_BAT_MASK,7
+INS_LOG_BAT_OPT,4
+MOT_THST_EXPO,0.55
+ATC_THR_MIX_MAN,0.5
+MOT_YAW_HEADROOM,250
+
+# Dual-Compass Redundancy (External Primary #1 + Internal Backup #2; calibrate both cleanly outdoors)
+COMPASS_USE,1
+COMPASS_USE2,1
+COMPASS_EXTERNAL,1
+COMPASS_EXTERN2,0
+COMPASS_ORIENT,6
+COMPASS_ORIENT2,0
+EK3_MAG_CAL,3
+
+# Battery Failsafe Bypass (no voltage sense wire wired to FC; monitor pack externally pre-flight)
+BATT_LOW_VOLT,0
+BATT_CRT_VOLT,0
+BATT_FS_LOW_ACT,0
+BATT_FS_CRT_ACT,0
+MOT_BAT_VOLT_MAX,0
+MOT_BAT_VOLT_MIN,0
 
 # AA-Battery Gripper Servo on AUX1 / SERVO9 (RC pass-through + MAV_CMD_DO_SET_SERVO in GUIDED)
 SERVO9_FUNCTION,0
 SERVO9_MIN,1000
 SERVO9_MAX,2000
 
-# External I2C BME280 / BMP280 on Pixhawk 6C Mini I2C port (Mode A: Native Pressure+Temp on SCALED_PRESSURE2)
-# NOTE: To stream Humidity% too via APM/scripts/bme280_atmo.lua (Mode B), set BARO_PROBE_EXT,0 and SCR_ENABLE,1
+# External I2C BME280 / BMP280 on Pixhawk 6C Mini I2C port (Mode B Unified Lua: P+T+RH on #137 + #12920)
 BARO_EXT_BUS,-1
-BARO_PROBE_EXT,2
+BARO_PROBE_EXT,0
 BARO_PRIMARY,0
+SCR_ENABLE,1
+SCR_HEAP_SIZE,204800

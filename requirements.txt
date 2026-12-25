@@ -1,0 +1,10 @@
+# ISDC 2027 Ground & Companion Python Dependencies
+# NOTE: isdc-gcs (desktop/Android GCS binary) has ZERO Python dependencies.
+# Install these ONLY on Raspberry Pi companion computers or workstations
+# running helper/telemetry/mission/simulation scripts.
+
+pymavlink>=2.4.41
+pyserial>=3.5
+numpy>=1.24.0
+opencv-python-headless>=4.8.0
+esptool>=4.7.0

@@ -19,6 +19,9 @@ static constexpr int PIN_KILL_SWITCH = 4;  // Active-LOW physical E-stop switch 
 static constexpr uint16_t UDP_KILL_PORT = 14555;
 static constexpr unsigned long ACK_STALE_MS = 1200;
 
+static constexpr unsigned long LORA_ACK_WAIT_MS = 80;
+static constexpr int REARM_BURST_FRAMES = 5;
+
 enum RadioKind { RADIO_NONE = 0, RADIO_SX1278_433 = 1, RADIO_SX1262_865 = 2 };
 
 static Module * g_mod = nullptr;
@@ -43,7 +46,7 @@ static const uint8_t AES_KEY[16] = {
 struct __attribute__((packed)) KillFrame {
     uint32_t boot_epoch;
     uint32_t seq_nonce;
-    uint8_t cmd;          // 0x01 = ARMED_OK heartbeat, 0x02 = KILL_TRIGGERED
+    uint8_t cmd;          // 0x01 = ARMED_OK heartbeat, 0x02 = KILL_TRIGGERED, 0x03 = ARM_RESET
     uint8_t ack_flag;     // 0x00 = TX->RX, 0xAA = RX->TX ACK
     int8_t rx_rssi_dbm;
     int8_t rx_snr_q4;
@@ -57,6 +60,7 @@ static unsigned long g_last_tx_ms = 0;
 static unsigned long g_last_ack_ms = 0;
 static bool g_has_ack = false;
 static bool g_soft_killed = false;
+static int g_rearm_burst = 0;
 static float g_real_rssi = -45.0f;
 static float g_real_snr = 9.0f;
 static bool g_rx_relay_armed = true;
@@ -157,6 +161,29 @@ static void probe_lora_hardware() {
     g_freq_mhz = 2412.0f;
 }
 
+static void poll_udp_acks() {
+    if (!g_wifi_enabled || WiFi.status() != WL_CONNECTED) {
+        return;
+    }
+    int sz = udp.parsePacket();
+    while (sz > 0) {
+        uint8_t ubuf[32]{};
+        int rd = udp.read(ubuf, sizeof(ubuf));
+        if (rd == 16) {
+            KillFrame ack{};
+            aes_decrypt(ubuf, ack);
+            if (ack.ack_flag == 0xAA && ack.boot_epoch == g_boot_epoch) {
+                g_last_ack_ms = millis();
+                g_has_ack = true;
+                g_real_rssi = static_cast<float>(ack.rx_rssi_dbm);
+                g_real_snr = static_cast<float>(ack.rx_snr_q4) / 4.0f;
+                g_rx_relay_armed = (ack.rx_relay_on == 1);
+            }
+        }
+        sz = udp.parsePacket();
+    }
+}
+
 static void transmit_and_poll_ack(uint8_t cmd) {
     KillFrame pkt{};
     pkt.boot_epoch = g_boot_epoch;
@@ -170,7 +197,7 @@ static void transmit_and_poll_ack(uint8_t cmd) {
     if (g_radio_kind == RADIO_SX1262_865 && g_sx1262 != nullptr) {
         g_sx1262->transmit(cipher, sizeof(cipher));
         uint8_t rx_buf[16]{};
-        if (g_sx1262->receive(rx_buf, sizeof(rx_buf), 25) == RADIOLIB_ERR_NONE) {
+        if (g_sx1262->receive(rx_buf, sizeof(rx_buf), LORA_ACK_WAIT_MS) == RADIOLIB_ERR_NONE) {
             KillFrame ack{};
             aes_decrypt(rx_buf, ack);
             if (ack.ack_flag == 0xAA && ack.boot_epoch == g_boot_epoch && ack.seq_nonce == pkt.seq_nonce) {
@@ -184,7 +211,7 @@ static void transmit_and_poll_ack(uint8_t cmd) {
     } else if (g_radio_kind == RADIO_SX1278_433 && g_sx1278 != nullptr) {
         g_sx1278->transmit(cipher, sizeof(cipher));
         uint8_t rx_buf[16]{};
-        if (g_sx1278->receive(rx_buf, sizeof(rx_buf), 35) == RADIOLIB_ERR_NONE) {
+        if (g_sx1278->receive(rx_buf, sizeof(rx_buf), LORA_ACK_WAIT_MS) == RADIOLIB_ERR_NONE) {
             KillFrame ack{};
             aes_decrypt(rx_buf, ack);
             if (ack.ack_flag == 0xAA && ack.boot_epoch == g_boot_epoch && ack.seq_nonce == pkt.seq_nonce) {
@@ -201,24 +228,7 @@ static void transmit_and_poll_ack(uint8_t cmd) {
         udp.beginPacket(g_udp_target.c_str(), UDP_KILL_PORT);
         udp.write(cipher, sizeof(cipher));
         udp.endPacket();
-
-        int sz = udp.parsePacket();
-        while (sz > 0) {
-            uint8_t ubuf[32]{};
-            int rd = udp.read(ubuf, sizeof(ubuf));
-            if (rd == 16) {
-                KillFrame ack{};
-                aes_decrypt(ubuf, ack);
-                if (ack.ack_flag == 0xAA && ack.boot_epoch == g_boot_epoch) {
-                    g_last_ack_ms = millis();
-                    g_has_ack = true;
-                    g_real_rssi = static_cast<float>(ack.rx_rssi_dbm);
-                    g_real_snr = static_cast<float>(ack.rx_snr_q4) / 4.0f;
-                    g_rx_relay_armed = (ack.rx_relay_on == 1);
-                }
-            }
-            sz = udp.parsePacket();
-        }
+        poll_udp_acks();
     }
 }
 
@@ -266,10 +276,14 @@ static void process_serial_cmds() {
                 up.toUpperCase();
                 if (up.indexOf("KILL") >= 0) {
                     g_soft_killed = true;
+                    g_rearm_burst = 0;
                     g_rx_relay_armed = false;
                 } else if (up.indexOf("ARM") >= 0 || up.indexOf("RESET") >= 0) {
                     g_soft_killed = false;
-                    g_rx_relay_armed = true;
+                    if (digitalRead(PIN_KILL_SWITCH) == HIGH) {
+                        g_rearm_burst = REARM_BURST_FRAMES;
+                        g_rx_relay_armed = true;
+                    }
                 } else if (up.indexOf("SET_WIFI") >= 0) {
                     String s = extract_json_str(g_serial_buf, "ssid");
                     String p = extract_json_str(g_serial_buf, "pass");
@@ -336,17 +350,24 @@ void setup() {
 void loop() {
     esp_task_wdt_reset();
     process_serial_cmds();
+    poll_udp_acks();
     const bool hw_killed = (digitalRead(PIN_KILL_SWITCH) == LOW);
     const bool killed = hw_killed || g_soft_killed;
     const unsigned long now = millis();
 
     if (killed) {
+        g_rearm_burst = 0;
         for (int i = 0; i < 3; ++i) {
             transmit_and_poll_ack(0x02);
             delay(4);
         }
         emit_status_json(true);
         delay(80);
+    } else if (g_rearm_burst > 0) {
+        --g_rearm_burst;
+        transmit_and_poll_ack(0x03);
+        emit_status_json(false);
+        delay(20);
     } else if (now - g_last_tx_ms >= 100) {
         g_last_tx_ms = now;
         transmit_and_poll_ack(0x01);

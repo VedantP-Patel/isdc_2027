@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Silicon Labs CP210x (SiK 433 / 868 / 915 MHz telemetry radios, ESP32 DevKit) -->
+    <usb-device vendor-id="4292" />
+    <!-- FTDI FT232R / FT231X / RFD900x / Pixhawk telemetry -->
+    <usb-device vendor-id="1027" />
+    <!-- WCH CH340 / CH341 USB-UART telemetry radios -->
+    <usb-device vendor-id="6790" />
+    <!-- Prolific PL2303 USB-UART -->
+    <usb-device vendor-id="1659" />
+    <!-- CubePilot CubeOrange / CubeBlack / CubePurple native USB-C -->
+    <usb-device vendor-id="11694" />
+    <!-- Holybro Pixhawk 4 / 6X / 6C / 6C Mini native USB-C -->
+    <usb-device vendor-id="12642" />
+    <!-- ArduPilot / ChibiOS native USB CDC -->
+    <usb-device vendor-id="4617" />
+    <!-- STMicroelectronics Virtual COM / Pixhawk -->
+    <usb-device vendor-id="1155" />
+    <!-- PX4 / 3DR Pixhawk FMU -->
+    <usb-device vendor-id="9900" />
+    <!-- Espressif ESP32-S3 native USB CDC (Spotter / LoRa Kill TX) -->
+    <usb-device vendor-id="12346" />
+    <!-- Generic USB CDC-ACM telemetry adapters -->
+    <usb-device class="2" />
+</resources>

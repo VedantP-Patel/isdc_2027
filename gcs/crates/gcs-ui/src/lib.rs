@@ -27,7 +27,11 @@ use gcs_protocol::{
     RfEmitterHit,
 };
 use gcs_scheduler::AssignmentTable;
-use gcs_vision::recorder::{format_srt_cue, BookmarkRecord, FlightRecorder};
+use gcs_vision::recorder::{
+    format_srt_cue, utc_timestamp_ms_tag, utc_timestamp_tag, AtmoCsvLogger, AtmoCsvSample,
+    AtmoLogMode, BookmarkRecord, CaptureCamTarget, FlightRecorder, MediaRecorder, PhotoFormat,
+    VideoFormat,
+};
 use gcs_vision::LiveFrame;
 use gcs_vision::VisionPipelineConfig;
 use map_tiles::{MapStyle, MapTileManager};
@@ -453,6 +457,14 @@ pub struct GcsApp {
     pub(crate) pinned_target_id: Option<u32>,
     pub(crate) recording: bool,
     pub(crate) recorder: Option<FlightRecorder>,
+    pub(crate) media_recorder: MediaRecorder,
+    pub(crate) atmo_logger: AtmoCsvLogger,
+    pub(crate) atmo_log_mode: AtmoLogMode,
+    pub(crate) photo_format: PhotoFormat,
+    pub(crate) video_format: VideoFormat,
+    pub(crate) capture_cam_target: CaptureCamTarget,
+    pub(crate) last_rec_cam1_seq: u64,
+    pub(crate) last_rec_cam2_seq: u64,
     pub(crate) recorded_bookmarks: Vec<BookmarkRecord>,
     pub(crate) export_status: Option<String>,
     pub(crate) pip_pos_norm: [f32; 2],
@@ -586,6 +598,14 @@ impl GcsApp {
             pinned_target_id: None,
             recording: false,
             recorder: None,
+            media_recorder: MediaRecorder::spawn(),
+            atmo_logger: AtmoCsvLogger::new(),
+            atmo_log_mode: AtmoLogMode::RcCh7,
+            photo_format: PhotoFormat::Jpg,
+            video_format: VideoFormat::AviMjpeg,
+            capture_cam_target: CaptureCamTarget::Both,
+            last_rec_cam1_seq: 0,
+            last_rec_cam2_seq: 0,
             recorded_bookmarks: Vec::new(),
             export_status: None,
             pip_pos_norm: [0.24, 0.68],
@@ -706,6 +726,43 @@ impl eframe::App for GcsApp {
                     self.mp_meta_synced = true;
                 }
             }
+        }
+        if let Some(note) = self.media_recorder.take_status_note() {
+            self.snap_toast = Some(note);
+        }
+
+        let atmo_sample = AtmoCsvSample {
+            flight_mode: snap.telemetry.flight_mode.clone(),
+            armed: snap.telemetry.armed,
+            gps_lat: snap.telemetry.gps_lat,
+            gps_lon: snap.telemetry.gps_lon,
+            agl_ft: snap.telemetry.agl_ft,
+            temp_c: snap.telemetry.esp_temp_c,
+            pressure_hpa: snap.telemetry.esp_pressure_hpa,
+            humidity_pct: snap.telemetry.esp_humidity_pct,
+            baro1_press_temp: snap.baro1_press_temp,
+            baro2_press_temp: snap.baro2_press_temp,
+            bme_chip_id: snap.bme_chip_id,
+        };
+        if let Some(toggled_on) = self.atmo_logger.step(
+            self.atmo_log_mode,
+            &snap.rc_channels,
+            snap.telemetry.telemetry_live,
+            &PathBuf::from(&self.output_dir),
+            &atmo_sample,
+        ) {
+            let msg = if toggled_on {
+                format!(
+                    "BME CSV LOGGING ON (S{} @ 2Hz)",
+                    self.atmo_logger.session_id
+                )
+            } else {
+                format!(
+                    "BME CSV LOGGING PAUSED ({} rows)",
+                    self.atmo_logger.rows_written
+                )
+            };
+            self.snap_toast = Some((msg, Instant::now()));
         }
         self.map_tiles.poll_ready(ctx);
         if self.map_follow_drone
@@ -953,10 +1010,26 @@ impl eframe::App for GcsApp {
         }
         if trigger_snap {
             let snap_dir = PathBuf::from(&self.output_dir).join("snaps");
-            let _ = std::fs::create_dir_all(&snap_dir);
+            let tag = utc_timestamp_ms_tag();
             let ts_ms = self.start_time.elapsed().as_millis() as u64;
+            let cam1 = if self.capture_cam_target.include_cam1() {
+                snap.cam1_frame
+                    .as_ref()
+                    .map(|f| (snap.cam1_label.clone(), Arc::clone(f)))
+            } else {
+                None
+            };
+            let cam2 = if self.capture_cam_target.include_cam2() {
+                snap.cam2_frame
+                    .as_ref()
+                    .map(|f| (snap.cam2_label.clone(), Arc::clone(f)))
+            } else {
+                None
+            };
             let meta = serde_json::json!({
+                "timestamp_tag": tag,
                 "timestamp_ms": ts_ms,
+                "photo_format": self.photo_format.label(),
                 "gps_lat": snap.telemetry.gps_lat,
                 "gps_lon": snap.telemetry.gps_lon,
                 "agl_ft": snap.telemetry.agl_ft,
@@ -966,25 +1039,60 @@ impl eframe::App for GcsApp {
                 "esp_humidity_pct": snap.telemetry.esp_humidity_pct,
                 "detections": snap.detections.boxes.len(),
             });
-            let path = snap_dir.join(format!("snap_{ts_ms}.json"));
-            if let Ok(js) = serde_json::to_string_pretty(&meta) {
-                let _ = std::fs::write(&path, js);
-                self.snap_toast = Some((format!("SNAP SAVED ({ts_ms})"), Instant::now()));
-            }
+            self.media_recorder
+                .save_snapshot(snap_dir, tag, self.photo_format, cam1, cam2, meta);
         }
         if trigger_rec {
             self.recording = !self.recording;
             if self.recording {
                 self.rec_start = Some(Instant::now());
                 self.last_srt_sec = u64::MAX;
+                self.last_rec_cam1_seq = 0;
+                self.last_rec_cam2_seq = 0;
                 let rec_path = PathBuf::from(&self.output_dir).join("flight_bookmarks.jsonl");
                 self.recorder = Some(FlightRecorder::spawn(rec_path));
+                if self.video_format != VideoFormat::TelemetryOnly {
+                    let videos_dir = PathBuf::from(&self.output_dir).join("videos");
+                    self.media_recorder.start_video(
+                        videos_dir,
+                        utc_timestamp_tag(),
+                        self.video_format,
+                        self.capture_cam_target,
+                    );
+                }
+                self.snap_toast = Some((
+                    format!(
+                        "REC STARTED ({} • {})",
+                        self.video_format.label(),
+                        self.capture_cam_target.label()
+                    ),
+                    Instant::now(),
+                ));
             } else {
                 self.rec_start = None;
                 self.recorder = None;
+                self.media_recorder.stop_video();
             }
         }
         if self.recording {
+            if self.video_format != VideoFormat::TelemetryOnly {
+                if self.capture_cam_target.include_cam1() {
+                    if let Some(ref f1) = snap.cam1_frame {
+                        if f1.seq != self.last_rec_cam1_seq {
+                            self.last_rec_cam1_seq = f1.seq;
+                            self.media_recorder.push_video_frame(0, Arc::clone(f1));
+                        }
+                    }
+                }
+                if self.capture_cam_target.include_cam2() {
+                    if let Some(ref f2) = snap.cam2_frame {
+                        if f2.seq != self.last_rec_cam2_seq {
+                            self.last_rec_cam2_seq = f2.seq;
+                            self.media_recorder.push_video_frame(1, Arc::clone(f2));
+                        }
+                    }
+                }
+            }
             if let Some(rs) = self.rec_start {
                 let sec = rs.elapsed().as_secs();
                 if sec != self.last_srt_sec {
@@ -1010,6 +1118,43 @@ impl eframe::App for GcsApp {
                     }
                 }
             }
+        }
+        if let Some(note) = self.media_recorder.take_status_note() {
+            self.snap_toast = Some(note);
+        }
+
+        let atmo_sample = AtmoCsvSample {
+            flight_mode: snap.telemetry.flight_mode.clone(),
+            armed: snap.telemetry.armed,
+            gps_lat: snap.telemetry.gps_lat,
+            gps_lon: snap.telemetry.gps_lon,
+            agl_ft: snap.telemetry.agl_ft,
+            temp_c: snap.telemetry.esp_temp_c,
+            pressure_hpa: snap.telemetry.esp_pressure_hpa,
+            humidity_pct: snap.telemetry.esp_humidity_pct,
+            baro1_press_temp: snap.baro1_press_temp,
+            baro2_press_temp: snap.baro2_press_temp,
+            bme_chip_id: snap.bme_chip_id,
+        };
+        if let Some(toggled_on) = self.atmo_logger.step(
+            self.atmo_log_mode,
+            &snap.rc_channels,
+            snap.telemetry.telemetry_live,
+            &PathBuf::from(&self.output_dir),
+            &atmo_sample,
+        ) {
+            let msg = if toggled_on {
+                format!(
+                    "BME CSV LOGGING ON (S{} @ 2Hz)",
+                    self.atmo_logger.session_id
+                )
+            } else {
+                format!(
+                    "BME CSV LOGGING PAUSED ({} rows)",
+                    self.atmo_logger.rows_written
+                )
+            };
+            self.snap_toast = Some((msg, Instant::now()));
         }
 
         if self.reflex_enabled && snap.local_power_profile != PowerProfile::Eco {

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Raspberry Pi 5 Airborne LoRa (SX1278/SX1262 SPI0 + UDP :14555) & Pixhawk UART Kill Bridge."""
 
+import csv
 import glob
 import json
 import math
@@ -9,7 +10,9 @@ import select
 import socket
 import struct
 import termios
+import threading
 import time
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 try:
@@ -128,7 +131,7 @@ def decode_kill_frame(raw16: bytes) -> Optional[Tuple[int, int, int, int]]:
         return None
     dec = aes128_decrypt_block(raw16)
     epoch, nonce, cmd, ack_flag, _rssi, _snr4, _rel, _res = struct.unpack(_KF_FMT, dec)
-    if ack_flag != 0x00 or cmd not in (0x01, 0x02) or epoch == 0:
+    if ack_flag != 0x00 or cmd not in (0x01, 0x02, 0x03) or epoch == 0:
         return None
     return epoch, nonce, cmd, ack_flag
 
@@ -307,12 +310,15 @@ _MAV_CRC_EXTRA: Dict[int, int] = {
     29: 115,   # SCALED_PRESSURE
     30: 39,    # ATTITUDE
     33: 104,   # GLOBAL_POSITION_INT
+    35: 244,   # RC_CHANNELS_RAW
+    65: 118,   # RC_CHANNELS
     66: 148,   # REQUEST_DATA_STREAM
     74: 20,    # VFR_HUD
     76: 152,   # COMMAND_LONG
     77: 143,   # COMMAND_ACK
     116: 76,   # SCALED_IMU2
     125: 203,  # POWER_STATUS
+    137: 195,  # SCALED_PRESSURE2
     147: 154,  # BATTERY_STATUS
     163: 127,  # AHRS
     165: 21,   # HWSTATUS
@@ -322,6 +328,7 @@ _MAV_CRC_EXTRA: Dict[int, int] = {
     245: 130,  # EXTENDED_SYS_STATE
     251: 170,  # NAMED_VALUE_FLOAT
     253: 83,   # STATUSTEXT
+    12920: 20, # HYGROMETER_SENSOR
 }
 
 
@@ -404,8 +411,20 @@ class RpiPixhawkUartBridge:
         self.fc_custom_mode = 0
         self.landed_state = 0  # MAV_LANDED_STATE_ON_GROUND = 1
         self.rel_alt_m = 0.0
-        self.kill_stage = "IDLE"  # IDLE | LAND_SENT | DISARM_SENT
+        self.gps_sats = 0
+        self.lat_deg = 0.0
+        self.lon_deg = 0.0
+        self.rc_channels = [1500] * 8
+        self.baro1_press_temp: Optional[Tuple[float, float]] = None
+        self.baro2_press_temp: Optional[Tuple[float, float]] = None
+        self.bme_temp_c: Optional[float] = None
+        self.bme_press_hpa: Optional[float] = None
+        self.bme_hum_pct: Optional[float] = None
+        self.bme_chip_id: Optional[int] = None
+        self.kill_stage = "IDLE"  # IDLE | HOVER_WAIT | LAND_SENT | DISARM_SENT
         self.kill_started_at = 0.0
+        self.land_started_at = 0.0
+        self.hover_mode_id = 2.0
         self.last_stage_tx = 0.0
 
     @staticmethod
@@ -534,23 +553,40 @@ class RpiPixhawkUartBridge:
 
     def trigger_safe_land_kill(self) -> None:
         if self.kill_stage == "IDLE":
-            self.kill_stage = "LAND_SENT"
+            self.hover_mode_id = 5.0 if self.gps_sats >= 6 else 2.0
+            self.kill_stage = "HOVER_WAIT"
             self.kill_started_at = time.monotonic()
+            self.land_started_at = 0.0
             self.last_stage_tx = 0.0
 
     def reset_kill_fsm(self) -> None:
         self.kill_stage = "IDLE"
+        self.land_started_at = 0.0
 
     def step_safe_kill(self) -> None:
         if self.fd is None or self.kill_stage == "IDLE":
             return
         now = time.monotonic()
-        if self.kill_stage == "LAND_SENT":
-            # Confirm landed state -> transition to Disarm
-            if self.landed_state == 1 or (not self.fc_armed and (now - self.kill_started_at) > 0.5):
-                self.kill_stage = "DISARM_SENT"
+        if self.kill_stage == "HOVER_WAIT":
+            if (now - self.kill_started_at) >= 2.0:
+                self.kill_stage = "LAND_SENT"
+                self.land_started_at = now
                 self.last_stage_tx = 0.0
-            elif (self.rel_alt_m <= 0.25 and (now - self.kill_started_at) > 1.8):
+                self.write_bytes(build_cmd_long(176, 1.0, 9.0, self.tx_seq, self.fc_sys_id))  # LAND(9)
+                self.tx_seq = (self.tx_seq + 1) & 0xFF
+                self.last_stage_tx = now
+            elif (now - self.last_stage_tx) >= 0.4:
+                self.last_stage_tx = now
+                self.write_bytes(build_cmd_long(176, 1.0, self.hover_mode_id, self.tx_seq, self.fc_sys_id))
+                self.tx_seq = (self.tx_seq + 1) & 0xFF
+        elif self.kill_stage == "LAND_SENT":
+            land_elapsed = now - (self.land_started_at or self.kill_started_at)
+            # Confirm landed state -> transition to Disarm
+            if land_elapsed >= 0.35 and (
+                self.landed_state == 1
+                or (not self.fc_armed and land_elapsed > 0.5)
+                or (self.rel_alt_m <= 0.25 and land_elapsed > 1.8)
+            ):
                 self.kill_stage = "DISARM_SENT"
                 self.last_stage_tx = 0.0
             elif (now - self.last_stage_tx) >= 0.4:
@@ -621,15 +657,72 @@ class RpiPixhawkUartBridge:
                 sys_id = self.rx_buf[5]
                 del self.rx_buf[:flen]
             self.fc_sys_id = sys_id or 1
-            if msg_id == 0 and len(payload) >= 7:
-                custom_mode, _t, _ap, base_mode = struct.unpack("<IBBB", payload[:7])
+            if msg_id == 0:
+                p = payload.ljust(9, b"\x00")
+                custom_mode, _t, _ap, base_mode = struct.unpack("<IBBB", p[:7])
                 self.fc_custom_mode = custom_mode
                 self.fc_armed = bool(base_mode & 128)
-            elif msg_id == 245 and len(payload) >= 2:
-                self.landed_state = payload[1]
-            elif msg_id == 33 and len(payload) >= 20:
-                _t, _la, _lo, _alt, rel_mm = struct.unpack("<Iiiii", payload[:20])
+            elif msg_id == 24:
+                p = payload.ljust(30, b"\x00")
+                _t, _ft, lat_i, lon_i = struct.unpack("<Qiii", p[:20])
+                sats = p[29]
+                self.gps_sats = int(sats)
+                if abs(lat_i) > 1000:
+                    self.lat_deg = lat_i / 1e7
+                    self.lon_deg = lon_i / 1e7
+            elif msg_id == 29:
+                p = payload.ljust(14, b"\x00")
+                _t, p_abs, _pd, t_cdeg = struct.unpack("<Iffh", p[:14])
+                if 200.0 <= p_abs <= 1200.0:
+                    tc = t_cdeg * 0.01
+                    self.baro1_press_temp = (p_abs, tc)
+            elif msg_id == 33:
+                p = payload.ljust(28, b"\x00")
+                _t, lat_i, lon_i, _alt, rel_mm = struct.unpack("<Iiiii", p[:20])
                 self.rel_alt_m = rel_mm / 1000.0
+                if abs(lat_i) > 1000:
+                    self.lat_deg = lat_i / 1e7
+                    self.lon_deg = lon_i / 1e7
+            elif msg_id == 35:
+                p = payload.ljust(22, b"\x00")
+                chans = struct.unpack("<8H", p[4:20])
+                self.rc_channels = list(chans)
+            elif msg_id == 65:
+                p = payload.ljust(42, b"\x00")
+                chans = struct.unpack("<8H", p[4:20])
+                self.rc_channels = list(chans)
+            elif msg_id == 137:
+                p = payload.ljust(14, b"\x00")
+                _t, p_abs, _pd, t_cdeg = struct.unpack("<Iffh", p[:14])
+                if 200.0 <= p_abs <= 1200.0:
+                    tc = t_cdeg * 0.01
+                    self.baro2_press_temp = (p_abs, tc)
+                    self.bme_press_hpa = p_abs
+                    if self.bme_temp_c is None:
+                        self.bme_temp_c = tc
+            elif msg_id == 245:
+                p = payload.ljust(2, b"\x00")
+                self.landed_state = p[1]
+            elif msg_id == 251:
+                p = payload.ljust(18, b"\x00")
+                _t, val, raw_name = struct.unpack("<If10s", p[:18])
+                key = raw_name.split(b"\x00", 1)[0].decode("ascii", errors="ignore")
+                if math.isfinite(val):
+                    if key == "bme_chip":
+                        self.bme_chip_id = int(round(val))
+                    elif key == "temp_c":
+                        self.bme_temp_c = float(val)
+                    elif key == "press_hpa":
+                        self.bme_press_hpa = float(val)
+                    elif key == "hum_pct":
+                        self.bme_hum_pct = max(0.0, min(100.0, float(val)))
+            elif msg_id == 12920:
+                p = payload.ljust(5, b"\x00")
+                t_cdeg, h_cper, _hid = struct.unpack("<hHB", p[:5])
+                if t_cdeg != 32767:
+                    self.bme_temp_c = t_cdeg * 0.01
+                if h_cper != 65535 and 0 <= h_cper <= 10000:
+                    self.bme_hum_pct = h_cper * 0.01
 
     def close(self) -> None:
         if self.fd is not None:
@@ -641,12 +734,123 @@ class RpiPixhawkUartBridge:
             self.port_label = None
 
 
+def _default_evidence_dir() -> str:
+    repo = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
+    return os.path.join(repo, "evidence_out")
+
+
+class RpiBmeRcCsvLogger:
+    """2 Hz RC-toggled (default CH7 > 1500) BME280 CSV logger stored locally on RPi 5."""
+
+    def __init__(self, out_dir: Optional[str] = None, rc_channel: int = 7, hz: float = 2.0) -> None:
+        self.out_dir = out_dir or _default_evidence_dir()
+        self.rc_channel = max(1, min(8, int(rc_channel)))
+        self.period_s = 1.0 / max(0.5, float(hz))
+        self.logging_active = False
+        self.session_id = 0
+        self.last_row_at = 0.0
+        self.t0 = time.monotonic()
+        self.csv_path: Optional[str] = None
+        self._fp: Optional[Any] = None
+        self._writer: Optional[Any] = None
+
+    def _ensure_open(self) -> None:
+        if self._fp is not None:
+            return
+        os.makedirs(self.out_dir, exist_ok=True)
+        tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        self.csv_path = os.path.join(self.out_dir, f"rpi_bme_rc_{tag}.csv")
+        self._fp = open(self.csv_path, "w", newline="", encoding="utf-8", buffering=1)
+        self._writer = csv.writer(self._fp)
+        self._writer.writerow([
+            "utc_time", "elapsed_s", "session_id", "rc_ch_pwm", "armed",
+            "gps_lat", "gps_lon", "agl_m", "agl_ft",
+            "bme_temp_c", "bme_pressure_hpa", "bme_humidity_pct",
+            "baro1_pressure_hpa", "baro1_temp_c", "baro2_pressure_hpa", "baro2_temp_c", "bme_chip_id",
+        ])
+
+    def update(self, bridge: RpiPixhawkUartBridge, extra_atmo: Optional[Tuple[Optional[float], Optional[float], Optional[float]]] = None) -> Optional[str]:
+        pwm = bridge.rc_channels[self.rc_channel - 1]
+        active_now = pwm > 1500
+        event: Optional[str] = None
+        if active_now and not self.logging_active:
+            self.logging_active = True
+            self.session_id += 1
+            self.last_row_at = 0.0
+            event = f"RPI_BME_LOG_ON_S{self.session_id}"
+        elif not active_now and self.logging_active:
+            self.logging_active = False
+            event = f"RPI_BME_LOG_OFF_S{self.session_id}"
+
+        if not self.logging_active:
+            return event
+
+        now = time.monotonic()
+        if (now - self.last_row_at) < (self.period_s - 0.02):
+            return event
+        self.last_row_at = now
+
+        temp_c = bridge.bme_temp_c
+        press_hpa = bridge.bme_press_hpa
+        hum_pct = bridge.bme_hum_pct
+        if extra_atmo is not None:
+            et, ep, eh = extra_atmo
+            if temp_c is None and et is not None:
+                temp_c = et
+            if press_hpa is None and ep is not None:
+                press_hpa = ep
+            if hum_pct is None and eh is not None:
+                hum_pct = eh
+        if press_hpa is None and bridge.baro1_press_temp is not None:
+            press_hpa = bridge.baro1_press_temp[0]
+            if temp_c is None:
+                temp_c = bridge.baro1_press_temp[1]
+
+        self._ensure_open()
+        assert self._writer is not None and self._fp is not None
+        b1p, b1t = bridge.baro1_press_temp if bridge.baro1_press_temp else ("", "")
+        b2p, b2t = bridge.baro2_press_temp if bridge.baro2_press_temp else ("", "")
+        self._writer.writerow([
+            datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
+            f"{now - self.t0:.2f}",
+            self.session_id,
+            pwm,
+            int(bridge.fc_armed),
+            f"{bridge.lat_deg:.7f}" if abs(bridge.lat_deg) > 0.05 else "",
+            f"{bridge.lon_deg:.7f}" if abs(bridge.lon_deg) > 0.05 else "",
+            f"{bridge.rel_alt_m:.2f}",
+            f"{bridge.rel_alt_m * 3.28084:.2f}",
+            f"{temp_c:.2f}" if temp_c is not None else "",
+            f"{press_hpa:.2f}" if press_hpa is not None else "",
+            f"{hum_pct:.1f}" if hum_pct is not None else "",
+            f"{b1p:.2f}" if b1p != "" else "",
+            f"{b1t:.2f}" if b1t != "" else "",
+            f"{b2p:.2f}" if b2p != "" else "",
+            f"{b2t:.2f}" if b2t != "" else "",
+            f"0x{bridge.bme_chip_id:02X}" if bridge.bme_chip_id is not None else "",
+        ])
+        self._fp.flush()
+        return event
+
+    def close(self) -> None:
+        if self._fp is not None:
+            try:
+                self._fp.flush()
+                self._fp.close()
+            except OSError:
+                pass
+            self._fp = None
+            self._writer = None
+
+
 class RpiKillMonitor:
     """Combines RPi 5 LoRa RF + Hotspot UDP (:14555) + Pixhawk UART (/dev/ttyAMA0) kill enforcement."""
 
-    def __init__(self, exclude_uart_port: str = "") -> None:
+    def __init__(self, exclude_uart_port: str = "", evidence_dir: Optional[str] = None, rc_log_channel: int = 7) -> None:
+        self._lock = threading.Lock()
         self.radio = probe_rpi5_lora()
         self.fc_uart = RpiPixhawkUartBridge(exclude_port=exclude_uart_port)
+        self.bme_logger = RpiBmeRcCsvLogger(out_dir=evidence_dir, rc_channel=rc_log_channel, hz=2.0)
         self.udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.udp_sock.setblocking(False)
@@ -662,100 +866,149 @@ class RpiKillMonitor:
         self.freq_mhz = 433.2 if self.radio is not None else 2412.0
         self.last_rx_at = 0.0
         self.last_warn_at = 0.0
+        self._bg_stop = threading.Event()
+        self._bg_thread: Optional[threading.Thread] = None
+
+    def start_background_loop(self, gcs_sock: socket.socket, get_targets_fn, mav_port: int, hz: float = 50.0) -> None:
+        """Poll LoRa RX + UDP :14555 + UART at 50 Hz so camera reads never delay ACKs."""
+        if self._bg_thread is not None:
+            return
+        period = 1.0 / max(10.0, float(hz))
+
+        def _worker() -> None:
+            while not self._bg_stop.is_set():
+                try:
+                    targets = get_targets_fn()
+                    self.poll(gcs_sock, targets, mav_port)
+                except Exception:
+                    pass
+                self._bg_stop.wait(period)
+
+        self._bg_thread = threading.Thread(target=_worker, name="isdc-lora-50hz", daemon=True)
+        self._bg_thread.start()
+
+    def stop(self) -> None:
+        self._bg_stop.set()
+        if self._bg_thread is not None:
+            self._bg_thread.join(timeout=1.0)
+            self._bg_thread = None
+        self.bme_logger.close()
+        self.fc_uart.close()
 
     def _is_fresh(self, epoch: int, nonce: int) -> bool:
         if epoch > self.last_epoch:
             return True
         return epoch == self.last_epoch and nonce > self.last_nonce
 
-    def poll(self, gcs_sock: socket.socket, gcs_targets: List[str], mav_port: int) -> Tuple[bool, Optional[str]]:
-        now = time.monotonic()
-        killed_edge = False
-        alert: Optional[str] = None
+    def poll(
+        self,
+        gcs_sock: socket.socket,
+        gcs_targets: List[str],
+        mav_port: int,
+        extra_atmo: Optional[Tuple[Optional[float], Optional[float], Optional[float]]] = None,
+    ) -> Tuple[bool, Optional[str]]:
+        with self._lock:
+            now = time.monotonic()
+            killed_edge = False
+            alert: Optional[str] = None
 
-        # 1. SPI0 LoRa RX
-        if self.radio is not None:
-            pkt = self.radio.poll_rx()
-            if pkt is not None:
-                raw, rssi, snr = pkt
-                self.rssi_dbm = rssi
-                self.snr_db = snr
-                decoded = decode_kill_frame(raw)
-                if decoded and self._is_fresh(decoded[0], decoded[1]):
-                    epoch, nonce, cmd, _ = decoded
-                    self.last_epoch, self.last_nonce = epoch, nonce
-                    self.last_rx_at = now
-                    prev = self.state
-                    self.state = "TRIGGERED" if cmd == 0x02 else ("ARMED_OK" if prev != "TRIGGERED" else "TRIGGERED")
-                    ack = encode_kill_ack(epoch, nonce, cmd, rssi, snr, 0 if self.state == "TRIGGERED" else 1)
-                    self.radio.send_tx(ack)
-                    if self.state == "TRIGGERED" and prev != "TRIGGERED":
-                        killed_edge = True
-                        alert = f"RPi5 LoRa KILL -> LAND+DISARM (RSSI {rssi}dBm)"
-
-        # 2. Hotspot UDP :14555 from Spotter ESP32 / GCS
-        while True:
-            try:
-                data, addr = self.udp_sock.recvfrom(1024)
-            except (BlockingIOError, OSError):
-                break
-            if len(data) == 16:
-                decoded = decode_kill_frame(data)
-                if decoded and self._is_fresh(decoded[0], decoded[1]):
-                    epoch, nonce, cmd, _ = decoded
-                    self.last_epoch, self.last_nonce = epoch, nonce
-                    self.last_rx_at = now
-                    self.rssi_dbm = -45
-                    self.snr_db = 9.0
-                    prev = self.state
-                    self.state = "TRIGGERED" if cmd == 0x02 else "ARMED_OK"
-                    if self.state == "ARMED_OK":
-                        self.fc_uart.reset_kill_fsm()
-                    ack = encode_kill_ack(epoch, nonce, cmd, self.rssi_dbm, self.snr_db, 0 if self.state == "TRIGGERED" else 1)
-                    try:
-                        self.udp_sock.sendto(ack, addr)
-                    except OSError:
-                        pass
-                    if self.state == "TRIGGERED" and prev != "TRIGGERED":
-                        killed_edge = True
-                        alert = f"Spotter UDP KILL ({addr[0]}) -> LAND+DISARM"
-            elif data.startswith(b"{"):
-                try:
-                    obj = json.loads(data.decode("utf-8", errors="ignore"))
-                    st = str(obj.get("kill_switch_state", "")).upper()
-                    prev = self.state
-                    self.last_rx_at = now
-                    if "rssi" in obj or "lora_rssi" in obj:
-                        self.rssi_dbm = int(obj.get("lora_rssi", obj.get("rssi", -45)))
-                    if "KILL" in st or "TRIGGER" in st:
-                        self.state = "TRIGGERED"
-                        if prev != "TRIGGERED":
+            # 1. SPI0 LoRa RX
+            if self.radio is not None:
+                pkt = self.radio.poll_rx()
+                if pkt is not None:
+                    raw, rssi, snr = pkt
+                    self.rssi_dbm = rssi
+                    self.snr_db = snr
+                    decoded = decode_kill_frame(raw)
+                    if decoded and self._is_fresh(decoded[0], decoded[1]):
+                        epoch, nonce, cmd, _ = decoded
+                        self.last_epoch, self.last_nonce = epoch, nonce
+                        self.last_rx_at = now
+                        prev = self.state
+                        if cmd == 0x02:
+                            self.state = "TRIGGERED"
+                        elif cmd == 0x03:
+                            self.state = "ARMED_OK"
+                            self.fc_uart.reset_kill_fsm()
+                        elif prev != "TRIGGERED":
+                            self.state = "ARMED_OK"
+                        ack = encode_kill_ack(epoch, nonce, cmd, rssi, snr, 0 if self.state == "TRIGGERED" else 1)
+                        self.radio.send_tx(ack)
+                        if self.state == "TRIGGERED" and prev != "TRIGGERED":
                             killed_edge = True
-                            alert = f"Spotter KILL ({addr[0]}) -> LAND+DISARM"
-                    elif "ARMED" in st:
-                        self.state = "ARMED_OK"
-                        self.fc_uart.reset_kill_fsm()
-                    ack_js = json.dumps({
-                        "ack": True,
-                        "kill_switch_state": self.state,
-                        "fc_uart": self.fc_uart.port_label or "none",
-                        "kill_stage": self.fc_uart.kill_stage,
-                    }).encode("utf-8")
-                    self.udp_sock.sendto(ack_js, addr)
-                except ValueError:
-                    pass
+                            alert = f"RPi5 LoRa KILL -> 2s HOVER+LAND+DISARM (RSSI {rssi}dBm)"
 
-        # Dead-man check when radio or UDP was paired
-        if self.last_rx_at > 0 and (now - self.last_rx_at) > 2.5 and self.state == "ARMED_OK":
-            self.state = "UNKNOWN"
+            # 2. Hotspot UDP :14555 from Spotter ESP32 / GCS
+            while True:
+                try:
+                    data, addr = self.udp_sock.recvfrom(1024)
+                except (BlockingIOError, OSError):
+                    break
+                if len(data) == 16:
+                    decoded = decode_kill_frame(data)
+                    if decoded and self._is_fresh(decoded[0], decoded[1]):
+                        epoch, nonce, cmd, _ = decoded
+                        self.last_epoch, self.last_nonce = epoch, nonce
+                        self.last_rx_at = now
+                        self.rssi_dbm = -45
+                        self.snr_db = 9.0
+                        prev = self.state
+                        if cmd == 0x02:
+                            self.state = "TRIGGERED"
+                        elif cmd == 0x03:
+                            self.state = "ARMED_OK"
+                            self.fc_uart.reset_kill_fsm()
+                        elif prev != "TRIGGERED":
+                            self.state = "ARMED_OK"
+                        ack = encode_kill_ack(epoch, nonce, cmd, self.rssi_dbm, self.snr_db, 0 if self.state == "TRIGGERED" else 1)
+                        try:
+                            self.udp_sock.sendto(ack, addr)
+                        except OSError:
+                            pass
+                        if self.state == "TRIGGERED" and prev != "TRIGGERED":
+                            killed_edge = True
+                            alert = f"Spotter UDP KILL ({addr[0]}) -> 2s HOVER+LAND+DISARM"
+                elif data.startswith(b"{"):
+                    try:
+                        obj = json.loads(data.decode("utf-8", errors="ignore"))
+                        st = str(obj.get("kill_switch_state", "")).upper()
+                        prev = self.state
+                        self.last_rx_at = now
+                        if "rssi" in obj or "lora_rssi" in obj:
+                            self.rssi_dbm = int(obj.get("lora_rssi", obj.get("rssi", -45)))
+                        if "KILL" in st or "TRIGGER" in st:
+                            self.state = "TRIGGERED"
+                            if prev != "TRIGGERED":
+                                killed_edge = True
+                                alert = f"Spotter KILL ({addr[0]}) -> 2s HOVER+LAND+DISARM"
+                        elif "ARMED" in st:
+                            self.state = "ARMED_OK"
+                            self.fc_uart.reset_kill_fsm()
+                        ack_js = json.dumps({
+                            "ack": True,
+                            "kill_switch_state": self.state,
+                            "fc_uart": self.fc_uart.port_label or "none",
+                            "kill_stage": self.fc_uart.kill_stage,
+                        }).encode("utf-8")
+                        self.udp_sock.sendto(ack_js, addr)
+                    except ValueError:
+                        pass
 
-        if killed_edge or self.state == "TRIGGERED":
-            self.fc_uart.trigger_safe_land_kill()
+            # Dead-man check when radio or UDP was paired
+            if self.last_rx_at > 0 and (now - self.last_rx_at) > 2.5 and self.state == "ARMED_OK":
+                self.state = "UNKNOWN"
 
-        # Poll & relay Pixhawk /dev/ttyAMA0 MAVLink <-> GCS
-        self.fc_uart.poll_forward_to_gcs(gcs_sock, gcs_targets, mav_port)
-        return self.state == "TRIGGERED", alert
+            if killed_edge or self.state == "TRIGGERED":
+                self.fc_uart.trigger_safe_land_kill()
+
+            # Poll & relay Pixhawk /dev/ttyAMA0 MAVLink <-> GCS
+            self.fc_uart.poll_forward_to_gcs(gcs_sock, gcs_targets, mav_port)
+            log_evt = self.bme_logger.update(self.fc_uart, extra_atmo=extra_atmo)
+            if log_evt and alert is None:
+                alert = log_evt
+            return self.state == "TRIGGERED", alert
 
     def status_floats(self) -> Tuple[float, float, float, float]:
-        k_val = 1.0 if self.state == "TRIGGERED" else (0.5 if self.state == "ARMED_OK" else 0.0)
-        return float(self.rssi_dbm), float(self.snr_db), float(self.freq_mhz), k_val
+        with self._lock:
+            k_val = 1.0 if self.state == "TRIGGERED" else (0.5 if self.state == "ARMED_OK" else 0.0)
+            return float(self.rssi_dbm), float(self.snr_db), float(self.freq_mhz), k_val

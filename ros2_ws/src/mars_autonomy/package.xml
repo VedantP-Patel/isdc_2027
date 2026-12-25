@@ -2,7 +2,7 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>mars_autonomy</name>
-  <version>0.1.0</version>
+  <version>0.3.0</version>
   <description>Stage-by-stage Rockstar-budgeted ROS 2 autonomy package for Pi 4B / Pi 5 (Ubuntu 22/24/26 portable, zero Gazebo build deps)</description>
   <maintainer email="vedan@example.com">Vedant Patel</maintainer>
   <license>Apache-2.0</license>

@@ -18,6 +18,7 @@ from rpi_camera_backend import (  # noqa: E402
 )
 from rpi5_cam_stream import PeerRegistry, _local_ipv4_bcasts, build_isdc_chunks  # noqa: E402
 from isdc_lora_kill import (  # noqa: E402
+    RpiBmeRcCsvLogger,
     RpiPixhawkUartBridge,
     aes128_decrypt_block,
     aes128_encrypt_block,
@@ -89,33 +90,72 @@ class TestRpiCameraStack(unittest.TestCase):
         self.assertEqual((ep, nn, cm, flag, rssi, snr4, rel), (123, 7, 0x02, 0xAA, -58, 37, 0))
         self.assertIsNone(decode_kill_frame(ack_cipher))
 
+        # Test 0x03 ARM_RESET decode
+        p_rearm = struct.pack("<IIBBbbB3s", 123, 8, 0x03, 0x00, 0, 0, 0, b"\x00\x00\x00")
+        self.assertEqual(decode_kill_frame(aes128_encrypt_block(p_rearm)), (123, 8, 0x03, 0x00))
+
     def test_rpi_uart_safe_land_then_disarm_fsm(self):
+        import tempfile, time as _t
         tx_log = []
         bridge = RpiPixhawkUartBridge()
         bridge.fd = 999  # mock fd for unit testing without hardware UART
         bridge.fc_armed = True
         bridge.landed_state = 2  # IN_AIR
         bridge.rel_alt_m = 4.5
+        bridge.gps_sats = 10
         bridge.write_bytes = lambda b: tx_log.append(b)
 
         bridge.trigger_safe_land_kill()
         bridge.step_safe_kill()
-        self.assertEqual(bridge.kill_stage, "LAND_SENT")
+        self.assertEqual(bridge.kill_stage, "HOVER_WAIT")
         self.assertEqual(len(tx_log), 1)
-        # Verify MAV_CMD_DO_SET_MODE (176) param2=9 (LAND)
+        # Verify MAV_CMD_DO_SET_MODE (176) param2=5 (LOITER w/ 10 sats)
         p1, p2, _, _, _, _, _, cmd_id, _, _, _ = __import__("struct").unpack("<fffffffHBBB", tx_log[-1][10:43])
         self.assertEqual(cmd_id, 176)
-        self.assertEqual((p1, p2), (1.0, 9.0))
+        self.assertEqual((p1, p2), (1.0, 5.0))
 
-        # Touchdown via EXTENDED_SYS_STATE landed_state == 1 -> Disarm (400)
+        # Still < 2.0s -> stays HOVER_WAIT
+        bridge.kill_started_at = _t.monotonic() - 1.1
+        bridge.step_safe_kill()
+        self.assertEqual(bridge.kill_stage, "HOVER_WAIT")
+
+        # >= 2.0s elapsed -> transitions HOVER_WAIT -> LAND_SENT (mode=9)
+        bridge.kill_started_at = _t.monotonic() - 2.1
+        bridge.step_safe_kill()
+        self.assertEqual(bridge.kill_stage, "LAND_SENT")
+        lp1, lp2, _, _, _, _, _, lcmd, _, _, _ = __import__("struct").unpack("<fffffffHBBB", tx_log[-1][10:43])
+        self.assertEqual(lcmd, 176)
+        self.assertEqual((lp1, lp2), (1.0, 9.0))
+
+        # Touchdown via EXTENDED_SYS_STATE landed_state == 1 after 0.4s -> Disarm (400)
+        bridge.land_started_at = _t.monotonic() - 0.5
         bridge.landed_state = 1
         bridge.step_safe_kill()
         self.assertEqual(bridge.kill_stage, "DISARM_SENT")
         bridge.step_safe_kill()
-        self.assertEqual(len(tx_log), 2)
         dp1, dp2, _, _, _, _, _, dcmd, _, _, _ = __import__("struct").unpack("<fffffffHBBB", tx_log[-1][10:43])
         self.assertEqual(dcmd, 400)
         self.assertEqual((dp1, dp2), (0.0, 0.0))
+
+        # Test RPi 2 Hz CH7 BME CSV logger toggle
+        with tempfile.TemporaryDirectory() as td:
+            logger = RpiBmeRcCsvLogger(out_dir=td, rc_channel=7, hz=2.0)
+            bridge.bme_temp_c = 26.5
+            bridge.bme_press_hpa = 912.3
+            bridge.bme_hum_pct = 48.0
+            bridge.rc_channels[6] = 1000
+            self.assertIsNone(logger.update(bridge))
+            self.assertFalse(logger.logging_active)
+            bridge.rc_channels[6] = 1900
+            evt = logger.update(bridge)
+            self.assertEqual(evt, "RPI_BME_LOG_ON_S1")
+            self.assertTrue(logger.logging_active)
+            logger.close()
+            csv_files = [f for f in os.listdir(td) if f.endswith(".csv")]
+            self.assertEqual(len(csv_files), 1)
+            with open(os.path.join(td, csv_files[0]), encoding="utf-8") as fh:
+                txt = fh.read()
+            self.assertIn("26.50,912.30,48.0", txt)
 
         # Candidate ports never include ttyAMA10
         for p in RpiPixhawkUartBridge.candidate_uart_ports():

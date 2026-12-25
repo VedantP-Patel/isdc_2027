@@ -15,10 +15,14 @@ use gcs_protocol::{
     KillSwitchState, LoraDeviceSummary, LoraInterlockFrame, LoraModuleType, RfEmitterHit,
 };
 use serde::Deserialize;
-use serialport::SerialPort;
 use std::collections::HashMap;
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, Read, Write};
 use std::time::{Duration, Instant};
+
+#[cfg(not(target_os = "android"))]
+type LoraPortStream = Box<dyn serialport::SerialPort>;
+#[cfg(target_os = "android")]
+type LoraPortStream = std::net::TcpStream;
 
 #[derive(Debug, Deserialize)]
 struct EspJsonLine {
@@ -309,7 +313,7 @@ struct ActiveLoraPort {
     vid: Option<u16>,
     pid: Option<u16>,
     baud: u32,
-    serial: Box<dyn SerialPort>,
+    serial: LoraPortStream,
     rx_buf: Vec<u8>,
     claimed: bool,
     module_type: LoraModuleType,
@@ -617,6 +621,11 @@ impl LoraManager {
         }
 
         // 3. Open one probe candidate at a time if fewer than 1 un-claimed probe active
+        self.advance_probe_queue(excluded_mavlink_ports);
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn advance_probe_queue(&mut self, excluded_mavlink_ports: &[String]) {
         let probing_now = self.ports.values().any(|p| !p.claimed);
         if !probing_now {
             while self.probe_idx < self.probe_queue.len() {
@@ -666,6 +675,45 @@ impl LoraManager {
         }
     }
 
+    #[cfg(target_os = "android")]
+    fn advance_probe_queue(&mut self, _excluded_mavlink_ports: &[String]) {
+        if self.ports.contains_key("USB-OTG:14556") {
+            return;
+        }
+        let addr: std::net::SocketAddr = match "127.0.0.1:14556".parse() {
+            Ok(a) => a,
+            Err(_) => return,
+        };
+        if let Ok(stream) = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(15)) {
+            let _ = stream.set_nonblocking(true);
+            let _ = stream.set_nodelay(true);
+            self.ports.insert(
+                "USB-OTG:14556".to_string(),
+                ActiveLoraPort {
+                    port_name: "USB-OTG:14556".to_string(),
+                    adapter_label: "Android USB-OTG LoRa Bridge".to_string(),
+                    vid: Some(0x303A),
+                    pid: None,
+                    baud: 115_200,
+                    serial: stream,
+                    rx_buf: Vec::with_capacity(512),
+                    claimed: true,
+                    module_type: LoraModuleType::GenericLoRa,
+                    freq_mhz: 865.2,
+                    rssi_dbm: -127,
+                    snr_db: -20.0,
+                    state: KillSwitchState::Unknown,
+                    rx_frames: 0,
+                    tx_frames: 0,
+                    opened_at: Instant::now(),
+                    last_rx_at: Some(Instant::now()),
+                    at_probed: false,
+                },
+            );
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
     fn rebuild_probe_queue(&mut self, excluded_mavlink_ports: &[String]) {
         let Ok(ports) = serialport::available_ports() else {
             return;
@@ -709,9 +757,13 @@ impl LoraManager {
         self.probe_queue = q;
         self.probe_idx = 0;
     }
+
+    #[cfg(target_os = "android")]
+    fn rebuild_probe_queue(&mut self, _excluded_mavlink_ports: &[String]) {}
 }
 
 /// Legacy compatibility helper: single-shot probe preserving existing callers/tests.
+#[cfg(not(target_os = "android"))]
 pub fn probe_and_read_with_cache(
     local_node_id: u64,
     excluded_ports: &[String],
@@ -760,6 +812,15 @@ pub fn probe_and_read_with_cache(
             }
         }
     }
+    None
+}
+
+#[cfg(target_os = "android")]
+pub fn probe_and_read_with_cache(
+    _local_node_id: u64,
+    _excluded_ports: &[String],
+    _cached_port: &mut Option<String>,
+) -> Option<LoraInterlockFrame> {
     None
 }
 
