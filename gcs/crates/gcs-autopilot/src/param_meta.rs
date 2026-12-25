@@ -96,8 +96,7 @@ pub fn load_mp_param_metadata_from_xml(xml: &str) -> Vec<ParamMetaItem> {
 
 /// Loads installed Mission Planner `ParameterMetaDataBackup.xml` if available, else returns core dictionary.
 pub fn load_installed_mp_metadata() -> Vec<ParamMetaItem> {
-    let mp_path =
-        std::path::Path::new(r"C:\Program Files (x86)\Mission Planner\ParameterMetaDataBackup.xml");
+    let mp_path = std::path::Path::new(r"C:\Program Files (x86)\Mission Planner\ParameterMetaDataBackup.xml");
     if let Ok(xml) = std::fs::read_to_string(mp_path) {
         let parsed = load_mp_param_metadata_from_xml(&xml);
         if !parsed.is_empty() {

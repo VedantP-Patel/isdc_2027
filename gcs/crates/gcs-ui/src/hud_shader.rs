@@ -178,14 +178,7 @@ impl HudShaderResources {
             cache: None,
         });
 
-        let hud_bg = Self::create_hud_bg(
-            device,
-            &bgl,
-            &uniform_buffer,
-            &cam1_tex,
-            &cam2_tex,
-            &sampler,
-        );
+        let hud_bg = Self::create_hud_bg(device, &bgl, &uniform_buffer, &cam1_tex, &cam2_tex, &sampler);
 
         Self {
             pipeline,
@@ -212,11 +205,7 @@ impl HudShaderResources {
     ) -> wgpu::Texture {
         device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
-            size: wgpu::Extent3d {
-                width: width.max(1),
-                height: height.max(1),
-                depth_or_array_layers: 1,
-            },
+            size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -240,22 +229,10 @@ impl HudShaderResources {
             label: Some("HUD Direct Live BG"),
             layout: bgl,
             entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: uniform_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&v1),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&v2),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::Sampler(sampler),
-                },
+                wgpu::BindGroupEntry { binding: 0, resource: uniform_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&v1) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&v2) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(sampler) },
             ],
         })
     }
@@ -316,11 +293,7 @@ impl egui_wgpu::CallbackTrait for HudPaintCallback {
                             bytes_per_row: Some(4 * f.width),
                             rows_per_image: Some(f.height),
                         },
-                        wgpu::Extent3d {
-                            width: f.width,
-                            height: f.height,
-                            depth_or_array_layers: 1,
-                        },
+                        wgpu::Extent3d { width: f.width, height: f.height, depth_or_array_layers: 1 },
                     );
                     res.cam1_seq = f.seq;
                 }
@@ -351,11 +324,7 @@ impl egui_wgpu::CallbackTrait for HudPaintCallback {
                             bytes_per_row: Some(4 * f.width),
                             rows_per_image: Some(f.height),
                         },
-                        wgpu::Extent3d {
-                            width: f.width,
-                            height: f.height,
-                            depth_or_array_layers: 1,
-                        },
+                        wgpu::Extent3d { width: f.width, height: f.height, depth_or_array_layers: 1 },
                     );
                     res.cam2_seq = f.seq;
                 }

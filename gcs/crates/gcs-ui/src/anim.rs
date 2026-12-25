@@ -9,11 +9,7 @@ pub struct SpringF32 {
 
 impl SpringF32 {
     pub fn new(initial: f32) -> Self {
-        Self {
-            value: initial,
-            velocity: 0.0,
-            target: initial,
-        }
+        Self { value: initial, velocity: 0.0, target: initial }
     }
 
     /// Critically-damped spring step (`omega` rad/s), smooth at 30, 60, 120, or 144 Hz.
@@ -69,8 +65,7 @@ pub fn compute_body_drop_reticle_offset_m(
     let v_fwd = vx_east_mps * sy + vy_north_mps * cy;
     let w_right = wind_vx_east_mps * cy - wind_vy_north_mps * sy;
     let w_fwd = wind_vx_east_mps * sy + wind_vy_north_mps * cy;
-    let [dx_right, dy_fwd] =
-        compute_drop_reticle_offset_m(agl_ft, v_right, v_fwd, w_right, w_fwd, k_drag);
+    let [dx_right, dy_fwd] = compute_drop_reticle_offset_m(agl_ft, v_right, v_fwd, w_right, w_fwd, k_drag);
     [dx_right, -dy_fwd]
 }
 
@@ -104,15 +99,8 @@ mod tests {
     #[test]
     fn body_drop_reticle_rotates_enu_by_heading() {
         // Heading East (yaw = +pi/2), flying East (+2 m/s), Eastward tailwind (+2 m/s) -> shifts forward (-Y screen), zero sideways
-        let [sx, sy] = compute_body_drop_reticle_offset_m(
-            16.404,
-            std::f32::consts::FRAC_PI_2,
-            2.0,
-            0.0,
-            2.0,
-            0.0,
-            0.25,
-        );
+        let [sx, sy] =
+            compute_body_drop_reticle_offset_m(16.404, std::f32::consts::FRAC_PI_2, 2.0, 0.0, 2.0, 0.0, 0.25);
         assert!(sx.abs() < 1e-4);
         assert!((sy + 2.525).abs() < 0.05);
     }

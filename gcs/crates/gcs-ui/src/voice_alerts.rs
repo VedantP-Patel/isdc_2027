@@ -21,11 +21,7 @@ impl VoiceCalloutEngine {
                 }
             })
             .ok();
-        Self {
-            tx,
-            last_spoken: HashMap::new(),
-            enabled: false,
-        }
+        Self { tx, last_spoken: HashMap::new(), enabled: false }
     }
 
     pub fn speak_debounced(&mut self, key: &'static str, phrase: &str, cooldown: Duration) {

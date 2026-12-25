@@ -8,12 +8,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 impl GcsApp {
-    pub(crate) fn render_settings_tab(
-        &mut self,
-        ctx: &egui::Context,
-        snap: &HudSnapshot,
-        tab_t: f32,
-    ) {
+    pub(crate) fn render_settings_tab(&mut self, ctx: &egui::Context, snap: &HudSnapshot, tab_t: f32) {
         if self.link_selected_port.is_empty() {
             if let Some(first) = snap.detected_ports.first() {
                 self.link_selected_port = first.port_name.clone();

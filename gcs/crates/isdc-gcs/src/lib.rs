@@ -7,13 +7,8 @@ pub use app_runner::{desktop_main, run_gui_app, Cli, CliPowerProfile};
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "Rust" fn android_main(app: winit::platform::android::activity::AndroidApp) {
-    android_logger::init_once(
-        android_logger::Config::default().with_max_level(log::LevelFilter::Info),
-    );
-    log::info!(
-        "Starting ISDC 2027 Tactical GCS v{} on Android",
-        env!("CARGO_PKG_VERSION")
-    );
+    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info));
+    log::info!("Starting ISDC 2027 Tactical GCS v{} on Android", env!("CARGO_PKG_VERSION"));
 
     if let Some(ext_dir) = app.external_data_path() {
         let _ = std::fs::create_dir_all(&ext_dir);

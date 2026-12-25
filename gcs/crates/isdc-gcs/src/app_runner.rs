@@ -39,9 +39,7 @@ fn read_cached_rpi_ip() -> Option<String> {
     let rest = &after_colon[first_q + 1..];
     let end_q = rest.find('"')?;
     let cand = rest[..end_q].trim();
-    cand.parse::<std::net::Ipv4Addr>()
-        .ok()
-        .map(|a| a.to_string())
+    cand.parse::<std::net::Ipv4Addr>().ok().map(|a| a.to_string())
 }
 
 fn write_cached_rpi_ip(ip: &str) {
@@ -88,8 +86,7 @@ fn local_ipv4_subnets_and_bcasts() -> (Vec<String>, Vec<std::net::Ipv4Addr>) {
                         if_row.dwIndex = row.dwIndex;
                         if GetIfEntry(&mut if_row) == 0 {
                             let dlen = (if_row.dwDescrLen as usize).min(if_row.bDescr.len());
-                            let desc = String::from_utf8_lossy(&if_row.bDescr[..dlen])
-                                .to_ascii_lowercase();
+                            let desc = String::from_utf8_lossy(&if_row.bDescr[..dlen]).to_ascii_lowercase();
                             if desc.contains("wsl")
                                 || desc.contains("hyper-v")
                                 || desc.contains("vethernet")
@@ -250,8 +247,7 @@ fn spawn_lan_rpi_scan(
             }
             if let Ok(mut g) = scan_results.lock() {
                 g.1 = Some(if list.is_empty() {
-                    "LAN scan finished: no SSH:22 Raspberry Pi host found on active subnets"
-                        .to_string()
+                    "LAN scan finished: no SSH:22 Raspberry Pi host found on active subnets".to_string()
                 } else {
                     format!("LAN scan found {} host(s)", list.len())
                 });
@@ -338,11 +334,7 @@ pub enum CliPowerProfile {
 }
 
 #[derive(Clone, Parser)]
-#[command(
-    name = "isdc-gcs",
-    version,
-    about = "ISDC 2027 Tactical Ground Control Station"
-)]
+#[command(name = "isdc-gcs", version, about = "ISDC 2027 Tactical Ground Control Station")]
 pub struct Cli {
     #[arg(long)]
     pub bench_mode: bool,
@@ -407,25 +399,15 @@ fn build_cli_mav_reader(cli: &Cli) -> MavlinkUdpReader {
     if !cli.remote_host.eq_ignore_ascii_case("auto") && !cli.remote_host.trim().is_empty() {
         mav_udp.set_udp_config(cli.udp_port, Some(cli.remote_host.clone()));
     }
-    let parsed_baud = cli
-        .baud
-        .trim()
-        .parse::<u32>()
-        .ok()
-        .filter(|&b| is_valid_baud(b));
+    let parsed_baud = cli.baud.trim().parse::<u32>().ok().filter(|&b| is_valid_baud(b));
     if let Some(ref p) = cli.serial {
-        mav_udp.set_link_mode(LinkMode::Serial {
-            port: p.clone(),
-            baud: parsed_baud,
-        });
+        mav_udp.set_link_mode(LinkMode::Serial { port: p.clone(), baud: parsed_baud });
     } else if let Some(ref t) = cli.tcp {
         mav_udp.set_link_mode(LinkMode::Tcp { addr: t.clone() });
     } else {
         match cli.link_mode.trim().to_ascii_lowercase().as_str() {
             "udp" => mav_udp.set_link_mode(LinkMode::UdpOnly),
-            "tcp" => mav_udp.set_link_mode(LinkMode::Tcp {
-                addr: "raspberrypi.local:5760".to_string(),
-            }),
+            "tcp" => mav_udp.set_link_mode(LinkMode::Tcp { addr: "raspberrypi.local:5760".to_string() }),
             _ => mav_udp.set_link_mode(LinkMode::Auto),
         }
     }
@@ -442,10 +424,7 @@ fn run_headless_bme280_deploy(cli: &Cli) -> i32 {
         std::thread::sleep(Duration::from_millis(15));
     }
     if mav_udp.packets_rx == 0 {
-        eprintln!(
-            "[ERR] No MAVLink connection detected ({})",
-            mav_udp.active_link_label
-        );
+        eprintln!("[ERR] No MAVLink connection detected ({})", mav_udp.active_link_label);
         return 2;
     }
     println!(
@@ -474,11 +453,9 @@ fn run_headless_bme280_deploy(cli: &Cli) -> i32 {
         mav_udp.params.get("BARO_PROBE_EXT"),
         mav_udp.params.get("BARO_EXT_BUS")
     );
-    if let Err(e) = mav_udp.start_bme280_lua_deploy(
-        OperatingMode::BenchAndPitStop,
-        telem.armed,
-        "./isdc_recordings",
-    ) {
+    if let Err(e) =
+        mav_udp.start_bme280_lua_deploy(OperatingMode::BenchAndPitStop, telem.armed, "./isdc_recordings")
+    {
         eprintln!("[ERR] {e}");
         return 4;
     }
@@ -493,11 +470,7 @@ fn run_headless_bme280_deploy(cli: &Cli) -> i32 {
     if !mav_udp.ftp_status.completed {
         eprintln!(
             "[ERR] MAVFTP failed: {}",
-            mav_udp
-                .ftp_status
-                .error
-                .as_deref()
-                .unwrap_or(&mav_udp.ftp_status.stage)
+            mav_udp.ftp_status.error.as_deref().unwrap_or(&mav_udp.ftp_status.stage)
         );
         return 5;
     }
@@ -595,9 +568,7 @@ fn run_headless_verify_cam(cli: &Cli) -> i32 {
                     .and_then(|g| *g)
                     .map(|a| a.to_string())
                     .unwrap_or_else(|| "unknown".to_string());
-                let pkts = edge_front
-                    .packets_rx
-                    .load(std::sync::atomic::Ordering::Relaxed);
+                let pkts = edge_front.packets_rx.load(std::sync::atomic::Ordering::Relaxed);
                 let caps = edge_front.latest_caps.lock().ok().and_then(|g| g.clone());
                 println!(
                     "[CAM1 LIVE] {}x{} pkts={} peer={} caps={}",
@@ -611,17 +582,12 @@ fn run_headless_verify_cam(cli: &Cli) -> i32 {
                 );
                 if let Some(ref spec) = cli.set_cam {
                     if let Some((tw, th, tfps)) = parse_set_cam_spec(spec) {
-                        println!(
-                            "[CAM1 SWITCH] Requesting {}x{}@{:.0}fps live...",
-                            tw, th, tfps
-                        );
+                        println!("[CAM1 SWITCH] Requesting {}x{}@{:.0}fps live...", tw, th, tfps);
                         let init_seq = frame.seq;
                         edge_front.set_cam_config(tw, th, tfps, 55);
                         let sw_t = Instant::now();
                         while sw_t.elapsed() < Duration::from_secs(6) {
-                            if let Some(nf) =
-                                edge_front.latest_frame.lock().ok().and_then(|g| g.clone())
-                            {
+                            if let Some(nf) = edge_front.latest_frame.lock().ok().and_then(|g| g.clone()) {
                                 if nf.seq > init_seq && nf.width == tw && nf.height == th {
                                     println!(
                                         "[CAM1 SWITCHED] {}x{} verified live (seq={} -> {})",
@@ -644,9 +610,7 @@ fn run_headless_verify_cam(cli: &Cli) -> i32 {
     eprintln!(
         "[ERR] No decoded frames on Front UDP :{} after 12s (pkts_rx={})",
         cli.cam1_port,
-        edge_front
-            .packets_rx
-            .load(std::sync::atomic::Ordering::Relaxed)
+        edge_front.packets_rx.load(std::sync::atomic::Ordering::Relaxed)
     );
     2
 }
@@ -710,10 +674,7 @@ fn run_headless_verify_kill(cli: &Cli) -> i32 {
     }
 
     if !fc_live {
-        eprintln!(
-            "[ERR] No Pixhawk MAVLink telemetry received within 12s ({})",
-            mav_udp.active_link_label
-        );
+        eprintln!("[ERR] No Pixhawk MAVLink telemetry received within 12s ({})", mav_udp.active_link_label);
         return 2;
     }
 
@@ -726,10 +687,8 @@ fn run_headless_verify_kill(cli: &Cli) -> i32 {
         lora_mgr.poll(&[]);
         if let Some(ref ack_s) = mav_udp.last_command_ack {
             if ack_s.contains("DO_SET_MODE") && ack_s.contains("ACCEPTED") {
-                if matches!(
-                    mav_udp.safe_kill_stage,
-                    gcs_autopilot::mavlink_reader::SafeKillStage::HoverWait
-                ) {
+                if matches!(mav_udp.safe_kill_stage, gcs_autopilot::mavlink_reader::SafeKillStage::HoverWait)
+                {
                     saw_hover_ack = true;
                 } else {
                     saw_land_ack = true;
@@ -739,10 +698,8 @@ fn run_headless_verify_kill(cli: &Cli) -> i32 {
                 saw_disarm_ack = true;
             }
         }
-        if matches!(
-            mav_udp.safe_kill_stage,
-            gcs_autopilot::mavlink_reader::SafeKillStage::DisarmSent
-        ) && saw_disarm_ack
+        if matches!(mav_udp.safe_kill_stage, gcs_autopilot::mavlink_reader::SafeKillStage::DisarmSent)
+            && saw_disarm_ack
         {
             break;
         }
@@ -809,9 +766,7 @@ pub fn desktop_main() -> eframe::Result<()> {
 
     let title = format!("ISDC 2027 Tactical GCS v{}", env!("CARGO_PKG_VERSION"));
     let native_options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1366.0, 768.0])
-            .with_title(&title),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1366.0, 768.0]).with_title(&title),
         renderer: eframe::Renderer::Wgpu,
         wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
             present_mode: wgpu::PresentMode::AutoNoVsync,
@@ -825,11 +780,8 @@ pub fn desktop_main() -> eframe::Result<()> {
 }
 
 pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::Result<()> {
-    let mut mode = if cli.bench_mode {
-        OperatingMode::BenchAndPitStop
-    } else {
-        OperatingMode::CompetitionReadOnly
-    };
+    let mut mode =
+        if cli.bench_mode { OperatingMode::BenchAndPitStop } else { OperatingMode::CompetitionReadOnly };
 
     let initial_power = match cli.power_profile {
         CliPowerProfile::Auto => PowerProfile::Auto,
@@ -860,11 +812,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
         let assignments = compute_assignments(&[node.clone()], local_node_id);
         HudSnapshot {
             telemetry: NormalizedTelemetry::default(),
-            detections: DetectionBoxSet {
-                frame_id: 0,
-                inference_ms: 0.0,
-                boxes: Vec::new(),
-            },
+            detections: DetectionBoxSet { frame_id: 0, inference_ms: 0.0, boxes: Vec::new() },
             lora: LoraInterlockFrame::default(),
             lora_usb_connected: false,
             lora_devices: Vec::new(),
@@ -1080,11 +1028,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                     swapped = s;
                 }
                 while let Ok(cmd) = bench_rx.try_recv() {
-                    let lora = latest_lora
-                        .lock()
-                        .ok()
-                        .map(|g| g.interlock.clone())
-                        .unwrap_or_default();
+                    let lora = latest_lora.lock().ok().map(|g| g.interlock.clone()).unwrap_or_default();
                     match cmd {
                         BenchCommand::RequestParams => {
                             let _ = mav_udp.send_param_request_list(mode);
@@ -1092,31 +1036,14 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                         BenchCommand::SetParam(name, val) => {
                             let _ = mav_udp.send_param_set(mode, &name, val);
                         }
-                        BenchCommand::PreflightCal {
-                            gyro,
-                            mag,
-                            accel,
-                            radio,
-                        } => {
+                        BenchCommand::PreflightCal { gyro, mag, accel, radio } => {
                             let _ = mav_udp.send_preflight_cal(mode, gyro, mag, accel, radio);
                         }
-                        BenchCommand::MotorTest {
-                            motor_1based,
-                            throttle_pct,
-                            duration_s,
-                        } => {
-                            let _ = mav_udp.send_motor_test(
-                                mode,
-                                &lora,
-                                motor_1based,
-                                throttle_pct,
-                                duration_s,
-                            );
+                        BenchCommand::MotorTest { motor_1based, throttle_pct, duration_s } => {
+                            let _ =
+                                mav_udp.send_motor_test(mode, &lora, motor_1based, throttle_pct, duration_s);
                         }
-                        BenchCommand::SetServo {
-                            servo_1based,
-                            pwm_us,
-                        } => {
+                        BenchCommand::SetServo { servo_1based, pwm_us } => {
                             let _ = mav_udp.send_servo_set(mode, servo_1based, pwm_us);
                         }
                         BenchCommand::SetEdgeModeB(b) => {
@@ -1124,13 +1051,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                             edge_front.set_rf_mode(b);
                             edge_nadir.set_rf_mode(b);
                         }
-                        BenchCommand::SetCamConfig {
-                            cam_id,
-                            width,
-                            height,
-                            fps,
-                            quality,
-                        } => {
+                        BenchCommand::SetCamConfig { cam_id, width, height, fps, quality } => {
                             if cam_id == 1 {
                                 edge_nadir.set_cam_config(width, height, fps, quality);
                             } else {
@@ -1204,9 +1125,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                             mav_udp.send_param_request_read(&refs);
                         }
                         BenchCommand::DeployBme280Lua(out_dir) => {
-                            if let Err(e) =
-                                mav_udp.start_bme280_lua_deploy(mode, telem.armed, &out_dir)
-                            {
+                            if let Err(e) = mav_udp.start_bme280_lua_deploy(mode, telem.armed, &out_dir) {
                                 mav_udp.ftp_status.failed = true;
                                 mav_udp.ftp_status.error = Some(e);
                             }
@@ -1291,14 +1210,9 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                 }
                 if last_hello_tx.elapsed() >= Duration::from_secs(2) {
                     last_hello_tx = Instant::now();
-                    let cam1_offline = edge_front
-                        .latest_frame
-                        .lock()
-                        .ok()
-                        .map(|g| g.is_none())
-                        .unwrap_or(true);
-                    let do_sweep =
-                        cam1_offline && last_unicast_sweep.elapsed() >= Duration::from_secs(6);
+                    let cam1_offline =
+                        edge_front.latest_frame.lock().ok().map(|g| g.is_none()).unwrap_or(true);
+                    let do_sweep = cam1_offline && last_unicast_sweep.elapsed() >= Duration::from_secs(6);
                     if do_sweep {
                         last_unicast_sweep = Instant::now();
                     }
@@ -1314,18 +1228,9 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                     );
                 }
                 if last_lan_scan.elapsed() >= Duration::from_secs(10) {
-                    let both_offline = edge_front
-                        .latest_frame
-                        .lock()
-                        .ok()
-                        .map(|g| g.is_none())
-                        .unwrap_or(true)
-                        && edge_nadir
-                            .latest_frame
-                            .lock()
-                            .ok()
-                            .map(|g| g.is_none())
-                            .unwrap_or(true);
+                    let both_offline =
+                        edge_front.latest_frame.lock().ok().map(|g| g.is_none()).unwrap_or(true)
+                            && edge_nadir.latest_frame.lock().ok().map(|g| g.is_none()).unwrap_or(true);
                     if both_offline && !lan_active_worker.load(Ordering::Acquire) {
                         last_lan_scan = Instant::now();
                         spawn_lan_rpi_scan(
@@ -1337,8 +1242,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                         );
                     }
                 }
-                if mav_udp.active_serial_port.is_none()
-                    && !matches!(mav_udp.link_mode, LinkMode::Tcp { .. })
+                if mav_udp.active_serial_port.is_none() && !matches!(mav_udp.link_mode, LinkMode::Tcp { .. })
                 {
                     let peer_ip = edge_front
                         .last_peer
@@ -1377,12 +1281,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
 
                 let (mut lora, mut lora_usb_live, mut lora_devices, rf_hits) =
                     if let Ok(g) = latest_lora.lock() {
-                        (
-                            g.interlock.clone(),
-                            g.usb_connected,
-                            g.devices.clone(),
-                            g.rf_hits.clone(),
-                        )
+                        (g.interlock.clone(), g.usb_connected, g.devices.clone(), g.rf_hits.clone())
                     } else {
                         (LoraInterlockFrame::default(), false, Vec::new(), Vec::new())
                     };
@@ -1396,9 +1295,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                             lora.state = gcs_protocol::KillSwitchState::Triggered;
                             lora.link_healthy = false;
                         }
-                        if (bridged.freq_mhz - 433.2).abs() < 2.0
-                            && (lora.freq_mhz - 2412.0).abs() < 50.0
-                        {
+                        if (bridged.freq_mhz - 433.2).abs() < 2.0 && (lora.freq_mhz - 2412.0).abs() < 50.0 {
                             lora.freq_mhz = bridged.freq_mhz;
                         }
                     }
@@ -1423,8 +1320,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                 }
 
                 // Rising-edge hardware kill switch hook: Safe Land (mode=9) -> Wait Touchdown -> Disarm
-                let kill_now =
-                    lora_usb_live && lora.state == gcs_protocol::KillSwitchState::Triggered;
+                let kill_now = lora_usb_live && lora.state == gcs_protocol::KillSwitchState::Triggered;
                 if kill_now && !prev_lora_kill_triggered {
                     prev_lora_kill_triggered = true;
                     let peer = edge_front
@@ -1452,23 +1348,13 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                 if let Some(ref sp) = mav_udp.active_serial_port {
                     let b = mav_udp.active_serial_baud.unwrap_or(57_600);
                     active_links.push(format!("MAVLink {} @ {}", sp, b));
-                } else if matches!(mav_udp.link_mode, LinkMode::Tcp { .. })
-                    && mav_udp.stream_packets_rx > 0
-                {
+                } else if matches!(mav_udp.link_mode, LinkMode::Tcp { .. }) && mav_udp.stream_packets_rx > 0 {
                     active_links.push(mav_udp.active_link_label.clone());
                 }
-                if edge_front
-                    .packets_rx
-                    .load(std::sync::atomic::Ordering::Relaxed)
-                    > 0
-                {
+                if edge_front.packets_rx.load(std::sync::atomic::Ordering::Relaxed) > 0 {
                     active_links.push("Front Cam :5600".to_string());
                 }
-                if edge_nadir
-                    .packets_rx
-                    .load(std::sync::atomic::Ordering::Relaxed)
-                    > 0
-                {
+                if edge_nadir.packets_rx.load(std::sync::atomic::Ordering::Relaxed) > 0 {
                     active_links.push("Nadir Cam :5601".to_string());
                 }
                 if lora_usb_live {
@@ -1501,42 +1387,24 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
 
                 let (cam1_label, cam1_frame, cam2_label, cam2_frame) =
                     match (swapped, front_frame, nadir_frame) {
-                        (false, Some(ff), Some(nf)) => (
-                            "FRONT FPV".to_string(),
-                            Some(ff),
-                            "NADIR CAM".to_string(),
-                            Some(nf),
-                        ),
-                        (false, Some(ff), None) => (
-                            "FRONT FPV".to_string(),
-                            Some(ff),
-                            "NADIR OFFLINE".to_string(),
-                            None,
-                        ),
-                        (false, None, Some(nf)) => (
-                            "NADIR CAM".to_string(),
-                            Some(nf),
-                            "FRONT OFFLINE".to_string(),
-                            None,
-                        ),
-                        (true, Some(ff), Some(nf)) => (
-                            "NADIR CAM".to_string(),
-                            Some(nf),
-                            "FRONT FPV".to_string(),
-                            Some(ff),
-                        ),
-                        (true, None, Some(nf)) => (
-                            "NADIR CAM".to_string(),
-                            Some(nf),
-                            "FRONT OFFLINE".to_string(),
-                            None,
-                        ),
-                        (true, Some(ff), None) => (
-                            "FRONT FPV".to_string(),
-                            Some(ff),
-                            "NADIR OFFLINE".to_string(),
-                            None,
-                        ),
+                        (false, Some(ff), Some(nf)) => {
+                            ("FRONT FPV".to_string(), Some(ff), "NADIR CAM".to_string(), Some(nf))
+                        }
+                        (false, Some(ff), None) => {
+                            ("FRONT FPV".to_string(), Some(ff), "NADIR OFFLINE".to_string(), None)
+                        }
+                        (false, None, Some(nf)) => {
+                            ("NADIR CAM".to_string(), Some(nf), "FRONT OFFLINE".to_string(), None)
+                        }
+                        (true, Some(ff), Some(nf)) => {
+                            ("NADIR CAM".to_string(), Some(nf), "FRONT FPV".to_string(), Some(ff))
+                        }
+                        (true, None, Some(nf)) => {
+                            ("NADIR CAM".to_string(), Some(nf), "FRONT OFFLINE".to_string(), None)
+                        }
+                        (true, Some(ff), None) => {
+                            ("FRONT FPV".to_string(), Some(ff), "NADIR OFFLINE".to_string(), None)
+                        }
                         (_, None, None) => (
                             "FRONT OFFLINE (:5600)".to_string(),
                             None,
@@ -1584,11 +1452,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                         }
                     }
                 }
-                let detections = DetectionBoxSet {
-                    frame_id,
-                    inference_ms: inf_ms,
-                    boxes: merged_boxes,
-                };
+                let detections = DetectionBoxSet { frame_id, inference_ms: inf_ms, boxes: merged_boxes };
 
                 let nodes = vec![local_node];
                 let assignments = compute_assignments(&nodes, local_node_id);
@@ -1682,10 +1546,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                     },
                     cam1_caps: edge_front.latest_caps.lock().ok().and_then(|g| g.clone()),
                     cam2_caps: edge_nadir.latest_caps.lock().ok().and_then(|g| g.clone()),
-                    lan_candidates: lan_scan_results
-                        .lock()
-                        .map(|g| g.0.clone())
-                        .unwrap_or_default(),
+                    lan_candidates: lan_scan_results.lock().map(|g| g.0.clone()).unwrap_or_default(),
                     lan_scan_status: lan_scan_results.lock().ok().and_then(|g| g.1.clone()),
                 });
                 frame_id += 1;
@@ -1710,9 +1571,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                     *g = (format!("{} ({:?})", info.name, info.backend), tier);
                 }
             }
-            Ok(Box::new(GcsApp::new(
-                cc, buf_rx, pwr_tx, swap_tx, bench_tx, hud_active,
-            )))
+            Ok(Box::new(GcsApp::new(cc, buf_rx, pwr_tx, swap_tx, bench_tx, hud_active)))
         }),
     )
 }

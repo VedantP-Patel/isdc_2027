@@ -15,10 +15,8 @@ use std::net::{SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::time::{Duration, Instant};
 
 /// Standard MAVLink / Pixhawk / SiK UART baud rates supported out of the box.
-pub const STANDARD_BAUDS: &[u32] = &[
-    57_600, 115_200, 921_600, 460_800, 230_400, 38_400, 19_200, 9_600, 500_000, 1_000_000,
-    1_500_000,
-];
+pub const STANDARD_BAUDS: &[u32] =
+    &[57_600, 115_200, 921_600, 460_800, 230_400, 38_400, 19_200, 9_600, 500_000, 1_000_000, 1_500_000];
 
 /// Embedded self-contained ArduPilot Lua driver for external I2C BME280/BMP280.
 pub const BME280_LUA_SCRIPT: &str = include_str!("../assets/bme280_atmo.lua");
@@ -127,10 +125,7 @@ impl LinkMode {
     pub fn label(&self) -> String {
         match self {
             Self::Auto => "AUTO".to_string(),
-            Self::Serial {
-                port,
-                baud: Some(b),
-            } => format!("SERIAL {} @ {}", port, b),
+            Self::Serial { port, baud: Some(b) } => format!("SERIAL {} @ {}", port, b),
             Self::Serial { port, baud: None } => format!("SERIAL {} @ AUTO", port),
             Self::Tcp { addr } => format!("TCP {}", addr),
             Self::UdpOnly => "UDP".to_string(),
@@ -188,12 +183,9 @@ pub fn candidate_bauds_for_usb(vid: Option<u16>, label: &str) -> (u8, Vec<u32>) 
             (0, vec![115_200, 921_600, 57_600, 460_800, 230_400])
         }
         // Silicon Labs CP210x / FTDI / CH340 (SiK radios & USB-TTL adapters)
-        Some(0x10C4) | Some(0x0403) | Some(0x1A86) | Some(0x067B) => (
-            1,
-            vec![
-                57_600, 115_200, 921_600, 460_800, 230_400, 38_400, 19_200, 9_600,
-            ],
-        ),
+        Some(0x10C4) | Some(0x0403) | Some(0x1A86) | Some(0x067B) => {
+            (1, vec![57_600, 115_200, 921_600, 460_800, 230_400, 38_400, 19_200, 9_600])
+        }
         // Espressif ESP32-S3/C3 USB-CDC (often LoRa dongle; lower MAVLink priority than Pixhawk/SiK)
         Some(0x303A) => (2, vec![115_200, 921_600, 57_600]),
         _ if low.contains("pixhawk")
@@ -243,11 +235,8 @@ pub fn list_serial_ports() -> Vec<DetectedSerialPort> {
                 let prod = u.product.clone().unwrap_or_default();
                 let mfg = u.manufacturer.clone().unwrap_or_default();
                 let text = format!("{} {}", mfg.trim(), prod.trim()).trim().to_string();
-                let label = if text.is_empty() {
-                    format!("USB Serial ({:04X}:{:04X})", u.vid, u.pid)
-                } else {
-                    text
-                };
+                let label =
+                    if text.is_empty() { format!("USB Serial ({:04X}:{:04X})", u.vid, u.pid) } else { text };
                 (Some(u.vid), Some(u.pid), label)
             }
             serialport::SerialPortType::BluetoothPort => (None, None, "Bluetooth SPP".to_string()),
@@ -264,11 +253,7 @@ pub fn list_serial_ports() -> Vec<DetectedSerialPort> {
             candidate_bauds,
         });
     }
-    out.sort_by(|a, b| {
-        a.priority
-            .cmp(&b.priority)
-            .then_with(|| a.port_name.cmp(&b.port_name))
-    });
+    out.sort_by(|a, b| a.priority.cmp(&b.priority).then_with(|| a.port_name.cmp(&b.port_name)));
     out
 }
 
@@ -376,8 +361,7 @@ impl MavlinkStreamFramer {
                     return None;
                 }
                 let parsed = {
-                    let mut cur =
-                        mavlink::peek_reader::PeekReader::new(Cursor::new(&self.buf[..total]));
+                    let mut cur = mavlink::peek_reader::PeekReader::new(Cursor::new(&self.buf[..total]));
                     mavlink::read_v1_msg::<MavMessage, _>(&mut cur)
                 };
                 match parsed {
@@ -401,8 +385,7 @@ impl MavlinkStreamFramer {
                     return None;
                 }
                 let parsed = {
-                    let mut cur =
-                        mavlink::peek_reader::PeekReader::new(Cursor::new(&self.buf[..total]));
+                    let mut cur = mavlink::peek_reader::PeekReader::new(Cursor::new(&self.buf[..total]));
                     mavlink::read_v2_msg::<MavMessage, _>(&mut cur)
                 };
                 match parsed {
@@ -640,15 +623,9 @@ fn wakeup_stream_rates(hz: u16) -> [(u8, u16); 7] {
         (MavDataStream::MAV_DATA_STREAM_EXTRA1 as u8, hz),
         (MavDataStream::MAV_DATA_STREAM_EXTRA2 as u8, hz),
         (MavDataStream::MAV_DATA_STREAM_EXTRA3 as u8, low_hz.max(2)),
-        (
-            MavDataStream::MAV_DATA_STREAM_POSITION as u8,
-            (hz / 2).max(2),
-        ),
+        (MavDataStream::MAV_DATA_STREAM_POSITION as u8, (hz / 2).max(2)),
         (MavDataStream::MAV_DATA_STREAM_EXTENDED_STATUS as u8, low_hz),
-        (
-            MavDataStream::MAV_DATA_STREAM_RC_CHANNELS as u8,
-            (hz / 2).max(2),
-        ),
+        (MavDataStream::MAV_DATA_STREAM_RC_CHANNELS as u8, (hz / 2).max(2)),
         (MavDataStream::MAV_DATA_STREAM_RAW_SENSORS as u8, low_hz),
     ]
 }
@@ -658,21 +635,9 @@ impl MavlinkUdpReader {
         let now = Instant::now();
         let socket = bind_nonblocking_udp(port);
         // Bind secondary PX4/MAVLink port 14540 only when launching normal GCS (:14550)
-        let aux_udp_socket = if port == 14550 {
-            bind_nonblocking_udp(14540)
-        } else {
-            None
-        };
-        let initial_mode = if port == 0 {
-            LinkMode::UdpOnly
-        } else {
-            LinkMode::Auto
-        };
-        let detected_ports = if port == 0 {
-            Vec::new()
-        } else {
-            list_serial_ports()
-        };
+        let aux_udp_socket = if port == 14550 { bind_nonblocking_udp(14540) } else { None };
+        let initial_mode = if port == 0 { LinkMode::UdpOnly } else { LinkMode::Auto };
+        let detected_ports = if port == 0 { Vec::new() } else { list_serial_ports() };
         Self {
             socket,
             aux_udp_socket,
@@ -804,11 +769,8 @@ impl MavlinkUdpReader {
     }
 
     fn sync_fc_kill_telemetry(&self, telem: &mut NormalizedTelemetry) {
-        let reason = self
-            .fc_kill_rc_reason
-            .clone()
-            .or_else(|| self.fc_kill_text_reason.clone())
-            .or_else(|| {
+        let reason =
+            self.fc_kill_rc_reason.clone().or_else(|| self.fc_kill_text_reason.clone()).or_else(|| {
                 if self.fc_kill_hb_emergency {
                     Some("FC Emergency / Power-Cut".to_string())
                 } else {
@@ -874,16 +836,10 @@ impl MavlinkUdpReader {
             LinkMode::UdpOnly => {
                 self.active_link_label = format!("UDP :{}", self.udp_bind_port);
             }
-            LinkMode::Serial {
-                ref port,
-                baud: Some(baud),
-            } => {
+            LinkMode::Serial { ref port, baud: Some(baud) } => {
                 self.open_serial_port(port, baud, true);
             }
-            LinkMode::Serial {
-                ref port,
-                baud: None,
-            } => {
+            LinkMode::Serial { ref port, baud: None } => {
                 self.detected_ports = list_serial_ports();
                 let bauds = self
                     .detected_ports
@@ -920,10 +876,8 @@ impl MavlinkUdpReader {
         #[cfg(target_os = "android")]
         {
             let _ = (port, baud, lock_immediately);
-            self.link_error = Some(
-                "Android USB OTG telemetry bridges automatically via MAVLink UDP :14550"
-                    .to_string(),
-            );
+            self.link_error =
+                Some("Android USB OTG telemetry bridges automatically via MAVLink UDP :14550".to_string());
             false
         }
         #[cfg(not(target_os = "android"))]
@@ -937,19 +891,12 @@ impl MavlinkUdpReader {
             self.active_serial_port = None;
             self.active_serial_baud = None;
 
-            match serialport::new(port, baud)
-                .timeout(Duration::from_millis(2))
-                .open()
-            {
+            match serialport::new(port, baud).timeout(Duration::from_millis(2)).open() {
                 Ok(sp) => {
                     self.serial_port = Some(sp);
                     self.active_serial_port = Some(port.to_string());
                     self.active_serial_baud = Some(baud);
-                    self.probing_serial_port = if lock_immediately {
-                        None
-                    } else {
-                        Some(port.to_string())
-                    };
+                    self.probing_serial_port = if lock_immediately { None } else { Some(port.to_string()) };
                     self.probe_locked = lock_immediately;
                     self.probe_started_at = Instant::now();
                     self.stream_req_attempts = 0;
@@ -1016,11 +963,7 @@ impl MavlinkUdpReader {
         self.refresh_ports();
         let mut q = Vec::new();
         for p in &self.detected_ports {
-            if self
-                .excluded_lora_ports
-                .iter()
-                .any(|ex| ex.eq_ignore_ascii_case(&p.port_name))
-            {
+            if self.excluded_lora_ports.iter().any(|ex| ex.eq_ignore_ascii_case(&p.port_name)) {
                 continue;
             }
             for &b in &p.candidate_bauds {
@@ -1045,8 +988,7 @@ impl MavlinkUdpReader {
             self.active_serial_baud = None;
             self.probing_serial_port = None;
             self.probe_started_at = Instant::now();
-            self.active_link_label =
-                format!("AUTO (UDP :{} • No COM MAVLink yet)", self.udp_bind_port);
+            self.active_link_label = format!("AUTO (UDP :{} • No COM MAVLink yet)", self.udp_bind_port);
         }
     }
 
@@ -1085,11 +1027,7 @@ impl MavlinkUdpReader {
     }
 
     fn pack_gcs_msg(&mut self, msg: &MavMessage, force_v1: bool) -> Option<Vec<u8>> {
-        let hdr = mavlink::MavHeader {
-            system_id: 255,
-            component_id: 190,
-            sequence: self.tx_seq,
-        };
+        let hdr = mavlink::MavHeader { system_id: 255, component_id: 190, sequence: self.tx_seq };
         self.tx_seq = self.tx_seq.wrapping_add(1);
         let mut out = Vec::with_capacity(64);
         let ok = if force_v1 || self.fc_mav_version == 1 {
@@ -1119,9 +1057,7 @@ impl MavlinkUdpReader {
                 mavlink_version: 3,
             });
             // Always send v1 HEARTBEAT when probing so both MAVLink1 & MAVLink2 Pixhawks respond
-            if let Some(pkt) =
-                self.pack_gcs_msg(&hb, !self.probe_locked || self.fc_mav_version == 1)
-            {
+            if let Some(pkt) = self.pack_gcs_msg(&hb, !self.probe_locked || self.fc_mav_version == 1) {
                 self.write_bytes_to_active_link(&pkt, true);
             }
         }
@@ -1134,41 +1070,35 @@ impl MavlinkUdpReader {
             self.last_stream_req_at = Instant::now();
             self.stream_req_attempts += 1;
             for (sid, rate) in wakeup_stream_rates(hz) {
-                let req = MavMessage::REQUEST_DATA_STREAM(
-                    mavlink::ardupilotmega::REQUEST_DATA_STREAM_DATA {
-                        req_message_rate: rate,
-                        target_system: 1,
-                        target_component: 1,
-                        req_stream_id: sid,
-                        start_stop: 1,
-                    },
-                );
+                let req = MavMessage::REQUEST_DATA_STREAM(mavlink::ardupilotmega::REQUEST_DATA_STREAM_DATA {
+                    req_message_rate: rate,
+                    target_system: 1,
+                    target_component: 1,
+                    req_stream_id: sid,
+                    start_stop: 1,
+                });
                 if let Some(pkt) = self.pack_gcs_msg(&req, false) {
                     self.write_bytes_to_active_link(&pkt, true);
                 }
             }
             // Explicitly request WIND (#168 @ 2Hz), SCALED_PRESSURE2 (#137 @ 2Hz),
             // EXTENDED_SYS_STATE (#245 @ 2Hz), HYGROMETER_SENSOR (#12920 @ 1Hz)
-            for (msg_id, interval_us) in [
-                (168.0, 500_000.0),
-                (137.0, 500_000.0),
-                (245.0, 500_000.0),
-                (12920.0, 1_000_000.0),
-            ] {
-                let interval_req =
-                    MavMessage::COMMAND_LONG(mavlink::ardupilotmega::COMMAND_LONG_DATA {
-                        param1: msg_id,
-                        param2: interval_us,
-                        param3: 0.0,
-                        param4: 0.0,
-                        param5: 0.0,
-                        param6: 0.0,
-                        param7: 0.0,
-                        command: MavCmd::MAV_CMD_SET_MESSAGE_INTERVAL,
-                        target_system: 1,
-                        target_component: 1,
-                        confirmation: 0,
-                    });
+            for (msg_id, interval_us) in
+                [(168.0, 500_000.0), (137.0, 500_000.0), (245.0, 500_000.0), (12920.0, 1_000_000.0)]
+            {
+                let interval_req = MavMessage::COMMAND_LONG(mavlink::ardupilotmega::COMMAND_LONG_DATA {
+                    param1: msg_id,
+                    param2: interval_us,
+                    param3: 0.0,
+                    param4: 0.0,
+                    param5: 0.0,
+                    param6: 0.0,
+                    param7: 0.0,
+                    command: MavCmd::MAV_CMD_SET_MESSAGE_INTERVAL,
+                    target_system: 1,
+                    target_component: 1,
+                    confirmation: 0,
+                });
                 if let Some(pkt) = self.pack_gcs_msg(&interval_req, false) {
                     self.write_bytes_to_active_link(&pkt, true);
                 }
@@ -1179,18 +1109,15 @@ impl MavlinkUdpReader {
     fn record_msg_stat(&mut self, name: &str, sys_id: u8, comp_id: u8, summary: String) {
         let elapsed_ms = self.start_time.elapsed().as_millis() as u64;
         *self.hz_window_counts.entry(name.to_string()).or_insert(0) += 1;
-        let entry = self
-            .msg_stats
-            .entry(name.to_string())
-            .or_insert_with(|| MavlinkMsgStat {
-                name: name.to_string(),
-                sys_id,
-                comp_id,
-                count: 0,
-                hz: 0.0,
-                last_fields: String::new(),
-                last_rx_ms: elapsed_ms,
-            });
+        let entry = self.msg_stats.entry(name.to_string()).or_insert_with(|| MavlinkMsgStat {
+            name: name.to_string(),
+            sys_id,
+            comp_id,
+            count: 0,
+            hz: 0.0,
+            last_fields: String::new(),
+            last_rx_ms: elapsed_ms,
+        });
         entry.sys_id = sys_id;
         entry.comp_id = comp_id;
         entry.count += 1;
@@ -1237,10 +1164,7 @@ impl MavlinkUdpReader {
                 "RADIO_STATUS",
                 hdr.system_id,
                 hdr.component_id,
-                format!(
-                    "rssi={} rem={} txbuf={}% err={}",
-                    rs.rssi, rs.remrssi, rs.txbuf, rs.rxerrors
-                ),
+                format!("rssi={} rem={} txbuf={}% err={}", rs.rssi, rs.remrssi, rs.txbuf, rs.rxerrors),
             );
             // Ground SiK radio replied! Lock onto this COM+baud even before Air FC replies.
             if source == ActiveReplyPath::Serial && !self.probe_locked {
@@ -1272,10 +1196,7 @@ impl MavlinkUdpReader {
         match msg {
             MavMessage::HEARTBEAT(hb) => {
                 let is_companion = hdr.component_id == 191
-                    || matches!(
-                        hb.mavtype,
-                        MavType::MAV_TYPE_ONBOARD_CONTROLLER | MavType::MAV_TYPE_CAMERA
-                    );
+                    || matches!(hb.mavtype, MavType::MAV_TYPE_ONBOARD_CONTROLLER | MavType::MAV_TYPE_CAMERA);
                 if is_companion {
                     self.last_rpi_rx_at = Some(Instant::now());
                     self.record_msg_stat(
@@ -1322,31 +1243,18 @@ impl MavlinkUdpReader {
                 );
             }
             MavMessage::VFR_HUD(hud) => {
-                let has_gps_vel = self
-                    .last_gps_vel_at
-                    .map(|t| t.elapsed().as_secs_f32() < 1.5)
-                    .unwrap_or(false);
+                let has_gps_vel =
+                    self.last_gps_vel_at.map(|t| t.elapsed().as_secs_f32() < 1.5).unwrap_or(false);
                 if !has_gps_vel && hud.groundspeed.is_finite() {
                     telem.vx_mps = hud.groundspeed * telem.yaw_rad.sin();
                     telem.vy_mps = hud.groundspeed * telem.yaw_rad.cos();
                 }
-                let has_better_agl = self
-                    .last_named_agl_at
-                    .map(|t| t.elapsed().as_secs_f32() < 2.0)
-                    .unwrap_or(false)
-                    || self
-                        .last_rangefinder_at
-                        .map(|t| t.elapsed().as_secs_f32() < 2.0)
-                        .unwrap_or(false)
-                    || self
-                        .last_rel_alt_at
-                        .map(|t| t.elapsed().as_secs_f32() < 2.5)
-                        .unwrap_or(false);
+                let has_better_agl =
+                    self.last_named_agl_at.map(|t| t.elapsed().as_secs_f32() < 2.0).unwrap_or(false)
+                        || self.last_rangefinder_at.map(|t| t.elapsed().as_secs_f32() < 2.0).unwrap_or(false)
+                        || self.last_rel_alt_at.map(|t| t.elapsed().as_secs_f32() < 2.5).unwrap_or(false);
                 let on_ground_no_rf = self.landed_state == 1
-                    && !self
-                        .last_rangefinder_at
-                        .map(|t| t.elapsed().as_secs_f32() < 1.5)
-                        .unwrap_or(false);
+                    && !self.last_rangefinder_at.map(|t| t.elapsed().as_secs_f32() < 1.5).unwrap_or(false);
                 if on_ground_no_rf {
                     telem.agl_ft = 0.0;
                 } else if !has_better_agl && hud.alt.is_finite() {
@@ -1361,10 +1269,7 @@ impl MavlinkUdpReader {
                     "VFR_HUD",
                     hdr.system_id,
                     hdr.component_id,
-                    format!(
-                        "gs={:.1}m/s alt={:.1}m thr={}%",
-                        hud.groundspeed, hud.alt, hud.throttle
-                    ),
+                    format!("gs={:.1}m/s alt={:.1}m thr={}%", hud.groundspeed, hud.alt, hud.throttle),
                 );
             }
             MavMessage::GLOBAL_POSITION_INT(gp) => {
@@ -1380,14 +1285,9 @@ impl MavlinkUdpReader {
                 telem.vy_mps = gp.vx as f32 / 100.0;
                 self.last_gps_vel_at = Some(Instant::now());
                 let rel_m = gp.relative_alt as f32 / 1000.0;
-                let has_lidar_agl = self
-                    .last_named_agl_at
-                    .map(|t| t.elapsed().as_secs_f32() < 1.5)
-                    .unwrap_or(false)
-                    || self
-                        .last_rangefinder_at
-                        .map(|t| t.elapsed().as_secs_f32() < 1.5)
-                        .unwrap_or(false);
+                let has_lidar_agl =
+                    self.last_named_agl_at.map(|t| t.elapsed().as_secs_f32() < 1.5).unwrap_or(false)
+                        || self.last_rangefinder_at.map(|t| t.elapsed().as_secs_f32() < 1.5).unwrap_or(false);
                 if self.landed_state == 1 && !has_lidar_agl {
                     // Reject indoor unreferenced EKF relative_alt offsets while FC confirms ON_GROUND
                     telem.agl_ft = 0.0;
@@ -1402,12 +1302,7 @@ impl MavlinkUdpReader {
                     "GLOBAL_POSITION_INT",
                     hdr.system_id,
                     hdr.component_id,
-                    format!(
-                        "lat={:.5} lon={:.5} rel_alt={:.1}m",
-                        lat,
-                        lon,
-                        gp.relative_alt as f32 / 1000.0
-                    ),
+                    format!("lat={:.5} lon={:.5} rel_alt={:.1}m", lat, lon, gp.relative_alt as f32 / 1000.0),
                 );
             }
             MavMessage::SYS_STATUS(sys) => {
@@ -1487,14 +1382,8 @@ impl MavlinkUdpReader {
             MavMessage::EXTENDED_SYS_STATE(es) => {
                 self.landed_state = es.landed_state as u8;
                 if self.landed_state == 1
-                    && !self
-                        .last_rangefinder_at
-                        .map(|t| t.elapsed().as_secs_f32() < 1.5)
-                        .unwrap_or(false)
-                    && !self
-                        .last_named_agl_at
-                        .map(|t| t.elapsed().as_secs_f32() < 1.5)
-                        .unwrap_or(false)
+                    && !self.last_rangefinder_at.map(|t| t.elapsed().as_secs_f32() < 1.5).unwrap_or(false)
+                    && !self.last_named_agl_at.map(|t| t.elapsed().as_secs_f32() < 1.5).unwrap_or(false)
                 {
                     telem.agl_ft = 0.0;
                 }
@@ -1539,12 +1428,7 @@ impl MavlinkUdpReader {
                 );
             }
             MavMessage::PARAM_VALUE(pv) => {
-                let name: String = pv
-                    .param_id
-                    .iter()
-                    .take_while(|&&c| c != 0)
-                    .map(|&c| c as char)
-                    .collect();
+                let name: String = pv.param_id.iter().take_while(|&&c| c != 0).map(|&c| c as char).collect();
                 if pv.param_count > 0 {
                     self.param_total_count = pv.param_count;
                 }
@@ -1569,12 +1453,7 @@ impl MavlinkUdpReader {
                 }
             }
             MavMessage::STATUSTEXT(st) => {
-                let txt: String = st
-                    .text
-                    .iter()
-                    .take_while(|&&c| c != 0)
-                    .map(|&c| c as char)
-                    .collect();
+                let txt: String = st.text.iter().take_while(|&&c| c != 0).map(|&c| c as char).collect();
                 if !txt.is_empty() {
                     let low = txt.to_ascii_lowercase();
                     if low.contains("cleared") || low.contains("normal") {
@@ -1597,11 +1476,7 @@ impl MavlinkUdpReader {
                         || low.contains("warn")
                         || low.contains("undervolt")
                     {
-                        let dup = self
-                            .fc_alert_history
-                            .back()
-                            .map(|(_, prev)| prev == &txt)
-                            .unwrap_or(false);
+                        let dup = self.fc_alert_history.back().map(|(_, prev)| prev == &txt).unwrap_or(false);
                         if !dup {
                             if self.fc_alert_history.len() >= 32 {
                                 self.fc_alert_history.pop_front();
@@ -1613,26 +1488,10 @@ impl MavlinkUdpReader {
                 }
             }
             MavMessage::WIND(w) => {
-                let dir_deg = if w.direction.is_finite() {
-                    w.direction.rem_euclid(360.0)
-                } else {
-                    0.0
-                };
-                let speed_mps = if w.speed.is_finite() {
-                    w.speed.max(0.0)
-                } else {
-                    0.0
-                };
-                let speed_z_mps = if w.speed_z.is_finite() {
-                    w.speed_z
-                } else {
-                    0.0
-                };
-                self.wind = WindState {
-                    dir_deg,
-                    speed_mps,
-                    speed_z_mps,
-                };
+                let dir_deg = if w.direction.is_finite() { w.direction.rem_euclid(360.0) } else { 0.0 };
+                let speed_mps = if w.speed.is_finite() { w.speed.max(0.0) } else { 0.0 };
+                let speed_z_mps = if w.speed_z.is_finite() { w.speed_z } else { 0.0 };
+                self.wind = WindState { dir_deg, speed_mps, speed_z_mps };
                 // ArduPilot WIND.direction is meteorological FROM (0=N, 90=E); convert +180 deg -> ENU flow vector
                 let flow_rad = (dir_deg + 180.0).to_radians();
                 telem.wind_vx_mps = speed_mps * flow_rad.sin();
@@ -1650,10 +1509,8 @@ impl MavlinkUdpReader {
                 if rf.distance.is_finite() && rf.distance > 0.05 && corr < 40.0 {
                     self.rangefinder_m = corr;
                     self.last_rangefinder_at = Some(Instant::now());
-                    let has_named = self
-                        .last_named_agl_at
-                        .map(|t| t.elapsed().as_secs_f32() < 1.5)
-                        .unwrap_or(false);
+                    let has_named =
+                        self.last_named_agl_at.map(|t| t.elapsed().as_secs_f32() < 1.5).unwrap_or(false);
                     if !has_named {
                         telem.agl_ft = self.rangefinder_m * 3.28084;
                     }
@@ -1686,17 +1543,13 @@ impl MavlinkUdpReader {
                 if press_ok {
                     self.baro1_press_temp = Some((sp.press_abs, temp_c));
                     // Use internal FC baro as fallback only when that specific external field is absent
-                    let ext_press_fresh = self
-                        .last_ext_press_at
-                        .map(|t| t.elapsed() < Duration::from_secs(5))
-                        .unwrap_or(false);
+                    let ext_press_fresh =
+                        self.last_ext_press_at.map(|t| t.elapsed() < Duration::from_secs(5)).unwrap_or(false);
                     if !ext_press_fresh {
                         telem.esp_pressure_hpa = Some(sp.press_abs);
                     }
-                    let ext_temp_fresh = self
-                        .last_ext_temp_at
-                        .map(|t| t.elapsed() < Duration::from_secs(5))
-                        .unwrap_or(false);
+                    let ext_temp_fresh =
+                        self.last_ext_temp_at.map(|t| t.elapsed() < Duration::from_secs(5)).unwrap_or(false);
                     if !ext_temp_fresh && (-60.0..=100.0).contains(&temp_c) {
                         telem.esp_temp_c = Some(temp_c);
                     }
@@ -1715,17 +1568,13 @@ impl MavlinkUdpReader {
                     self.baro2_press_temp = Some((sp.press_abs, temp_c));
                     self.last_ext_press_at = Some(Instant::now());
                     telem.esp_pressure_hpa = Some(sp.press_abs);
-                    let ext_temp_fresh = self
-                        .last_ext_temp_at
-                        .map(|t| t.elapsed() < Duration::from_secs(5))
-                        .unwrap_or(false);
+                    let ext_temp_fresh =
+                        self.last_ext_temp_at.map(|t| t.elapsed() < Duration::from_secs(5)).unwrap_or(false);
                     if !ext_temp_fresh && (-60.0..=100.0).contains(&temp_c) {
                         telem.esp_temp_c = Some(temp_c);
                     }
-                    let ext_hum_fresh = self
-                        .last_ext_hum_at
-                        .map(|t| t.elapsed() < Duration::from_secs(5))
-                        .unwrap_or(false);
+                    let ext_hum_fresh =
+                        self.last_ext_hum_at.map(|t| t.elapsed() < Duration::from_secs(5)).unwrap_or(false);
                     if !ext_hum_fresh {
                         // Native AP_Baro_BMP280 lacks humidity sensor registers: publish 100% sentinel
                         telem.esp_humidity_pct = Some(100.0);
@@ -1745,17 +1594,13 @@ impl MavlinkUdpReader {
                     self.baro2_press_temp = Some((sp.press_abs, temp_c));
                     self.last_ext_press_at = Some(Instant::now());
                     telem.esp_pressure_hpa = Some(sp.press_abs);
-                    let ext_temp_fresh = self
-                        .last_ext_temp_at
-                        .map(|t| t.elapsed() < Duration::from_secs(5))
-                        .unwrap_or(false);
+                    let ext_temp_fresh =
+                        self.last_ext_temp_at.map(|t| t.elapsed() < Duration::from_secs(5)).unwrap_or(false);
                     if !ext_temp_fresh && (-60.0..=100.0).contains(&temp_c) {
                         telem.esp_temp_c = Some(temp_c);
                     }
-                    let ext_hum_fresh = self
-                        .last_ext_hum_at
-                        .map(|t| t.elapsed() < Duration::from_secs(5))
-                        .unwrap_or(false);
+                    let ext_hum_fresh =
+                        self.last_ext_hum_at.map(|t| t.elapsed() < Duration::from_secs(5)).unwrap_or(false);
                     if !ext_hum_fresh {
                         telem.esp_humidity_pct = Some(100.0);
                     }
@@ -1791,12 +1636,7 @@ impl MavlinkUdpReader {
                 self.handle_mavftp_reply(&ftp.payload);
             }
             MavMessage::NAMED_VALUE_FLOAT(nv) => {
-                let key: String = nv
-                    .name
-                    .iter()
-                    .take_while(|&&c| c != 0)
-                    .map(|&c| c as u8 as char)
-                    .collect();
+                let key: String = nv.name.iter().take_while(|&&c| c != 0).map(|&c| c as u8 as char).collect();
                 let now = Instant::now();
                 match key.as_str() {
                     "bme_chip" if nv.value.is_finite() => {
@@ -1826,14 +1666,9 @@ impl MavlinkUdpReader {
                         self.rpi_throttled = Some(nv.value.round().max(0.0) as u32);
                         self.last_rpi_rx_at = Some(now);
                     }
-                    "lora_rssi" | "lora_snr" | "lora_freq" | "lora_kill"
-                        if nv.value.is_finite() =>
-                    {
-                        let mut frame = self
-                            .mavlink_lora
-                            .as_ref()
-                            .map(|(f, _)| f.clone())
-                            .unwrap_or_default();
+                    "lora_rssi" | "lora_snr" | "lora_freq" | "lora_kill" if nv.value.is_finite() => {
+                        let mut frame =
+                            self.mavlink_lora.as_ref().map(|(f, _)| f.clone()).unwrap_or_default();
                         match key.as_str() {
                             "lora_rssi" => frame.rssi_dbm = nv.value.clamp(-127.0, 0.0) as i16,
                             "lora_snr" => frame.snr_db = nv.value,
@@ -1866,25 +1701,22 @@ impl MavlinkUdpReader {
             }
             MavMessage::MISSION_REQUEST_INT(mr) => {
                 if let Some(&(lat, lon, alt_m)) = self.pending_mission.get(mr.seq as usize) {
-                    let item = MavMessage::MISSION_ITEM_INT(
-                        mavlink::ardupilotmega::MISSION_ITEM_INT_DATA {
-                            param1: 0.0,
-                            param2: 0.0,
-                            param3: 0.0,
-                            param4: 0.0,
-                            x: (lat * 1e7) as i32,
-                            y: (lon * 1e7) as i32,
-                            z: alt_m,
-                            seq: mr.seq,
-                            command: mavlink::ardupilotmega::MavCmd::MAV_CMD_NAV_WAYPOINT,
-                            target_system: 1,
-                            target_component: 1,
-                            frame:
-                                mavlink::ardupilotmega::MavFrame::MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
-                            current: if mr.seq == 0 { 1 } else { 0 },
-                            autocontinue: 1,
-                        },
-                    );
+                    let item = MavMessage::MISSION_ITEM_INT(mavlink::ardupilotmega::MISSION_ITEM_INT_DATA {
+                        param1: 0.0,
+                        param2: 0.0,
+                        param3: 0.0,
+                        param4: 0.0,
+                        x: (lat * 1e7) as i32,
+                        y: (lon * 1e7) as i32,
+                        z: alt_m,
+                        seq: mr.seq,
+                        command: mavlink::ardupilotmega::MavCmd::MAV_CMD_NAV_WAYPOINT,
+                        target_system: 1,
+                        target_component: 1,
+                        frame: mavlink::ardupilotmega::MavFrame::MAV_FRAME_GLOBAL_RELATIVE_ALT_INT,
+                        current: if mr.seq == 0 { 1 } else { 0 },
+                        autocontinue: 1,
+                    });
                     if let Some(pkt) = self.pack_gcs_msg(&item, false) {
                         self.write_bytes_to_active_link(&pkt, false);
                     }
@@ -1904,12 +1736,7 @@ impl MavlinkUdpReader {
                 self.multi_pos.ahrs3 = Some((a.lat as f64 / 1e7, a.lng as f64 / 1e7));
             }
             MavMessage::ADSB_VEHICLE(ad) => {
-                let cs: String = ad
-                    .callsign
-                    .iter()
-                    .take_while(|&&c| c != 0)
-                    .map(|&c| c as char)
-                    .collect();
+                let cs: String = ad.callsign.iter().take_while(|&&c| c != 0).map(|&c| c as char).collect();
                 let now_s = self.start_time.elapsed().as_secs_f32();
                 let target = AdsbTarget {
                     icao: ad.ICAO_address,
@@ -1963,9 +1790,7 @@ impl MavlinkUdpReader {
                         let end = (ofs + cnt).min(self.log_dl_buf.len());
                         self.log_dl_buf[ofs..end].copy_from_slice(&ld.data[..end - ofs]);
                         let c_idx = ofs / 90;
-                        if c_idx < self.log_dl_received_chunks.len()
-                            && !self.log_dl_received_chunks[c_idx]
-                        {
+                        if c_idx < self.log_dl_received_chunks.len() && !self.log_dl_received_chunks[c_idx] {
                             self.log_dl_received_chunks[c_idx] = true;
                             self.log_dl_status.received_bytes = self
                                 .log_dl_status
@@ -1988,10 +1813,7 @@ impl MavlinkUdpReader {
                     "MAG_CAL_PROGRESS",
                     hdr.system_id,
                     hdr.component_id,
-                    format!(
-                        "comp={} pct={}% {:?}",
-                        mp.compass_id, mp.completion_pct, mp.cal_status
-                    ),
+                    format!("comp={} pct={}% {:?}", mp.compass_id, mp.completion_pct, mp.cal_status),
                 );
             }
             MavMessage::MAG_CAL_REPORT(mr) => {
@@ -2000,20 +1822,11 @@ impl MavlinkUdpReader {
                 self.mag_cal.ofs = [mr.ofs_x, mr.ofs_y, mr.ofs_z];
                 self.mag_cal.fitness = mr.fitness;
                 self.mag_cal.success = mr.cal_status == MagCalStatus::MAG_CAL_SUCCESS;
-                self.mag_cal.completion_pct = if self.mag_cal.success {
-                    100
-                } else {
-                    self.mag_cal.completion_pct
-                };
+                self.mag_cal.completion_pct =
+                    if self.mag_cal.success { 100 } else { self.mag_cal.completion_pct };
                 let sum = format!(
                     "Compass {} {:?} fit={:.2} ofs=[{:.1}, {:.1}, {:.1}] saved={}",
-                    mr.compass_id,
-                    mr.cal_status,
-                    mr.fitness,
-                    mr.ofs_x,
-                    mr.ofs_y,
-                    mr.ofs_z,
-                    mr.autosaved
+                    mr.compass_id, mr.cal_status, mr.fitness, mr.ofs_x, mr.ofs_y, mr.ofs_z, mr.autosaved
                 );
                 self.mag_cal.status_text = sum.clone();
                 self.mag_cal.report_summary = Some(sum.clone());
@@ -2055,11 +1868,7 @@ impl MavlinkUdpReader {
     }
 
     fn poll_udp_socket(&mut self, primary: bool, telem: &mut NormalizedTelemetry) -> bool {
-        let sock_opt = if primary {
-            self.socket.take()
-        } else {
-            self.aux_udp_socket.take()
-        };
+        let sock_opt = if primary { self.socket.take() } else { self.aux_udp_socket.take() };
         let Some(sock) = sock_opt else { return false };
         let mut buf = [0u8; 512];
         let mut got_sample = false;
@@ -2097,11 +1906,7 @@ impl MavlinkUdpReader {
             match sp.read(&mut chunk) {
                 Ok(n) if n > 0 => self.serial_framer.push_bytes(&chunk[..n]),
                 Ok(_) => break,
-                Err(ref e)
-                    if e.kind() == ErrorKind::TimedOut || e.kind() == ErrorKind::WouldBlock =>
-                {
-                    break
-                }
+                Err(ref e) if e.kind() == ErrorKind::TimedOut || e.kind() == ErrorKind::WouldBlock => break,
                 Err(e) => {
                     self.link_error = Some(format!("Serial disconnected: {}", e));
                     disconnect = true;
@@ -2126,9 +1931,7 @@ impl MavlinkUdpReader {
 
     fn poll_tcp(&mut self, telem: &mut NormalizedTelemetry) -> bool {
         if let LinkMode::Tcp { ref addr } = self.link_mode.clone() {
-            if self.tcp_stream.is_none()
-                && self.last_tcp_attempt.elapsed() >= Duration::from_secs(2)
-            {
+            if self.tcp_stream.is_none() && self.last_tcp_attempt.elapsed() >= Duration::from_secs(2) {
                 self.try_connect_tcp(addr);
             }
         }
@@ -2145,11 +1948,7 @@ impl MavlinkUdpReader {
                     break;
                 }
                 Ok(n) => self.tcp_framer.push_bytes(&chunk[..n]),
-                Err(ref e)
-                    if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut =>
-                {
-                    break
-                }
+                Err(ref e) if e.kind() == ErrorKind::WouldBlock || e.kind() == ErrorKind::TimedOut => break,
                 Err(e) => {
                     self.link_error = Some(format!("TCP read error: {}", e));
                     drop_conn = true;
@@ -2168,14 +1967,9 @@ impl MavlinkUdpReader {
     }
 
     fn step_auto_state_machine(&mut self) {
-        let udp_fresh = self
-            .last_udp_rx_at
-            .map(|t| t.elapsed() < Duration::from_secs(2))
-            .unwrap_or(false);
-        let stream_fresh = self
-            .last_stream_rx_at
-            .map(|t| t.elapsed() < Duration::from_secs(4))
-            .unwrap_or(false);
+        let udp_fresh = self.last_udp_rx_at.map(|t| t.elapsed() < Duration::from_secs(2)).unwrap_or(false);
+        let stream_fresh =
+            self.last_stream_rx_at.map(|t| t.elapsed() < Duration::from_secs(4)).unwrap_or(false);
 
         match self.link_mode.clone() {
             LinkMode::Auto => {
@@ -2189,8 +1983,7 @@ impl MavlinkUdpReader {
                         self.close_streams();
                         self.probe_locked = false;
                         self.last_port_scan = Instant::now() - Duration::from_secs(5);
-                        self.link_error =
-                            Some("Telemetry silent >4s — re-scanning USB/UDP...".to_string());
+                        self.link_error = Some("Telemetry silent >4s — re-scanning USB/UDP...".to_string());
                     }
                     return;
                 }
@@ -2218,11 +2011,8 @@ impl MavlinkUdpReader {
                         self.probe_idx = 0;
                     }
                     if self.probe_queue.is_empty() {
-                        self.probe_queue = STANDARD_BAUDS
-                            .iter()
-                            .copied()
-                            .map(|b| (port.clone(), b))
-                            .collect();
+                        self.probe_queue =
+                            STANDARD_BAUDS.iter().copied().map(|b| (port.clone(), b)).collect();
                     }
                     self.advance_probe(true);
                 }
@@ -2248,8 +2038,7 @@ impl MavlinkUdpReader {
         self.step_auto_state_machine();
         self.step_safe_kill(telem.armed, telem.agl_ft / 3.28084);
         self.maybe_send_passive_wakeup();
-        if self.log_dl_status.active && self.last_log_req_at.elapsed() >= Duration::from_millis(250)
-        {
+        if self.log_dl_status.active && self.last_log_req_at.elapsed() >= Duration::from_millis(250) {
             self.pump_log_download_requests();
         }
         if self.ftp_status.active && self.ftp_last_tx_at.elapsed() >= Duration::from_millis(1200) {
@@ -2316,11 +2105,7 @@ impl MavlinkUdpReader {
         }
     }
 
-    fn send_bench_msg(
-        &mut self,
-        mode: OperatingMode,
-        msg: &MavMessage,
-    ) -> Result<(), AutopilotError> {
+    fn send_bench_msg(&mut self, mode: OperatingMode, msg: &MavMessage) -> Result<(), AutopilotError> {
         if mode == OperatingMode::CompetitionReadOnly {
             return Err(AutopilotError::CompetitionWriteBlocked);
         }
@@ -2345,13 +2130,12 @@ impl MavlinkUdpReader {
             for (i, b) in name.as_bytes().iter().take(16).enumerate() {
                 param_id[i] = *b;
             }
-            let msg =
-                MavMessage::PARAM_REQUEST_READ(mavlink::ardupilotmega::PARAM_REQUEST_READ_DATA {
-                    param_index: -1,
-                    target_system: 1,
-                    target_component: 1,
-                    param_id,
-                });
+            let msg = MavMessage::PARAM_REQUEST_READ(mavlink::ardupilotmega::PARAM_REQUEST_READ_DATA {
+                param_index: -1,
+                target_system: 1,
+                target_component: 1,
+                param_id,
+            });
             self.send_raw_mav_msg(&msg);
         }
     }
@@ -2375,10 +2159,8 @@ impl MavlinkUdpReader {
             return;
         };
         if entry.size_bytes == 0 || entry.size_bytes > 64 * 1024 * 1024 {
-            self.log_dl_status.error = Some(format!(
-                "Log #{} size {}B unsupported",
-                log_id, entry.size_bytes
-            ));
+            self.log_dl_status.error =
+                Some(format!("Log #{} size {}B unsupported", log_id, entry.size_bytes));
             return;
         }
         let n_chunks = ((entry.size_bytes as usize) + 89) / 90;
@@ -2460,11 +2242,8 @@ impl MavlinkUdpReader {
                         rep.ekf_warnings
                     ));
                 } else {
-                    self.log_dl_status.report_summary = Some(format!(
-                        "Saved {} KB to {}",
-                        self.log_dl_buf.len() / 1024,
-                        path.display()
-                    ));
+                    self.log_dl_status.report_summary =
+                        Some(format!("Saved {} KB to {}", self.log_dl_buf.len() / 1024, path.display()));
                 }
             }
             Err(e) => {
@@ -2507,11 +2286,7 @@ impl MavlinkUdpReader {
     }
 
     /// Confirms current vehicle pose during 6-axis accelerometer calibration (`1=Level .. 6=Back`).
-    pub fn send_accel_cal_pos(
-        &mut self,
-        mode: OperatingMode,
-        pos_1to6: u8,
-    ) -> Result<(), AutopilotError> {
+    pub fn send_accel_cal_pos(&mut self, mode: OperatingMode, pos_1to6: u8) -> Result<(), AutopilotError> {
         let msg = MavMessage::COMMAND_LONG(mavlink::ardupilotmega::COMMAND_LONG_DATA {
             param1: (pos_1to6.clamp(1, 6)) as f32,
             param2: 0.0,
@@ -2529,11 +2304,7 @@ impl MavlinkUdpReader {
     }
 
     /// Triggers onboard magnetometer calibration (`action`: 0=Start, 1=Accept, 2=Cancel).
-    pub fn send_mag_cal_cmd(
-        &mut self,
-        mode: OperatingMode,
-        action: u8,
-    ) -> Result<(), AutopilotError> {
+    pub fn send_mag_cal_cmd(&mut self, mode: OperatingMode, action: u8) -> Result<(), AutopilotError> {
         let (cmd, p1, p2, p3, p4) = match action {
             1 => (MavCmd::MAV_CMD_DO_ACCEPT_MAG_CAL, 0.0, 0.0, 0.0, 0.0),
             2 => (MavCmd::MAV_CMD_DO_CANCEL_MAG_CAL, 0.0, 0.0, 0.0, 0.0),
@@ -2761,10 +2532,7 @@ impl MavlinkUdpReader {
                 }
             }
             SafeKillStage::LandSent => {
-                let land_elapsed = self
-                    .safe_kill_land_started_at
-                    .map(|t| t.elapsed())
-                    .unwrap_or(elapsed);
+                let land_elapsed = self.safe_kill_land_started_at.map(|t| t.elapsed()).unwrap_or(elapsed);
                 // Keep LAND sent for at least 350ms so FC logs mode change before checking touchdown
                 if land_elapsed >= Duration::from_millis(350)
                     && (self.landed_state == 1
@@ -2780,10 +2548,7 @@ impl MavlinkUdpReader {
                 }
             }
             SafeKillStage::DisarmSent => {
-                let land_elapsed = self
-                    .safe_kill_land_started_at
-                    .map(|t| t.elapsed())
-                    .unwrap_or(elapsed);
+                let land_elapsed = self.safe_kill_land_started_at.map(|t| t.elapsed()).unwrap_or(elapsed);
                 if !armed && land_elapsed >= Duration::from_millis(900) {
                     return;
                 }
@@ -2846,14 +2611,12 @@ impl MavlinkUdpReader {
     }
 
     fn send_mavftp_frame(&mut self, payload: [u8; 251]) {
-        let msg = MavMessage::FILE_TRANSFER_PROTOCOL(
-            mavlink::ardupilotmega::FILE_TRANSFER_PROTOCOL_DATA {
-                target_network: 0,
-                target_system: 1,
-                target_component: 1,
-                payload,
-            },
-        );
+        let msg = MavMessage::FILE_TRANSFER_PROTOCOL(mavlink::ardupilotmega::FILE_TRANSFER_PROTOCOL_DATA {
+            target_network: 0,
+            target_system: 1,
+            target_component: 1,
+            payload,
+        });
         let _ = self.send_bench_msg(self.ftp_mode, &msg);
         self.ftp_last_tx_at = Instant::now();
     }
@@ -2869,20 +2632,13 @@ impl MavlinkUdpReader {
             }
             MavFtpStage::MkdirApm => {
                 self.ftp_status.stage = "Checking SD /APM directory...".to_string();
-                let p =
-                    build_mavftp_payload(self.ftp_seq, 0, MAVFTP_OP_CREATE_DIRECTORY, 0, 0, b"APM");
+                let p = build_mavftp_payload(self.ftp_seq, 0, MAVFTP_OP_CREATE_DIRECTORY, 0, 0, b"APM");
                 self.send_mavftp_frame(p);
             }
             MavFtpStage::MkdirScripts => {
                 self.ftp_status.stage = "Checking SD /APM/scripts directory...".to_string();
-                let p = build_mavftp_payload(
-                    self.ftp_seq,
-                    0,
-                    MAVFTP_OP_CREATE_DIRECTORY,
-                    0,
-                    0,
-                    b"APM/scripts",
-                );
+                let p =
+                    build_mavftp_payload(self.ftp_seq, 0, MAVFTP_OP_CREATE_DIRECTORY, 0, 0, b"APM/scripts");
                 self.send_mavftp_frame(p);
             }
             MavFtpStage::CreateFile => {
@@ -2968,10 +2724,8 @@ impl MavlinkUdpReader {
 
         // Handle NAK cleanly: Mkdir allows FileExists (8) or FailErrno (2, e.g. errno=17 or 0 on ChibiOS FATFS); CreateFile verifies real SD presence
         if opcode == MAVFTP_OP_NAK {
-            let dir_exists_ok = matches!(
-                self.ftp_stage,
-                MavFtpStage::MkdirApm | MavFtpStage::MkdirScripts
-            ) && (err_code == 8 || err_code == 2);
+            let dir_exists_ok = matches!(self.ftp_stage, MavFtpStage::MkdirApm | MavFtpStage::MkdirScripts)
+                && (err_code == 8 || err_code == 2);
             if self.ftp_stage == MavFtpStage::ResetSessions || dir_exists_ok {
                 self.advance_mavftp_stage(session);
                 return;
@@ -3011,8 +2765,7 @@ impl MavlinkUdpReader {
                 self.dispatch_current_mavftp_step();
             }
             MavFtpStage::WriteChunks => {
-                self.ftp_offset =
-                    (self.ftp_offset + self.ftp_chunk_len).min(self.ftp_payload_bytes.len());
+                self.ftp_offset = (self.ftp_offset + self.ftp_chunk_len).min(self.ftp_payload_bytes.len());
                 self.ftp_status.bytes_written = self.ftp_offset;
                 if self.ftp_offset >= self.ftp_payload_bytes.len() {
                     self.ftp_stage = MavFtpStage::TerminateSession;
@@ -3024,10 +2777,8 @@ impl MavlinkUdpReader {
                     self.ftp_stage = MavFtpStage::Idle;
                     self.ftp_status.active = false;
                     self.ftp_status.failed = true;
-                    self.ftp_status.error = Some(
-                        "Byte count mismatch after MAVFTP close; FC params left untouched"
-                            .to_string(),
-                    );
+                    self.ftp_status.error =
+                        Some("Byte count mismatch after MAVFTP close; FC params left untouched".to_string());
                     return;
                 }
                 // Atomic commit: disable native Baro2 I2C polling (BARO_PROBE_EXT=0) so unified Lua emits #137+#12920 cleanly
@@ -3095,11 +2846,7 @@ mod tests {
             system_status: MavState::MAV_STATE_ACTIVE,
             mavlink_version: 3,
         });
-        let hdr = mavlink::MavHeader {
-            system_id: 1,
-            component_id: 1,
-            sequence: 7,
-        };
+        let hdr = mavlink::MavHeader { system_id: 1, component_id: 1, sequence: 7 };
 
         let mut v1_pkt = Vec::new();
         mavlink::write_v1_msg(&mut v1_pkt, hdr, &hb).unwrap();
@@ -3170,11 +2917,7 @@ mod tests {
             noise: 40,
             remnoise: 42,
         });
-        let hdr = mavlink::MavHeader {
-            system_id: 1,
-            component_id: 68,
-            sequence: 0,
-        };
+        let hdr = mavlink::MavHeader { system_id: 1, component_id: 68, sequence: 0 };
         let live = reader.handle_decoded_msg(2, hdr, rs, ActiveReplyPath::Serial, &mut telem);
         assert!(!live);
         assert_eq!(reader.radio_health.rssi, 180);
@@ -3188,26 +2931,21 @@ mod tests {
     fn altitude_sources_do_not_fight_between_vfr_hud_and_global_position() {
         let mut reader = MavlinkUdpReader::bind(0);
         let mut telem = NormalizedTelemetry::default();
-        let hdr = mavlink::MavHeader {
-            system_id: 1,
-            component_id: 1,
-            sequence: 1,
-        };
+        let hdr = mavlink::MavHeader { system_id: 1, component_id: 1, sequence: 1 };
 
         // Simulated real Pixhawk indoors: GLOBAL_POSITION_INT.relative_alt = 0.25m (~0.82 ft),
         // while VFR_HUD.alt = 5.10m (~16.73 ft baro offset). VFR_HUD must NOT overwrite relative_alt!
-        let gp =
-            MavMessage::GLOBAL_POSITION_INT(mavlink::ardupilotmega::GLOBAL_POSITION_INT_DATA {
-                time_boot_ms: 100,
-                lat: 0,
-                lon: 0,
-                alt: 900_000,
-                relative_alt: 250,
-                vx: 0,
-                vy: 0,
-                vz: 0,
-                hdg: 0,
-            });
+        let gp = MavMessage::GLOBAL_POSITION_INT(mavlink::ardupilotmega::GLOBAL_POSITION_INT_DATA {
+            time_boot_ms: 100,
+            lat: 0,
+            lon: 0,
+            alt: 900_000,
+            relative_alt: 250,
+            vx: 0,
+            vy: 0,
+            vz: 0,
+            hdg: 0,
+        });
         reader.handle_decoded_msg(2, hdr, gp, ActiveReplyPath::Serial, &mut telem);
         assert!((telem.agl_ft - 0.8202).abs() < 0.05);
 
@@ -3268,22 +3006,14 @@ mod tests {
             ActiveReplyPath::Serial,
             &mut t2,
         );
-        assert!(
-            t2.agl_ft < 0.1,
-            "expected 0.0 ft indoors, got {}",
-            t2.agl_ft
-        );
+        assert!(t2.agl_ft < 0.1, "expected 0.0 ft indoors, got {}", t2.agl_ft);
     }
 
     #[test]
     fn fc_log_list_and_chunked_download_saves_valid_bin() {
         let mut reader = MavlinkUdpReader::bind(0);
         let mut telem = NormalizedTelemetry::default();
-        let hdr = mavlink::MavHeader {
-            system_id: 1,
-            component_id: 1,
-            sequence: 1,
-        };
+        let hdr = mavlink::MavHeader { system_id: 1, component_id: 1, sequence: 1 };
 
         // Simulated 120-byte ArduPilot .bin DataFlash log (two 90B/30B chunks delivered out of order)
         let mut sample_bin = vec![0xA3u8, 0x95, 0x80, 128];
@@ -3342,12 +3072,7 @@ mod tests {
         assert!(!reader.log_dl_status.active);
         let saved = reader.log_dl_status.saved_path.clone().unwrap();
         assert_eq!(std::fs::read(&saved).unwrap(), sample_bin);
-        assert!(reader
-            .log_dl_status
-            .report_summary
-            .as_deref()
-            .unwrap()
-            .contains("ArduPilot"));
+        assert!(reader.log_dl_status.report_summary.as_deref().unwrap().contains("ArduPilot"));
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
@@ -3355,18 +3080,10 @@ mod tests {
     fn mag_cal_and_command_ack_update_feedback() {
         let mut reader = MavlinkUdpReader::bind(0);
         let mut telem = NormalizedTelemetry::default();
-        let hdr = mavlink::MavHeader {
-            system_id: 1,
-            component_id: 1,
-            sequence: 1,
-        };
+        let hdr = mavlink::MavHeader { system_id: 1, component_id: 1, sequence: 1 };
 
-        assert!(reader
-            .send_mag_cal_cmd(OperatingMode::CompetitionReadOnly, 0)
-            .is_err());
-        assert!(reader
-            .send_mag_cal_cmd(OperatingMode::BenchAndPitStop, 0)
-            .is_ok());
+        assert!(reader.send_mag_cal_cmd(OperatingMode::CompetitionReadOnly, 0).is_err());
+        assert!(reader.send_mag_cal_cmd(OperatingMode::BenchAndPitStop, 0).is_ok());
 
         reader.handle_decoded_msg(
             2,
@@ -3418,11 +3135,7 @@ mod tests {
     fn pid_tuning_ring_buffer_and_targeted_param_read_work() {
         let mut reader = MavlinkUdpReader::bind(0);
         let mut telem = NormalizedTelemetry::default();
-        let hdr = mavlink::MavHeader {
-            system_id: 1,
-            component_id: 1,
-            sequence: 1,
-        };
+        let hdr = mavlink::MavHeader { system_id: 1, component_id: 1, sequence: 1 };
 
         // Should never panic or drop in read-only mode
         reader.send_param_request_read(&["ATC_RAT_RLL_P", "ATC_RAT_PIT_P", "GCS_PID_MASK"]);
@@ -3449,24 +3162,15 @@ mod tests {
     #[test]
     fn wind_from_direction_maps_to_enu_flow_and_requests_extra3() {
         let streams = wakeup_stream_rates(6);
-        assert!(streams
-            .iter()
-            .any(|&(id, _)| id == MavDataStream::MAV_DATA_STREAM_EXTRA3 as u8));
+        assert!(streams.iter().any(|&(id, _)| id == MavDataStream::MAV_DATA_STREAM_EXTRA3 as u8));
 
         let mut reader = MavlinkUdpReader::bind(0);
         let mut telem = NormalizedTelemetry::default();
-        let hdr = mavlink::MavHeader {
-            system_id: 1,
-            component_id: 1,
-            sequence: 1,
-        };
+        let hdr = mavlink::MavHeader { system_id: 1, component_id: 1, sequence: 1 };
 
         // 90 deg = wind blowing FROM East -> flow blows TOWARD West (-3.0 East, ~0.0 North)
-        let wind_msg = MavMessage::WIND(mavlink::ardupilotmega::WIND_DATA {
-            direction: 90.0,
-            speed: 3.0,
-            speed_z: 0.0,
-        });
+        let wind_msg =
+            MavMessage::WIND(mavlink::ardupilotmega::WIND_DATA { direction: 90.0, speed: 3.0, speed_z: 0.0 });
         reader.handle_decoded_msg(2, hdr, wind_msg, ActiveReplyPath::Serial, &mut telem);
         assert!((reader.wind.dir_deg - 90.0).abs() < 1e-3);
         assert!((reader.wind.speed_mps - 3.0).abs() < 1e-3);
@@ -3474,18 +3178,17 @@ mod tests {
         assert!(telem.wind_vy_mps.abs() < 1e-3);
 
         // GLOBAL_POSITION_INT: vx=North (+200 cm/s), vy=East (+100 cm/s) -> ENU vx=1.0, vy=2.0
-        let gp =
-            MavMessage::GLOBAL_POSITION_INT(mavlink::ardupilotmega::GLOBAL_POSITION_INT_DATA {
-                time_boot_ms: 200,
-                lat: 128_231_000,
-                lon: 775_102_000,
-                alt: 900_000,
-                relative_alt: 1500,
-                vx: 200,
-                vy: 100,
-                vz: 0,
-                hdg: 0,
-            });
+        let gp = MavMessage::GLOBAL_POSITION_INT(mavlink::ardupilotmega::GLOBAL_POSITION_INT_DATA {
+            time_boot_ms: 200,
+            lat: 128_231_000,
+            lon: 775_102_000,
+            alt: 900_000,
+            relative_alt: 1500,
+            vx: 200,
+            vy: 100,
+            vz: 0,
+            hdg: 0,
+        });
         reader.handle_decoded_msg(2, hdr, gp, ActiveReplyPath::Serial, &mut telem);
         assert!((telem.vx_mps - 1.0).abs() < 1e-3);
         assert!((telem.vy_mps - 2.0).abs() < 1e-3);
@@ -3495,11 +3198,7 @@ mod tests {
     fn rc_estop_and_emergency_statustext_trigger_fc_kill_alert() {
         let mut reader = MavlinkUdpReader::bind(0);
         let mut telem = NormalizedTelemetry::default();
-        let hdr = mavlink::MavHeader {
-            system_id: 1,
-            component_id: 1,
-            sequence: 1,
-        };
+        let hdr = mavlink::MavHeader { system_id: 1, component_id: 1, sequence: 1 };
 
         reader.params.insert("RC7_OPTION".to_string(), 31.0); // Motor Emergency Stop
         let mut rc = mavlink::ardupilotmega::RC_CHANNELS_DATA::DEFAULT;
@@ -3512,39 +3211,24 @@ mod tests {
             &mut telem,
         );
         assert!(telem.fc_kill_active);
-        assert!(telem
-            .fc_kill_reason
-            .as_deref()
-            .unwrap_or("")
-            .contains("RC7 E-Stop"));
+        assert!(telem.fc_kill_reason.as_deref().unwrap_or("").contains("RC7 E-Stop"));
 
         rc.chan7_raw = 1000;
-        reader.handle_decoded_msg(
-            2,
-            hdr,
-            MavMessage::RC_CHANNELS(rc),
-            ActiveReplyPath::Serial,
-            &mut telem,
-        );
+        reader.handle_decoded_msg(2, hdr, MavMessage::RC_CHANNELS(rc), ActiveReplyPath::Serial, &mut telem);
         assert!(!telem.fc_kill_active);
         assert_eq!(candidate_bauds_for_usb(Some(0x303A), "ESP32-S3").0, 2);
 
         // MAVLink-bridged LoRa telemetry via NAMED_VALUE_FLOAT
-        for (name, val) in [
-            ("lora_freq\0", 865.2f32),
-            ("lora_rssi\0", -61.0),
-            ("lora_kill\0", 1.0),
-        ] {
+        for (name, val) in [("lora_freq\0", 865.2f32), ("lora_rssi\0", -61.0), ("lora_kill\0", 1.0)] {
             let mut key = [0u8; 10];
             for (i, b) in name.bytes().enumerate().take(10) {
                 key[i] = b;
             }
-            let nv =
-                MavMessage::NAMED_VALUE_FLOAT(mavlink::ardupilotmega::NAMED_VALUE_FLOAT_DATA {
-                    time_boot_ms: 100,
-                    value: val,
-                    name: key,
-                });
+            let nv = MavMessage::NAMED_VALUE_FLOAT(mavlink::ardupilotmega::NAMED_VALUE_FLOAT_DATA {
+                time_boot_ms: 100,
+                value: val,
+                name: key,
+            });
             reader.handle_decoded_msg(2, hdr, nv, ActiveReplyPath::Serial, &mut telem);
         }
         let ml = reader.fresh_mavlink_lora().unwrap();
@@ -3556,11 +3240,7 @@ mod tests {
     fn safe_kill_fsm_sends_land_before_disarm_and_handles_extended_sys_state() {
         let mut reader = MavlinkUdpReader::bind(0);
         let mut telem = NormalizedTelemetry::default();
-        let hdr = mavlink::MavHeader {
-            system_id: 1,
-            component_id: 1,
-            sequence: 1,
-        };
+        let hdr = mavlink::MavHeader { system_id: 1, component_id: 1, sequence: 1 };
         reader.handle_decoded_msg(
             2,
             hdr,
@@ -3592,11 +3272,7 @@ mod tests {
     fn baro_and_bme280_telemetry_prefers_external_over_internal_fallback() {
         let mut reader = MavlinkUdpReader::bind(0);
         let mut telem = NormalizedTelemetry::default();
-        let hdr = mavlink::MavHeader {
-            system_id: 1,
-            component_id: 1,
-            sequence: 1,
-        };
+        let hdr = mavlink::MavHeader { system_id: 1, component_id: 1, sequence: 1 };
 
         // 1. Internal MS5611 SCALED_PRESSURE (#29) populates fallback Pressure + Temp
         reader.handle_decoded_msg(
@@ -3676,20 +3352,8 @@ mod tests {
                 name: key,
             })
         };
-        r2.handle_decoded_msg(
-            2,
-            hdr,
-            make_nv(b"bme_chip", 96.0),
-            ActiveReplyPath::Serial,
-            &mut t2,
-        );
-        r2.handle_decoded_msg(
-            2,
-            hdr,
-            make_nv(b"hum_pct", 55.2),
-            ActiveReplyPath::Serial,
-            &mut t2,
-        );
+        r2.handle_decoded_msg(2, hdr, make_nv(b"bme_chip", 96.0), ActiveReplyPath::Serial, &mut t2);
+        r2.handle_decoded_msg(2, hdr, make_nv(b"hum_pct", 55.2), ActiveReplyPath::Serial, &mut t2);
         r2.handle_decoded_msg(
             2,
             hdr,
@@ -3770,79 +3434,58 @@ mod tests {
 
         // Competition ReadOnly must block deployment cleanly
         assert!(reader
-            .start_bme280_lua_deploy(
-                OperatingMode::CompetitionReadOnly,
-                false,
-                tmp_dir.to_str().unwrap()
-            )
+            .start_bme280_lua_deploy(OperatingMode::CompetitionReadOnly, false, tmp_dir.to_str().unwrap())
             .is_err());
 
         // Bench Mode Disarmed starts deployment and writes param backup file
         reader
-            .start_bme280_lua_deploy(
-                OperatingMode::BenchAndPitStop,
-                false,
-                tmp_dir.to_str().unwrap(),
-            )
+            .start_bme280_lua_deploy(OperatingMode::BenchAndPitStop, false, tmp_dir.to_str().unwrap())
             .unwrap();
         assert!(reader.ftp_status.active);
         let bpath = reader.ftp_status.backup_path.as_ref().unwrap();
         assert!(std::path::Path::new(bpath).exists());
 
-        let hdr = mavlink::MavHeader {
-            system_id: 1,
-            component_id: 1,
-            sequence: 1,
-        };
-        let send_ack =
-            |r: &mut MavlinkUdpReader, t: &mut NormalizedTelemetry, req_op: u8, sess: u8| {
-                let p = build_mavftp_payload(1, sess, MAVFTP_OP_ACK, req_op, 0, &[]);
-                r.handle_decoded_msg(
-                    2,
-                    hdr,
-                    MavMessage::FILE_TRANSFER_PROTOCOL(
-                        mavlink::ardupilotmega::FILE_TRANSFER_PROTOCOL_DATA {
-                            target_network: 0,
-                            target_system: 1,
-                            target_component: 1,
-                            payload: p,
-                        },
-                    ),
-                    ActiveReplyPath::Serial,
-                    t,
-                );
-            };
-        // Reset -> Mkdir(APM NAK FileExists=8 ok!) -> Mkdir(APM/scripts NAK EEXIST) -> CreateFile(session=7)
-        send_ack(&mut reader, &mut telem, MAVFTP_OP_RESET_SESSIONS, 0);
-        let fexists =
-            build_mavftp_payload(2, 0, MAVFTP_OP_NAK, MAVFTP_OP_CREATE_DIRECTORY, 0, &[8]);
-        reader.handle_decoded_msg(
-            2,
-            hdr,
-            MavMessage::FILE_TRANSFER_PROTOCOL(
-                mavlink::ardupilotmega::FILE_TRANSFER_PROTOCOL_DATA {
+        let hdr = mavlink::MavHeader { system_id: 1, component_id: 1, sequence: 1 };
+        let send_ack = |r: &mut MavlinkUdpReader, t: &mut NormalizedTelemetry, req_op: u8, sess: u8| {
+            let p = build_mavftp_payload(1, sess, MAVFTP_OP_ACK, req_op, 0, &[]);
+            r.handle_decoded_msg(
+                2,
+                hdr,
+                MavMessage::FILE_TRANSFER_PROTOCOL(mavlink::ardupilotmega::FILE_TRANSFER_PROTOCOL_DATA {
                     target_network: 0,
                     target_system: 1,
                     target_component: 1,
-                    payload: fexists,
-                },
-            ),
+                    payload: p,
+                }),
+                ActiveReplyPath::Serial,
+                t,
+            );
+        };
+        // Reset -> Mkdir(APM NAK FileExists=8 ok!) -> Mkdir(APM/scripts NAK EEXIST) -> CreateFile(session=7)
+        send_ack(&mut reader, &mut telem, MAVFTP_OP_RESET_SESSIONS, 0);
+        let fexists = build_mavftp_payload(2, 0, MAVFTP_OP_NAK, MAVFTP_OP_CREATE_DIRECTORY, 0, &[8]);
+        reader.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::FILE_TRANSFER_PROTOCOL(mavlink::ardupilotmega::FILE_TRANSFER_PROTOCOL_DATA {
+                target_network: 0,
+                target_system: 1,
+                target_component: 1,
+                payload: fexists,
+            }),
             ActiveReplyPath::Serial,
             &mut telem,
         );
-        let eexist =
-            build_mavftp_payload(3, 0, MAVFTP_OP_NAK, MAVFTP_OP_CREATE_DIRECTORY, 0, &[2, 17]);
+        let eexist = build_mavftp_payload(3, 0, MAVFTP_OP_NAK, MAVFTP_OP_CREATE_DIRECTORY, 0, &[2, 17]);
         reader.handle_decoded_msg(
             2,
             hdr,
-            MavMessage::FILE_TRANSFER_PROTOCOL(
-                mavlink::ardupilotmega::FILE_TRANSFER_PROTOCOL_DATA {
-                    target_network: 0,
-                    target_system: 1,
-                    target_component: 1,
-                    payload: eexist,
-                },
-            ),
+            MavMessage::FILE_TRANSFER_PROTOCOL(mavlink::ardupilotmega::FILE_TRANSFER_PROTOCOL_DATA {
+                target_network: 0,
+                target_system: 1,
+                target_component: 1,
+                payload: eexist,
+            }),
             ActiveReplyPath::Serial,
             &mut telem,
         );
@@ -3864,11 +3507,7 @@ mod tests {
     fn companion_comp191_heartbeat_does_not_overwrite_fc_armed_state() {
         let mut reader = MavlinkUdpReader::bind(0);
         let mut telem = NormalizedTelemetry::default();
-        let fc_hdr = mavlink::MavHeader {
-            system_id: 1,
-            component_id: 1,
-            sequence: 1,
-        };
+        let fc_hdr = mavlink::MavHeader { system_id: 1, component_id: 1, sequence: 1 };
         let fc_hb = MavMessage::HEARTBEAT(mavlink::ardupilotmega::HEARTBEAT_DATA {
             custom_mode: 4,
             mavtype: MavType::MAV_TYPE_QUADROTOR,
@@ -3881,11 +3520,7 @@ mod tests {
         assert!(telem.armed);
         assert_eq!(telem.autopilot, gcs_protocol::AutopilotKind::ArduPilot);
 
-        let comp_hdr = mavlink::MavHeader {
-            system_id: 1,
-            component_id: 191,
-            sequence: 2,
-        };
+        let comp_hdr = mavlink::MavHeader { system_id: 1, component_id: 191, sequence: 2 };
         let comp_hb = MavMessage::HEARTBEAT(mavlink::ardupilotmega::HEARTBEAT_DATA {
             custom_mode: 0,
             mavtype: MavType::MAV_TYPE_ONBOARD_CONTROLLER,

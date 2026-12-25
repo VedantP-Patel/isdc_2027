@@ -4,25 +4,12 @@ use crate::{theme, ActiveTab};
 use eframe::egui;
 use gcs_protocol::PowerProfile;
 
-pub(crate) fn draw_pill_label(
-    painter: &egui::Painter,
-    pos: egui::Pos2,
-    text: &str,
-    text_col: egui::Color32,
-) {
+pub(crate) fn draw_pill_label(painter: &egui::Painter, pos: egui::Pos2, text: &str, text_col: egui::Color32) {
     let font = egui::FontId::monospace(10.5);
     let galley = painter.layout_no_wrap(text.to_string(), font, text_col);
     let rect = egui::Rect::from_min_size(pos, galley.size() + egui::vec2(10.0, 5.0));
-    painter.rect_filled(
-        rect,
-        4.0,
-        egui::Color32::from_rgba_unmultiplied(13, 14, 16, 210),
-    );
-    painter.rect_stroke(
-        rect,
-        4.0,
-        egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE),
-    );
+    painter.rect_filled(rect, 4.0, egui::Color32::from_rgba_unmultiplied(13, 14, 16, 210));
+    painter.rect_stroke(rect, 4.0, egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE));
     painter.galley(pos + egui::vec2(5.0, 2.5), galley, text_col);
 }
 
@@ -34,14 +21,8 @@ pub(crate) fn draw_chevron(
 ) {
     let dy = if pointing_up { -2.2 } else { 2.2 };
     let st = egui::Stroke::new(1.5_f32, col);
-    painter.line_segment(
-        [center + egui::vec2(-4.0, -dy), center + egui::vec2(0.0, dy)],
-        st,
-    );
-    painter.line_segment(
-        [center + egui::vec2(0.0, dy), center + egui::vec2(4.0, -dy)],
-        st,
-    );
+    painter.line_segment([center + egui::vec2(-4.0, -dy), center + egui::vec2(0.0, dy)], st);
+    painter.line_segment([center + egui::vec2(0.0, dy), center + egui::vec2(4.0, -dy)], st);
 }
 
 pub(crate) fn bento_card() -> egui::Frame {
@@ -90,12 +71,7 @@ pub(crate) fn wind_cardinal(deg: f32) -> &'static str {
     ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][idx]
 }
 
-pub(crate) fn draw_micro_icon(
-    p: &egui::Painter,
-    c: egui::Pos2,
-    icon: MicroIcon,
-    col: egui::Color32,
-) {
+pub(crate) fn draw_micro_icon(p: &egui::Painter, c: egui::Pos2, icon: MicroIcon, col: egui::Color32) {
     let st = egui::Stroke::new(1.3_f32, col);
     match icon {
         MicroIcon::Hud => {
@@ -128,11 +104,7 @@ pub(crate) fn draw_micro_icon(
             p.line_segment([pts[7], pts[0]], st);
         }
         MicroIcon::Log | MicroIcon::Facade => {
-            p.rect_stroke(
-                egui::Rect::from_center_size(c, egui::vec2(9.5, 11.0)),
-                1.5,
-                st,
-            );
+            p.rect_stroke(egui::Rect::from_center_size(c, egui::vec2(9.5, 11.0)), 1.5, st);
             p.line_segment([c + egui::vec2(-2.5, -2.5), c + egui::vec2(2.5, -2.5)], st);
             p.line_segment([c + egui::vec2(-2.5, 0.5), c + egui::vec2(2.5, 0.5)], st);
             p.line_segment([c + egui::vec2(-2.5, 3.2), c + egui::vec2(1.0, 3.2)], st);
@@ -174,13 +146,9 @@ pub(crate) fn draw_micro_icon(
             p.circle_filled(c, 1.8, col);
         }
         MicroIcon::Battery(frac) => {
-            let body =
-                egui::Rect::from_center_size(c + egui::vec2(-1.0, 0.0), egui::vec2(15.0, 9.0));
+            let body = egui::Rect::from_center_size(c + egui::vec2(-1.0, 0.0), egui::vec2(15.0, 9.0));
             p.rect_stroke(body, 2.0, egui::Stroke::new(1.1_f32, col));
-            let nub = egui::Rect::from_min_size(
-                egui::pos2(body.right(), c.y - 2.0),
-                egui::vec2(2.0, 4.0),
-            );
+            let nub = egui::Rect::from_min_size(egui::pos2(body.right(), c.y - 2.0), egui::vec2(2.0, 4.0));
             p.rect_filled(nub, 0.5, col);
             let fill_w = ((body.width() - 4.0) * frac.clamp(0.08, 1.0)).max(2.0);
             p.rect_filled(
@@ -200,10 +168,7 @@ pub(crate) fn draw_quadrotor_icon(
     col: egui::Color32,
 ) {
     let rot = |v: egui::Vec2| -> egui::Pos2 {
-        c + egui::vec2(
-            v.x * yaw_rad.cos() - v.y * yaw_rad.sin(),
-            v.x * yaw_rad.sin() + v.y * yaw_rad.cos(),
-        )
+        c + egui::vec2(v.x * yaw_rad.cos() - v.y * yaw_rad.sin(), v.x * yaw_rad.sin() + v.y * yaw_rad.cos())
     };
     let arm_st = egui::Stroke::new((r * 0.22).max(1.5), col);
     for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
@@ -222,12 +187,7 @@ pub(crate) fn draw_quadrotor_icon(
     ));
 }
 
-pub(crate) fn draw_corner_brackets(
-    p: &egui::Painter,
-    rect: egui::Rect,
-    len: f32,
-    st: egui::Stroke,
-) {
+pub(crate) fn draw_corner_brackets(p: &egui::Painter, rect: egui::Rect, len: f32, st: egui::Stroke) {
     let corners = [
         (rect.left_top(), 1.0, 1.0),
         (rect.right_top(), -1.0, 1.0),
@@ -249,34 +209,10 @@ pub(crate) fn draw_floating_capsule_dock(
     let dp = ui.painter();
     theme::paint_glass_card(dp, dock_rect, 14.0);
     let tabs = [
-        (
-            ActiveTab::FlightHud,
-            0usize,
-            "HUD",
-            MicroIcon::Hud,
-            "Flight HUD",
-        ),
-        (
-            ActiveTab::MapAndMission,
-            1usize,
-            "MAP",
-            MicroIcon::Map,
-            "Mission Planner",
-        ),
-        (
-            ActiveTab::BenchAndLogs,
-            2usize,
-            "LOG",
-            MicroIcon::Log,
-            "Calibration & Logs",
-        ),
-        (
-            ActiveTab::Settings,
-            3usize,
-            "CFG",
-            MicroIcon::Cfg,
-            "Vision & Mesh Settings",
-        ),
+        (ActiveTab::FlightHud, 0usize, "HUD", MicroIcon::Hud, "Flight HUD"),
+        (ActiveTab::MapAndMission, 1usize, "MAP", MicroIcon::Map, "Mission Planner"),
+        (ActiveTab::BenchAndLogs, 2usize, "LOG", MicroIcon::Log, "Calibration & Logs"),
+        (ActiveTab::Settings, 3usize, "CFG", MicroIcon::Cfg, "Vision & Mesh Settings"),
     ];
     let slot_w = (dock_rect.width() - 16.0) / 4.0;
     let start_x = dock_rect.left() + 8.0 + slot_w * 0.5;
@@ -301,11 +237,7 @@ pub(crate) fn draw_floating_capsule_dock(
             egui::vec2(slot_w, dock_rect.height()),
         );
         let resp = ui
-            .interact(
-                btn_rect,
-                ui.id().with(("capsule_tab", idx)),
-                egui::Sense::click(),
-            )
+            .interact(btn_rect, ui.id().with(("capsule_tab", idx)), egui::Sense::click())
             .on_hover_text(tip);
         if resp.clicked() {
             *active_tab = tab;
@@ -329,14 +261,8 @@ pub(crate) fn draw_floating_capsule_dock(
         if idx < 3 {
             let sx = dock_rect.left() + 8.0 + (idx + 1) as f32 * slot_w;
             dp.line_segment(
-                [
-                    egui::pos2(sx, dock_rect.top() + 10.0),
-                    egui::pos2(sx, dock_rect.bottom() - 10.0),
-                ],
-                egui::Stroke::new(
-                    1.0_f32,
-                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, 22),
-                ),
+                [egui::pos2(sx, dock_rect.top() + 10.0), egui::pos2(sx, dock_rect.bottom() - 10.0)],
+                egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 22)),
             );
         }
     }
@@ -353,18 +279,11 @@ pub(crate) fn draw_bottom_dock(
 ) {
     let dp = ui.painter();
     if translucent {
-        dp.rect_filled(
-            dock_rect,
-            14.0,
-            egui::Color32::from_rgba_unmultiplied(11, 13, 17, 135),
-        );
+        dp.rect_filled(dock_rect, 14.0, egui::Color32::from_rgba_unmultiplied(11, 13, 17, 135));
         dp.rect_stroke(
             dock_rect,
             14.0,
-            egui::Stroke::new(
-                1.0_f32,
-                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28),
-            ),
+            egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28)),
         );
     }
 
@@ -410,23 +329,15 @@ pub(crate) fn draw_bottom_dock(
     // Smoothly gliding active white pill behind the selected icon
     let pill_x = start_x + pill_idx_anim * spacing;
     dp.rect_filled(
-        egui::Rect::from_center_size(
-            egui::pos2(pill_x, dock_rect.center().y),
-            egui::vec2(26.0, 26.0),
-        ),
+        egui::Rect::from_center_size(egui::pos2(pill_x, dock_rect.center().y), egui::vec2(26.0, 26.0)),
         7.0,
         egui::Color32::WHITE,
     );
     for (tab, idx, tip) in tabs {
         let ic = egui::pos2(start_x + idx as f32 * spacing, dock_rect.center().y);
         let btn_rect = egui::Rect::from_center_size(ic, egui::vec2(30.0, 30.0));
-        let resp = ui
-            .interact(
-                btn_rect,
-                ui.id().with(("dock_tab", idx)),
-                egui::Sense::click(),
-            )
-            .on_hover_text(tip);
+        let resp =
+            ui.interact(btn_rect, ui.id().with(("dock_tab", idx)), egui::Sense::click()).on_hover_text(tip);
         if resp.clicked() {
             *active_tab = tab;
         }
@@ -456,14 +367,8 @@ pub(crate) fn draw_bottom_dock(
             }
             1 => {
                 dp.circle_stroke(ic, 7.0, egui::Stroke::new(1.8_f32, fg));
-                dp.line_segment(
-                    [ic, ic + egui::vec2(0.0, -7.0)],
-                    egui::Stroke::new(1.8_f32, fg),
-                );
-                dp.line_segment(
-                    [ic, ic + egui::vec2(6.0, 3.0)],
-                    egui::Stroke::new(1.8_f32, fg),
-                );
+                dp.line_segment([ic, ic + egui::vec2(0.0, -7.0)], egui::Stroke::new(1.8_f32, fg));
+                dp.line_segment([ic, ic + egui::vec2(6.0, 3.0)], egui::Stroke::new(1.8_f32, fg));
             }
             2 => {
                 dp.rect_stroke(
@@ -515,11 +420,7 @@ pub(crate) fn draw_bottom_dock(
         6.0,
         egui::Stroke::new(
             1.0_f32,
-            if fs_resp.hovered() {
-                theme::ACCENT_LIME
-            } else {
-                theme::BORDER_HAIRLINE
-            },
+            if fs_resp.hovered() { theme::ACCENT_LIME } else { theme::BORDER_HAIRLINE },
         ),
     );
     dp.text(
@@ -530,10 +431,9 @@ pub(crate) fn draw_bottom_dock(
         theme::TEXT_PRIMARY,
     );
     if fs_resp.clicked() {
-        ui.ctx()
-            .send_viewport_cmd(egui::ViewportCommand::Fullscreen(
-                !ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false)),
-            ));
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(
+            !ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false)),
+        ));
     }
     let pwr_lbl = match power_profile {
         PowerProfile::CompetitionMax => "COMP MAX",

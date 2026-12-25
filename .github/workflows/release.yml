@@ -65,7 +65,8 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            python3-pytest python3-yaml python3-opencv \
+            build-essential cmake \
+            python3-colcon-common-extensions python3-pytest python3-yaml python3-opencv \
             ros-jazzy-cv-bridge ros-jazzy-rclcpp-components \
             ros-jazzy-geometry-msgs ros-jazzy-nav-msgs ros-jazzy-sensor-msgs
           rm -rf /var/lib/apt/lists/*
@@ -216,7 +217,8 @@ jobs:
 
       - name: Install Android NDK 26 & SDK 34
         run: |
-          yes | sdkmanager "ndk;26.3.11579264" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          printf 'y\ny\ny\ny\ny\ny\ny\ny\ny\ny\n' | sdkmanager --licenses >/dev/null || true
+          sdkmanager "ndk;26.3.11579264" "platforms;android-34" "build-tools;34.0.0"
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/26.3.11579264" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable

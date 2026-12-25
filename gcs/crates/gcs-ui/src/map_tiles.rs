@@ -99,12 +99,7 @@ pub fn enumerate_area_tiles(
         let max_y = (y1.floor() as u32).min(n_max);
         for tx in min_x..=max_x {
             for ty in min_y..=max_y {
-                keys.push(TileKey {
-                    style,
-                    z,
-                    x: tx,
-                    y: ty,
-                });
+                keys.push(TileKey { style, z, x: tx, y: ty });
             }
         }
     }
@@ -191,15 +186,9 @@ impl MapTileManager {
             self.pending.remove(&key);
             if let Some(tile) = maybe_tile {
                 self.failed_cooldown.remove(&key);
-                let img =
-                    egui::ColorImage::from_rgba_unmultiplied([tile.width, tile.height], &tile.rgba);
-                let tex_name = format!(
-                    "map_{}_{}_{}_{}",
-                    tile.key.style.slug(),
-                    tile.key.z,
-                    tile.key.x,
-                    tile.key.y
-                );
+                let img = egui::ColorImage::from_rgba_unmultiplied([tile.width, tile.height], &tile.rgba);
+                let tex_name =
+                    format!("map_{}_{}_{}_{}", tile.key.style.slug(), tile.key.z, tile.key.x, tile.key.y);
                 let handle = ctx.load_texture(tex_name, img, egui::TextureOptions::LINEAR);
                 self.textures.insert(tile.key, handle);
                 any_loaded = true;
@@ -222,12 +211,7 @@ impl MapTileManager {
         ctx: &egui::Context,
         key: TileKey,
     ) -> Option<(egui::TextureId, egui::Rect)> {
-        let styles = [
-            key.style,
-            MapStyle::DarkTactical,
-            MapStyle::OpenStreetMap,
-            MapStyle::Satellite,
-        ];
+        let styles = [key.style, MapStyle::DarkTactical, MapStyle::OpenStreetMap, MapStyle::Satellite];
         for style_try in styles {
             for dz in 0..=6u8 {
                 if dz == 0 && style_try == key.style {
@@ -239,12 +223,7 @@ impl MapTileManager {
                 let pz = key.z - dz;
                 let px = key.x >> dz;
                 let py = key.y >> dz;
-                let pkey = TileKey {
-                    style: style_try,
-                    z: pz,
-                    x: px,
-                    y: py,
-                };
+                let pkey = TileKey { style: style_try, z: pz, x: px, y: py };
                 if !self.textures.contains_key(&pkey) {
                     let path = tile_cache_path(&self.cache_dir, pkey);
                     if path.exists() {
@@ -253,15 +232,9 @@ impl MapTileManager {
                                 [tile.width, tile.height],
                                 &tile.rgba,
                             );
-                            let tex_name = format!(
-                                "map_{}_{}_{}_{}",
-                                pkey.style.slug(),
-                                pkey.z,
-                                pkey.x,
-                                pkey.y
-                            );
-                            let handle =
-                                ctx.load_texture(tex_name, img, egui::TextureOptions::LINEAR);
+                            let tex_name =
+                                format!("map_{}_{}_{}_{}", pkey.style.slug(), pkey.z, pkey.x, pkey.y);
+                            let handle = ctx.load_texture(tex_name, img, egui::TextureOptions::LINEAR);
                             self.textures.insert(pkey, handle);
                         }
                     }
@@ -296,8 +269,7 @@ impl MapTileManager {
         let path = tile_cache_path(&self.cache_dir, key);
         if path.exists() {
             if let Some(tile) = decode_file_tile(&path, key) {
-                let img =
-                    egui::ColorImage::from_rgba_unmultiplied([tile.width, tile.height], &tile.rgba);
+                let img = egui::ColorImage::from_rgba_unmultiplied([tile.width, tile.height], &tile.rgba);
                 let tex_name = format!("map_{}_{}_{}_{}", key.style.slug(), key.z, key.x, key.y);
                 let handle = ctx.load_texture(tex_name, img, egui::TextureOptions::LINEAR);
                 self.textures.insert(key, handle);
@@ -331,8 +303,7 @@ impl MapTileManager {
         if let Some(ref job) = self.bulk_job {
             job.cancel.store(true, Ordering::Relaxed);
         }
-        let keys =
-            enumerate_area_tiles(center_lat, center_lon, radius_m, min_zoom, max_zoom, style);
+        let keys = enumerate_area_tiles(center_lat, center_lon, radius_m, min_zoom, max_zoom, style);
         let total = Arc::new(AtomicUsize::new(keys.len()));
         let completed = Arc::new(AtomicUsize::new(0));
         let downloaded = Arc::new(AtomicUsize::new(0));
@@ -367,13 +338,7 @@ impl MapTileManager {
             })
             .ok();
 
-        self.bulk_job = Some(BulkDownloadJob {
-            total,
-            completed,
-            downloaded,
-            cancel,
-            finished,
-        });
+        self.bulk_job = Some(BulkDownloadJob { total, completed, downloaded, cancel, finished });
     }
 
     pub fn cancel_area_download(&mut self) {
@@ -391,11 +356,8 @@ fn resolve_cache_dir(preferred: PathBuf) -> PathBuf {
     }
     if let Ok(exe) = std::env::current_exe() {
         for anc in exe.ancestors().skip(1).take(4) {
-            for cand in [
-                anc.join("isdc_map_cache"),
-                anc.join("map_cache"),
-                anc.join("gcs").join("map_cache"),
-            ] {
+            for cand in [anc.join("isdc_map_cache"), anc.join("map_cache"), anc.join("gcs").join("map_cache")]
+            {
                 if has_tiles(&cand) {
                     return cand;
                 }
@@ -426,11 +388,8 @@ pub fn is_uniform_light_placeholder(rgba: &[u8]) -> bool {
         return true;
     }
     let avg_luma = luma_sum / count;
-    let ch_spread = (max_rgb[0] - min_rgb[0])
-        .max(max_rgb[1] - min_rgb[1])
-        .max(max_rgb[2] - min_rgb[2]);
-    let tint_delta =
-        max_rgb[0].max(max_rgb[1]).max(max_rgb[2]) - min_rgb[0].min(min_rgb[1]).min(min_rgb[2]);
+    let ch_spread = (max_rgb[0] - min_rgb[0]).max(max_rgb[1] - min_rgb[1]).max(max_rgb[2] - min_rgb[2]);
+    let tint_delta = max_rgb[0].max(max_rgb[1]).max(max_rgb[2]) - min_rgb[0].min(min_rgb[1]).min(min_rgb[2]);
     avg_luma >= 170 && ch_spread <= 14 && tint_delta <= 14
 }
 
@@ -452,12 +411,7 @@ fn decode_file_tile(path: &Path, key: TileKey) -> Option<DecodedTile> {
             px[2] = (26.0 + inv * 0.68).min(255.0) as u8;
         }
     }
-    Some(DecodedTile {
-        key,
-        width: w as usize,
-        height: h as usize,
-        rgba,
-    })
+    Some(DecodedTile { key, width: w as usize, height: h as usize, rgba })
 }
 
 fn download_tile_to_disk(cache_dir: &Path, key: TileKey) -> bool {
@@ -468,9 +422,7 @@ fn download_tile_to_disk(cache_dir: &Path, key: TileKey) -> bool {
     let tmp = path.with_extension("tmp");
     let url = key.style.tile_url(key.z, key.x, key.y);
     let mut cmd = Command::new("curl.exe");
-    cmd.args(["-fsSL", "--max-time", "8", "-A", "ISDC-GCS/2027", "-o"])
-        .arg(&tmp)
-        .arg(&url);
+    cmd.args(["-fsSL", "--max-time", "8", "-A", "ISDC-GCS/2027", "-o"]).arg(&tmp).arg(&url);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -578,25 +530,15 @@ pub fn draw_slippy_map_ex(
             let lx1 = lx0 + tile_px;
             let ly1 = ly0 + tile_px;
 
-            let unrotated_rect = egui::Rect::from_min_max(
-                egui::pos2(c.x + lx0, c.y + ly0),
-                egui::pos2(c.x + lx1, c.y + ly1),
-            );
+            let unrotated_rect =
+                egui::Rect::from_min_max(egui::pos2(c.x + lx0, c.y + ly0), egui::pos2(c.x + lx1, c.y + ly1));
             if rotation_rad.abs() < 1e-4 && !unrotated_rect.intersects(rect) {
                 continue;
             }
 
-            let key = TileKey {
-                style,
-                z: zoom,
-                x: tx as u32,
-                y: ty as u32,
-            };
+            let key = TileKey { style, z: zoom, x: tx as u32, y: ty as u32 };
             let fetched = if let Some(tex) = tiles.get_or_request(ctx, key, offline_only) {
-                Some((
-                    tex.id(),
-                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                ))
+                Some((tex.id(), egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))))
             } else {
                 tiles.find_ancestor_uv(ctx, key)
             };
@@ -655,10 +597,7 @@ pub fn draw_slippy_map_ex(
         while x < rect.right() {
             mp.line_segment(
                 [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-                egui::Stroke::new(
-                    1.0_f32,
-                    egui::Color32::from_rgba_unmultiplied(56, 189, 248, 22),
-                ),
+                egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(56, 189, 248, 22)),
             );
             x += step;
         }
@@ -666,10 +605,7 @@ pub fn draw_slippy_map_ex(
         while y < rect.bottom() {
             mp.line_segment(
                 [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
-                egui::Stroke::new(
-                    1.0_f32,
-                    egui::Color32::from_rgba_unmultiplied(56, 189, 248, 22),
-                ),
+                egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(56, 189, 248, 22)),
             );
             y += step;
         }

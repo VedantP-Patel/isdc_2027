@@ -44,10 +44,7 @@ impl Default for VisionPipelineConfig {
 
 /// Extract normalized [u0, v0, u1, v1] ROI for the Target Loupe from real detections.
 pub fn compute_loupe_roi(detections: &DetectionBoxSet, zoom: f32) -> Option<[f32; 4]> {
-    let best = detections
-        .boxes
-        .iter()
-        .max_by(|a, b| a.confidence.total_cmp(&b.confidence))?;
+    let best = detections.boxes.iter().max_by(|a, b| a.confidence.total_cmp(&b.confidence))?;
 
     let cx = 0.5 * (best.bbox_norm[0] + best.bbox_norm[2]);
     let cy = 0.5 * (best.bbox_norm[1] + best.bbox_norm[3]);

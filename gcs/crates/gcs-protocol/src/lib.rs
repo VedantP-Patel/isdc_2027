@@ -34,11 +34,7 @@ impl WireHeader {
 
     #[inline]
     pub fn new(stream_id: u16, seq_num: u32, tx_us: u16) -> Self {
-        Self {
-            stream_id: stream_id.to_le(),
-            seq_num: seq_num.to_le(),
-            tx_us: tx_us.to_le(),
-        }
+        Self { stream_id: stream_id.to_le(), seq_num: seq_num.to_le(), tx_us: tx_us.to_le() }
     }
 
     #[inline]
@@ -242,11 +238,7 @@ impl VideoChunkHeader {
         if total_chunks == 0 || chunk_idx >= total_chunks {
             return None;
         }
-        Some(Self {
-            frame_seq,
-            chunk_idx,
-            total_chunks,
-        })
+        Some(Self { frame_seq, chunk_idx, total_chunks })
     }
 
     pub fn encode(&self) -> [u8; VIDEO_CHUNK_HEADER_LEN] {

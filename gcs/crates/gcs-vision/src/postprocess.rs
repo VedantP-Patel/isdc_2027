@@ -25,10 +25,8 @@ pub fn compute_solar_cleanliness_pct(before_luma: &[u8], after_luma: &[u8]) -> f
     if before_luma.is_empty() || before_luma.len() != after_luma.len() {
         return 0.0;
     }
-    let mean_before: f32 =
-        before_luma.iter().map(|&v| v as f32).sum::<f32>() / before_luma.len() as f32;
-    let mean_after: f32 =
-        after_luma.iter().map(|&v| v as f32).sum::<f32>() / after_luma.len() as f32;
+    let mean_before: f32 = before_luma.iter().map(|&v| v as f32).sum::<f32>() / before_luma.len() as f32;
+    let mean_after: f32 = after_luma.iter().map(|&v| v as f32).sum::<f32>() / after_luma.len() as f32;
     ((mean_after - mean_before) / mean_before.max(1.0) * 100.0).clamp(0.0, 100.0)
 }
 

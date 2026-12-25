@@ -11,9 +11,7 @@
 //! - Keeps persistent serial handles (avoiding DTR/RTS ESP32 resets) and backs off immediately if
 //!   MAVLink (`0xFD` / `0xFE`) traffic appears on a port.
 
-use gcs_protocol::{
-    KillSwitchState, LoraDeviceSummary, LoraInterlockFrame, LoraModuleType, RfEmitterHit,
-};
+use gcs_protocol::{KillSwitchState, LoraDeviceSummary, LoraInterlockFrame, LoraModuleType, RfEmitterHit};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
@@ -52,15 +50,9 @@ struct EspJsonLine {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ParsedLoraLine {
-    Interlock {
-        frame: LoraInterlockFrame,
-        module_type: LoraModuleType,
-    },
+    Interlock { frame: LoraInterlockFrame, module_type: LoraModuleType },
     RfHit(RfEmitterHit),
-    BandInfo {
-        freq_mhz: f32,
-        module_type: LoraModuleType,
-    },
+    BandInfo { freq_mhz: f32, module_type: LoraModuleType },
 }
 
 /// Classify sub-GHz or 2.4 GHz ISM frequency (MHz) and India WPC compliance (433 / IN865 / 2.4 GHz).
@@ -99,10 +91,7 @@ pub fn parse_esp_line(line: &str, local_node_id: u64) -> Option<LoraInterlockFra
 }
 
 fn parse_freq_mhz_token(val: &str) -> Option<f32> {
-    let f = val
-        .trim_end_matches(|c: char| !c.is_ascii_digit() && c != '.')
-        .parse::<f32>()
-        .ok()?;
+    let f = val.trim_end_matches(|c: char| !c.is_ascii_digit() && c != '.').parse::<f32>().ok()?;
     if f > 1_000_000.0 {
         Some(f / 1_000_000.0)
     } else if f > 100.0 && f < 1_000.0 {
@@ -114,8 +103,7 @@ fn parse_freq_mhz_token(val: &str) -> Option<f32> {
 
 fn map_kill_token(s: &str, compliant: bool) -> KillSwitchState {
     let u = s.trim().to_ascii_uppercase();
-    if u.contains("TRIGGERED") || u.contains("KILL") || u.contains("ESTOP") || u.contains("E-STOP")
-    {
+    if u.contains("TRIGGERED") || u.contains("KILL") || u.contains("ESTOP") || u.contains("E-STOP") {
         KillSwitchState::Triggered
     } else if (u.contains("ARMED_OK") || u.contains("ARMED")) && compliant {
         KillSwitchState::ArmedOk
@@ -140,11 +128,7 @@ pub fn parse_lora_line(line: &str, local_node_id: u64) -> Option<ParsedLoraLine>
         let snr_db = parsed.lora_snr.or(parsed.snr).unwrap_or(-20.0);
 
         if parsed.kind.eq_ignore_ascii_case("rf_hit") {
-            let emitter = if parsed.proto.is_empty() {
-                "LORA_ACTIVE".to_string()
-            } else {
-                parsed.proto
-            };
+            let emitter = if parsed.proto.is_empty() { "LORA_ACTIVE".to_string() } else { parsed.proto };
             return Some(ParsedLoraLine::RfHit(RfEmitterHit {
                 freq_mhz,
                 band_label: band_label.to_string(),
@@ -199,19 +183,14 @@ pub fn parse_lora_line(line: &str, local_node_id: u64) -> Option<ParsedLoraLine>
     }
     if let Some(rest) = trimmed.strip_prefix("+BAND=") {
         if let Some(freq_mhz) = parse_freq_mhz_token(rest) {
-            return Some(ParsedLoraLine::BandInfo {
-                freq_mhz,
-                module_type: LoraModuleType::ReyaxAt,
-            });
+            return Some(ParsedLoraLine::BandInfo { freq_mhz, module_type: LoraModuleType::ReyaxAt });
         }
     }
 
     // 3. Seeed Wio-E5 / LoRa-E5 (+TEST: RXLRPKT or +MSG: ... RSSI: -64, SNR: 8)
     let upper = trimmed.to_ascii_uppercase();
     if upper.starts_with("+TEST:") || upper.starts_with("+MSG:") {
-        let rssi_dbm = extract_labeled_num(&upper, "RSSI")
-            .map(|v| v as i16)
-            .unwrap_or(-95);
+        let rssi_dbm = extract_labeled_num(&upper, "RSSI").map(|v| v as i16).unwrap_or(-95);
         let snr_db = extract_labeled_num(&upper, "SNR").unwrap_or(0.0);
         let freq_mhz = extract_labeled_num(&upper, "FREQ").unwrap_or(865.2);
         let state = map_kill_token(&upper, is_india_wpc_compliant(freq_mhz));
@@ -237,9 +216,7 @@ pub fn parse_lora_line(line: &str, local_node_id: u64) -> Option<ParsedLoraLine>
     if has_rf_kw || has_kill_kw {
         let freq_mhz = extract_labeled_num(&upper, "FREQ").unwrap_or(865.2);
         let compliant = is_india_wpc_compliant(freq_mhz);
-        let rssi_dbm = extract_labeled_num(&upper, "RSSI")
-            .map(|v| v as i16)
-            .unwrap_or(-95);
+        let rssi_dbm = extract_labeled_num(&upper, "RSSI").map(|v| v as i16).unwrap_or(-95);
         let snr_db = extract_labeled_num(&upper, "SNR").unwrap_or(0.0);
         let state = map_kill_token(&upper, compliant);
         return Some(ParsedLoraLine::Interlock {
@@ -260,12 +237,8 @@ pub fn parse_lora_line(line: &str, local_node_id: u64) -> Option<ParsedLoraLine>
 
 fn extract_labeled_num(upper: &str, key: &str) -> Option<f32> {
     let idx = upper.find(key)?;
-    let rest =
-        upper[idx + key.len()..].trim_start_matches(|c: char| c == ':' || c == '=' || c == ' ');
-    let token: String = rest
-        .chars()
-        .take_while(|c| c.is_ascii_digit() || *c == '-' || *c == '.')
-        .collect();
+    let rest = upper[idx + key.len()..].trim_start_matches(|c: char| c == ':' || c == '=' || c == ' ');
+    let token: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '-' || *c == '.').collect();
     if token.is_empty() || token == "-" || token == "." {
         return None;
     }
@@ -278,9 +251,7 @@ fn extract_labeled_num(upper: &str, key: &str) -> Option<f32> {
 }
 
 pub fn is_port_excluded(port_name: &str, excluded_ports: &[String]) -> bool {
-    excluded_ports
-        .iter()
-        .any(|ex| ex.eq_ignore_ascii_case(port_name))
+    excluded_ports.iter().any(|ex| ex.eq_ignore_ascii_case(port_name))
 }
 
 /// Ordered candidate baud rates prioritized by USB bridge VID.
@@ -290,21 +261,16 @@ pub fn lora_bauds_for_usb(vid: Option<u16>) -> Vec<u32> {
         Some(0x303A) => vec![115_200, 921_600, 57_600],
         // CH340 / CP210x / FTDI / PL2303 / Reyax / Ebyte UART bridges
         Some(0x10C4) | Some(0x1A86) | Some(0x0403) | Some(0x067B) => {
-            vec![
-                115_200, 9_600, 57_600, 38_400, 19_200, 230_400, 460_800, 921_600,
-            ]
+            vec![115_200, 9_600, 57_600, 38_400, 19_200, 230_400, 460_800, 921_600]
         }
         _ => vec![115_200, 9_600, 57_600, 38_400],
     }
 }
 
 fn contains_mavlink_framing(buf: &[u8]) -> bool {
-    buf.windows(2)
-        .any(|w| w[0] == 0xFD || (w[0] == 0xFE && w[1] > 0))
+    buf.windows(2).any(|w| w[0] == 0xFD || (w[0] == 0xFE && w[1] > 0))
         && buf.iter().filter(|&&b| b == 0xFD || b == 0xFE).count() >= 2
-        && !buf
-            .iter()
-            .all(|&b| b.is_ascii() || b == b'\r' || b == b'\n')
+        && !buf.iter().all(|&b| b.is_ascii() || b == b'\r' || b == b'\n')
 }
 
 struct ActiveLoraPort {
@@ -347,10 +313,7 @@ impl ActiveLoraPort {
             rx_frames: self.rx_frames,
             tx_frames: self.tx_frames,
             connected: self.claimed,
-            last_rx_age_ms: self
-                .last_rx_at
-                .map(|t| t.elapsed().as_millis() as u64)
-                .unwrap_or(0),
+            last_rx_age_ms: self.last_rx_at.map(|t| t.elapsed().as_millis() as u64).unwrap_or(0),
         }
     }
 }
@@ -393,12 +356,8 @@ impl LoraManager {
     }
 
     pub fn devices(&self) -> Vec<LoraDeviceSummary> {
-        let mut out: Vec<LoraDeviceSummary> = self
-            .ports
-            .values()
-            .filter(|p| p.claimed)
-            .map(ActiveLoraPort::to_summary)
-            .collect();
+        let mut out: Vec<LoraDeviceSummary> =
+            self.ports.values().filter(|p| p.claimed).map(ActiveLoraPort::to_summary).collect();
         out.sort_by(|a, b| a.port_name.cmp(&b.port_name));
         out
     }
@@ -416,10 +375,7 @@ impl LoraManager {
         let fresh_window = Duration::from_secs(5);
         let mut best: Option<&ActiveLoraPort> = None;
         for p in &active {
-            let fresh = p
-                .last_rx_at
-                .map(|t| t.elapsed() < fresh_window)
-                .unwrap_or(false);
+            let fresh = p.last_rx_at.map(|t| t.elapsed() < fresh_window).unwrap_or(false);
             if p.state == KillSwitchState::Triggered && fresh {
                 best = Some(*p);
                 break;
@@ -429,10 +385,7 @@ impl LoraManager {
             }
         }
         let dev = best.unwrap_or(active[0]);
-        let fresh = dev
-            .last_rx_at
-            .map(|t| t.elapsed() < fresh_window)
-            .unwrap_or(false);
+        let fresh = dev.last_rx_at.map(|t| t.elapsed() < fresh_window).unwrap_or(false);
         let compliant = is_india_wpc_compliant(dev.freq_mhz);
         // If an armed LoRa dongle loses RF/USB updates (>5s) after claiming, escalate cleanly
         let state = if !fresh && dev.state == KillSwitchState::ArmedOk {
@@ -505,9 +458,7 @@ impl LoraManager {
                 match dev.serial.read(&mut tmp) {
                     Ok(0) => break,
                     Ok(n) => dev.rx_buf.extend_from_slice(&tmp[..n]),
-                    Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                        break
-                    }
+                    Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => break,
                     Err(_) => {
                         io_dead = true;
                         break;
@@ -565,10 +516,7 @@ impl LoraManager {
                             hit.last_seen_ms = now_ms;
                             new_hits.push(hit);
                         }
-                        ParsedLoraLine::BandInfo {
-                            freq_mhz,
-                            module_type,
-                        } => {
+                        ParsedLoraLine::BandInfo { freq_mhz, module_type } => {
                             dev.module_type = module_type;
                             dev.freq_mhz = freq_mhz;
                         }
@@ -579,10 +527,7 @@ impl LoraManager {
             if !dev.claimed && dev.opened_at.elapsed() > Duration::from_millis(320) {
                 to_remove.push(key.clone());
             } else if dev.claimed
-                && dev
-                    .last_rx_at
-                    .map(|t| t.elapsed() > Duration::from_secs(12))
-                    .unwrap_or(false)
+                && dev.last_rx_at.map(|t| t.elapsed() > Duration::from_secs(12)).unwrap_or(false)
             {
                 // Keep claimed scanner/AT idle longer, only drop truly unplugged/dead ports
                 if dev.module_type == LoraModuleType::GenericLoRa
@@ -610,8 +555,7 @@ impl LoraManager {
                 self.rf_hits.push((hit, Instant::now()));
             }
         }
-        self.rf_hits
-            .retain(|(_, ts)| ts.elapsed() < Duration::from_secs(15));
+        self.rf_hits.retain(|(_, ts)| ts.elapsed() < Duration::from_secs(15));
         self.rf_hits.sort_by(|a, b| b.0.rssi_dbm.cmp(&a.0.rssi_dbm));
 
         // 2. Periodically refresh candidate ports if not already open
@@ -629,11 +573,9 @@ impl LoraManager {
         let probing_now = self.ports.values().any(|p| !p.claimed);
         if !probing_now {
             while self.probe_idx < self.probe_queue.len() {
-                let (port_name, adapter_label, vid, pid, baud) =
-                    self.probe_queue[self.probe_idx].clone();
+                let (port_name, adapter_label, vid, pid, baud) = self.probe_queue[self.probe_idx].clone();
                 self.probe_idx += 1;
-                if self.ports.contains_key(&port_name)
-                    || is_port_excluded(&port_name, excluded_mavlink_ports)
+                if self.ports.contains_key(&port_name) || is_port_excluded(&port_name, excluded_mavlink_ports)
                 {
                     continue;
                 }
@@ -642,9 +584,7 @@ impl LoraManager {
                         continue;
                     }
                 }
-                if let Ok(serial) = serialport::new(&port_name, baud)
-                    .timeout(Duration::from_millis(5))
-                    .open()
+                if let Ok(serial) = serialport::new(&port_name, baud).timeout(Duration::from_millis(5)).open()
                 {
                     self.ports.insert(
                         port_name.clone(),
@@ -720,8 +660,7 @@ impl LoraManager {
         };
         let mut q = Vec::new();
         for p in ports {
-            if self.ports.contains_key(&p.port_name)
-                || is_port_excluded(&p.port_name, excluded_mavlink_ports)
+            if self.ports.contains_key(&p.port_name) || is_port_excluded(&p.port_name, excluded_mavlink_ports)
             {
                 continue;
             }
@@ -734,20 +673,13 @@ impl LoraManager {
                     let prod = u.product.clone().unwrap_or_default();
                     let mfg = u.manufacturer.clone().unwrap_or_default();
                     let txt = format!("{} {}", mfg.trim(), prod.trim()).trim().to_string();
-                    let lbl = if txt.is_empty() {
-                        format!("USB {:04X}:{:04X}", u.vid, u.pid)
-                    } else {
-                        txt
-                    };
+                    let lbl = if txt.is_empty() { format!("USB {:04X}:{:04X}", u.vid, u.pid) } else { txt };
                     (Some(u.vid), Some(u.pid), lbl)
                 }
                 _ => (None, None, "Serial Port".to_string()),
             };
             // Skip known Pixhawk native USB-C bootloader/FC VIDs immediately
-            if matches!(
-                vid,
-                Some(0x2DAE) | Some(0x1209) | Some(0x26AC) | Some(0x3162)
-            ) {
+            if matches!(vid, Some(0x2DAE) | Some(0x1209) | Some(0x26AC) | Some(0x3162)) {
                 continue;
             }
             for baud in lora_bauds_for_usb(vid) {
@@ -771,10 +703,7 @@ pub fn probe_and_read_with_cache(
 ) -> Option<LoraInterlockFrame> {
     if let Some(ref prev) = cached_port.clone() {
         if !is_port_excluded(prev, excluded_ports) {
-            if let Ok(port) = serialport::new(prev, 115_200)
-                .timeout(Duration::from_millis(80))
-                .open()
-            {
+            if let Ok(port) = serialport::new(prev, 115_200).timeout(Duration::from_millis(80)).open() {
                 let mut reader = std::io::BufReader::new(port);
                 let mut line = String::new();
                 if std::io::BufRead::read_line(&mut reader, &mut line).is_ok() {
@@ -792,16 +721,10 @@ pub fn probe_and_read_with_cache(
             continue;
         }
         let name_lower = p.port_name.to_lowercase();
-        if !name_lower.contains("com")
-            && !name_lower.contains("ttyusb")
-            && !name_lower.contains("ttyacm")
-        {
+        if !name_lower.contains("com") && !name_lower.contains("ttyusb") && !name_lower.contains("ttyacm") {
             continue;
         }
-        if let Ok(port) = serialport::new(&p.port_name, 115_200)
-            .timeout(Duration::from_millis(80))
-            .open()
-        {
+        if let Ok(port) = serialport::new(&p.port_name, 115_200).timeout(Duration::from_millis(80)).open() {
             let mut reader = std::io::BufReader::new(port);
             let mut line = String::new();
             if std::io::BufRead::read_line(&mut reader, &mut line).is_ok() {
@@ -847,14 +770,12 @@ mod tests {
         assert!(is_india_wpc_compliant(2412.0));
         assert!(!is_india_wpc_compliant(915.0));
 
-        let ok_line =
-            r#"{"lora_rssi":-62,"lora_snr":9.5,"freq_mhz":865.2,"kill_switch_state":"ARMED_OK"}"#;
+        let ok_line = r#"{"lora_rssi":-62,"lora_snr":9.5,"freq_mhz":865.2,"kill_switch_state":"ARMED_OK"}"#;
         let frame = parse_esp_line(ok_line, 1).unwrap();
         assert_eq!(frame.state, KillSwitchState::ArmedOk);
         assert!(frame.link_healthy);
 
-        let bad_band =
-            r#"{"lora_rssi":-62,"lora_snr":9.5,"freq_mhz":915.0,"kill_switch_state":"ARMED_OK"}"#;
+        let bad_band = r#"{"lora_rssi":-62,"lora_snr":9.5,"freq_mhz":915.0,"kill_switch_state":"ARMED_OK"}"#;
         let blocked = parse_esp_line(bad_band, 1).unwrap();
         assert!(!blocked.link_healthy);
     }
@@ -874,10 +795,7 @@ mod tests {
 
         // Reyax +BAND response in Hz
         match parse_lora_line("+BAND=865200000", 1).unwrap() {
-            ParsedLoraLine::BandInfo {
-                freq_mhz,
-                module_type,
-            } => {
+            ParsedLoraLine::BandInfo { freq_mhz, module_type } => {
                 assert_eq!(module_type, LoraModuleType::ReyaxAt);
                 assert!((freq_mhz - 865.2).abs() < 1e-3);
             }

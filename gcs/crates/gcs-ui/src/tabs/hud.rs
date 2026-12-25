@@ -6,8 +6,8 @@ use crate::widgets::{
     draw_quadrotor_icon, wind_cardinal, MicroIcon,
 };
 use crate::{
-    collect_active_errors, default_cam_modes, theme, BenchCommand, CameraLayoutMode, GcsApp,
-    HudFrameInputs, HudSnapshot,
+    collect_active_errors, default_cam_modes, theme, BenchCommand, CameraLayoutMode, GcsApp, HudFrameInputs,
+    HudSnapshot,
 };
 use eframe::egui;
 use gcs_autopilot::{distance_to_fence_m, is_valid_gps_coord, predict_hover_seconds_remaining};
@@ -37,11 +37,7 @@ impl GcsApp {
         let trigger_rec = &mut hud.trigger_rec;
         // Concept 3: DJI Pilot 2 Pro Studio x Auterion Ergonomic Cockpit (Zero-Overlap Dual-Dock + Frosted Capsules)
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::none()
-                    .fill(theme::BG_DOCK)
-                    .inner_margin(egui::Margin::ZERO),
-            )
+            .frame(egui::Frame::none().fill(theme::BG_DOCK).inner_margin(egui::Margin::ZERO))
             .show(ctx, |ui| {
                 let vid_rect = ui.available_rect_before_wrap();
                 ui.allocate_rect(vid_rect, egui::Sense::hover());
@@ -54,8 +50,7 @@ impl GcsApp {
                         .map(|b| {
                             let cx = 0.5 * (b.bbox_norm[0] + b.bbox_norm[2]);
                             let cy = 0.5 * (b.bbox_norm[1] + b.bbox_norm[3]);
-                            let half =
-                                (0.5 / self.vision_cfg.loupe_zoom.max(1.5)).clamp(0.05, 0.45);
+                            let half = (0.5 / self.vision_cfg.loupe_zoom.max(1.5)).clamp(0.05, 0.45);
                             let x0 = (cx - half).clamp(0.0, 1.0 - 2.0 * half);
                             let y0 = (cy - half).clamp(0.0, 1.0 - 2.0 * half);
                             [x0, y0, x0 + 2.0 * half, y0 + 2.0 * half]
@@ -68,8 +63,7 @@ impl GcsApp {
 
                 if let Some(ref f) = snap.cam1_frame {
                     let cam_aspect = f.width.max(1) as f32 / f.height.max(1) as f32;
-                    let loupe_box_aspect =
-                        (0.177 * vid_rect.width()) / (0.220 * vid_rect.height()).max(1.0);
+                    let loupe_box_aspect = (0.177 * vid_rect.width()) / (0.220 * vid_rect.height()).max(1.0);
                     let cx = 0.5 * (loupe_roi[0] + loupe_roi[2]);
                     let cy = 0.5 * (loupe_roi[1] + loupe_roi[3]);
                     let half_w = 0.5 * (loupe_roi[2] - loupe_roi[0]);
@@ -95,11 +89,8 @@ impl GcsApp {
                     CameraViewMode::SingleCam1Focus => false,
                     CameraViewMode::DualAlways => true,
                 };
-                let effective_layout = if show_cam2_dock {
-                    self.layout_mode
-                } else {
-                    CameraLayoutMode::Cam1Only
-                };
+                let effective_layout =
+                    if show_cam2_dock { self.layout_mode } else { CameraLayoutMode::Cam1Only };
 
                 // Bottom-Left Unified Dock Geometry (Minimap only in 1-Cam Focus, or Minimap | Cam2 PiP)
                 let dock_w = if show_cam2_dock {
@@ -114,20 +105,15 @@ impl GcsApp {
                     212.0_f32
                 };
                 let dock_h = if compact_hud { 114.0_f32 } else { 130.0_f32 };
-                let pane_w = if show_cam2_dock {
-                    (dock_w - 16.0) * 0.5
-                } else {
-                    dock_w - 12.0
-                };
+                let pane_w = if show_cam2_dock { (dock_w - 16.0) * 0.5 } else { dock_w - 12.0 };
                 let pane_h = dock_h - 12.0;
                 let dials_left_x = vid_rect.right() - 242.0;
                 let cap_w = if compact_hud { 276.0_f32 } else { 316.0_f32 };
-                let dock_y =
-                    if (vid_rect.left() + 16.0 + dock_w + 12.0 + cap_w + 12.0) > dials_left_x {
-                        vid_rect.bottom() - dock_h - 64.0
-                    } else {
-                        vid_rect.bottom() - dock_h - 16.0
-                    };
+                let dock_y = if (vid_rect.left() + 16.0 + dock_w + 12.0 + cap_w + 12.0) > dials_left_x {
+                    vid_rect.bottom() - dock_h - 64.0
+                } else {
+                    vid_rect.bottom() - dock_h - 16.0
+                };
                 let dual_dock = egui::Rect::from_min_size(
                     egui::pos2(vid_rect.left() + 16.0, dock_y),
                     egui::vec2(dock_w, dock_h),
@@ -161,10 +147,7 @@ impl GcsApp {
                     ]
                 };
 
-                if show_cam2_dock
-                    && self.layout_mode == CameraLayoutMode::Pip
-                    && snap.cam2_frame.is_some()
-                {
+                if show_cam2_dock && self.layout_mode == CameraLayoutMode::Pip && snap.cam2_frame.is_some() {
                     let pip_screen = egui::Rect::from_min_max(
                         egui::pos2(
                             vid_rect.left() + pip_rect_norm[0] * vid_rect.width(),
@@ -175,27 +158,20 @@ impl GcsApp {
                             vid_rect.top() + pip_rect_norm[3] * vid_rect.height(),
                         ),
                     );
-                    let resp = ui.interact(
-                        pip_screen,
-                        ui.id().with("pip_drag"),
-                        egui::Sense::click_and_drag(),
-                    );
+                    let resp =
+                        ui.interact(pip_screen, ui.id().with("pip_drag"), egui::Sense::click_and_drag());
                     if resp.dragged() {
                         if !self.pip_custom_pos {
                             self.pip_pos_norm = [pip_rect_norm[0], pip_rect_norm[1]];
-                            self.pip_size_norm = [
-                                pip_rect_norm[2] - pip_rect_norm[0],
-                                pip_rect_norm[3] - pip_rect_norm[1],
-                            ];
+                            self.pip_size_norm =
+                                [pip_rect_norm[2] - pip_rect_norm[0], pip_rect_norm[3] - pip_rect_norm[1]];
                             self.pip_custom_pos = true;
                         }
                         let d = resp.drag_delta();
-                        self.pip_pos_norm[0] = (self.pip_pos_norm[0]
-                            + d.x / vid_rect.width().max(1.0))
-                        .clamp(0.02, 0.98 - self.pip_size_norm[0]);
-                        self.pip_pos_norm[1] = (self.pip_pos_norm[1]
-                            + d.y / vid_rect.height().max(1.0))
-                        .clamp(0.03, 0.96 - self.pip_size_norm[1]);
+                        self.pip_pos_norm[0] = (self.pip_pos_norm[0] + d.x / vid_rect.width().max(1.0))
+                            .clamp(0.02, 0.98 - self.pip_size_norm[0]);
+                        self.pip_pos_norm[1] = (self.pip_pos_norm[1] + d.y / vid_rect.height().max(1.0))
+                            .clamp(0.03, 0.96 - self.pip_size_norm[1]);
                     }
                     if resp.double_clicked() {
                         self.swapped_cams = !self.swapped_cams;
@@ -210,8 +186,7 @@ impl GcsApp {
                         if scroll_y.abs() > 0.1 {
                             self.pip_size_norm[0] =
                                 (self.pip_size_norm[0] + scroll_y * 0.0004).clamp(0.14, 0.40);
-                            self.pip_size_norm[1] =
-                                (self.pip_size_norm[0] * 0.65).clamp(0.12, 0.36);
+                            self.pip_size_norm[1] = (self.pip_size_norm[0] * 0.65).clamp(0.12, 0.36);
                         }
                     }
                 }
@@ -240,30 +215,14 @@ impl GcsApp {
                     _pad0: 0.0,
                     loupe_roi,
                     pip_rect: pip_rect_norm,
-                    show_loupe: if self.show_loupe && snap.cam1_frame.is_some() {
-                        1.0
-                    } else {
-                        0.0
-                    },
+                    show_loupe: if self.show_loupe && snap.cam1_frame.is_some() { 1.0 } else { 0.0 },
                     alert_level,
                     has_cam1: if snap.cam1_frame.is_some() { 1.0 } else { 0.0 },
-                    has_cam2: if show_cam2_dock && snap.cam2_frame.is_some() {
-                        1.0
-                    } else {
-                        0.0
-                    },
+                    has_cam2: if show_cam2_dock && snap.cam2_frame.is_some() { 1.0 } else { 0.0 },
                     layout_mode: effective_layout.as_f32(),
                     vision_lut_mode: self.vision_lut.as_f32(),
-                    wb_r_gain: if self.auto_wb_enabled {
-                        self.wb_gains.0
-                    } else {
-                        1.0
-                    },
-                    wb_b_gain: if self.auto_wb_enabled {
-                        self.wb_gains.1
-                    } else {
-                        1.0
-                    },
+                    wb_r_gain: if self.auto_wb_enabled { self.wb_gains.0 } else { 1.0 },
+                    wb_b_gain: if self.auto_wb_enabled { self.wb_gains.1 } else { 1.0 },
                 };
                 let p = ui.painter();
                 p.add(egui_wgpu::Callback::new_paint_callback(
@@ -271,11 +230,7 @@ impl GcsApp {
                     HudPaintCallback {
                         uniforms,
                         cam1_frame: snap.cam1_frame.clone(),
-                        cam2_frame: if show_cam2_dock {
-                            snap.cam2_frame.clone()
-                        } else {
-                            None
-                        },
+                        cam2_frame: if show_cam2_dock { snap.cam2_frame.clone() } else { None },
                     },
                 ));
 
@@ -285,9 +240,8 @@ impl GcsApp {
                 let vibe_ok = snap.vibe_xyz.iter().all(|&v| v < 15.0);
                 let gps_ok = snap.telemetry.telemetry_live && snap.telemetry.gps_sats >= 6;
                 let usb_only_pwr = snap.telemetry.telemetry_live && snap.telemetry.battery_v < 3.0;
-                let batt_ok = snap.telemetry.telemetry_live
-                    && snap.telemetry.battery_v >= 3.0
-                    && bat_pct > 20;
+                let batt_ok =
+                    snap.telemetry.telemetry_live && snap.telemetry.battery_v >= 3.0 && bat_pct > 20;
                 let lora_ok = snap.lora.link_healthy;
                 let all_ready = snap.telemetry.telemetry_live
                     && ekf_ok
@@ -316,20 +270,11 @@ impl GcsApp {
                     8.0,
                     egui::Color32::from_rgba_unmultiplied(pf_col.r(), pf_col.g(), pf_col.b(), 36),
                 );
-                p.circle_filled(
-                    egui::pos2(top_left.left() + 16.0, top_left.center().y),
-                    4.5,
-                    pf_col,
-                );
+                p.circle_filled(egui::pos2(top_left.left() + 16.0, top_left.center().y), 4.5, pf_col);
                 let pf_lbl = if !active_errs.is_empty() {
                     let kind_word = if has_crit_err { "FAULT" } else { "WARN" };
                     if compact_hud {
-                        format!(
-                            "GPS {} • {} {}",
-                            snap.telemetry.gps_sats,
-                            active_errs.len(),
-                            kind_word
-                        )
+                        format!("GPS {} • {} {}", snap.telemetry.gps_sats, active_errs.len(), kind_word)
                     } else {
                         format!(
                             "GPS {} SATS • {} {}{} / CHECK",
@@ -342,10 +287,7 @@ impl GcsApp {
                 } else if compact_hud {
                     format!("GPS {} • READY", snap.telemetry.gps_sats)
                 } else {
-                    format!(
-                        "GPS 3D  •  {} SATS  •  PREFLIGHT READY",
-                        snap.telemetry.gps_sats
-                    )
+                    format!("GPS 3D  •  {} SATS  •  PREFLIGHT READY", snap.telemetry.gps_sats)
                 };
                 p.with_clip_rect(egui::Rect::from_min_max(
                     top_left.min,
@@ -365,11 +307,7 @@ impl GcsApp {
                     theme::TEXT_MUTED,
                 );
                 if ui
-                    .interact(
-                        top_left,
-                        ui.id().with("preflight_pill"),
-                        egui::Sense::click(),
-                    )
+                    .interact(top_left, ui.id().with("preflight_pill"), egui::Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .clicked()
                 {
@@ -377,12 +315,7 @@ impl GcsApp {
                 }
                 if self.preflight_open {
                     let err_rows = active_errs.len().min(7);
-                    let card_h = 132.0
-                        + if err_rows > 0 {
-                            20.0 + err_rows as f32 * 17.0
-                        } else {
-                            0.0
-                        };
+                    let card_h = 132.0 + if err_rows > 0 { 20.0 + err_rows as f32 * 17.0 } else { 0.0 };
                     let card = egui::Rect::from_min_size(
                         egui::pos2(top_left.left(), top_left.bottom() + 6.0),
                         egui::vec2(316.0, card_h),
@@ -405,22 +338,14 @@ impl GcsApp {
                         (batt_pf_lbl.as_str(), batt_ok),
                         (rc_lbl.as_str(), snap.mavlink_packets > 0),
                         (
-                            if snap.lora_usb_connected {
-                                "LoRa Kill Loop"
-                            } else {
-                                "Kill Interlock (N/C)"
-                            },
+                            if snap.lora_usb_connected { "LoRa Kill Loop" } else { "Kill Interlock (N/C)" },
                             kill_pf_ok,
                         ),
                         ("Storage / Rec", true),
                     ];
                     for (idx, (lbl, ok)) in items.iter().enumerate() {
                         let y = card.top() + 16.0 + idx as f32 * 18.5;
-                        let c = if *ok {
-                            theme::ACCENT_LIME
-                        } else {
-                            theme::SEMANTIC_WARN
-                        };
+                        let c = if *ok { theme::ACCENT_LIME } else { theme::SEMANTIC_WARN };
                         p.circle_filled(egui::pos2(card.left() + 14.0, y), 4.0, c);
                         p.text(
                             egui::pos2(card.left() + 24.0, y),
@@ -440,10 +365,7 @@ impl GcsApp {
                     if err_rows > 0 {
                         let div_y = card.top() + 128.0;
                         p.line_segment(
-                            [
-                                egui::pos2(card.left() + 10.0, div_y),
-                                egui::pos2(card.right() - 10.0, div_y),
-                            ],
+                            [egui::pos2(card.left() + 10.0, div_y), egui::pos2(card.right() - 10.0, div_y)],
                             egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE),
                         );
                         p.text(
@@ -456,11 +378,7 @@ impl GcsApp {
                         let ec = p.with_clip_rect(card.shrink2(egui::vec2(10.0, 4.0)));
                         for (ei, (is_crit, emsg)) in active_errs.iter().take(7).enumerate() {
                             let ey = div_y + 27.0 + ei as f32 * 17.0;
-                            let ecol = if *is_crit {
-                                theme::SEMANTIC_CRIT
-                            } else {
-                                theme::SEMANTIC_WARN
-                            };
+                            let ecol = if *is_crit { theme::SEMANTIC_CRIT } else { theme::SEMANTIC_WARN };
                             ec.text(
                                 egui::pos2(card.left() + 12.0, ey),
                                 egui::Align2::LEFT_CENTER,
@@ -473,26 +391,13 @@ impl GcsApp {
                 }
 
                 // Top-Right System Health Capsule (responsive width so compass never overlaps)
-                let cap_mah = snap
-                    .fc_params
-                    .get("BATT_CAPACITY")
-                    .copied()
-                    .unwrap_or(5200.0);
+                let cap_mah = snap.fc_params.get("BATT_CAPACITY").copied().unwrap_or(5200.0);
                 let hover_s =
-                    predict_hover_seconds_remaining(&snap.telemetry, snap.r_int_ohm, cap_mah)
-                        as u64;
+                    predict_hover_seconds_remaining(&snap.telemetry, snap.r_int_ohm, cap_mah) as u64;
                 let (lora_txt, lora_col, lora_short) = if kill_activated {
-                    (
-                        "KILL ACTIVATED".to_string(),
-                        theme::SEMANTIC_CRIT,
-                        "KILL!".to_string(),
-                    )
+                    ("KILL ACTIVATED".to_string(), theme::SEMANTIC_CRIT, "KILL!".to_string())
                 } else if snap.lora_usb_connected && snap.lora.link_healthy {
-                    (
-                        format!("{:.1}MHz SAFE", snap.lora.freq_mhz),
-                        egui::Color32::WHITE,
-                        "SAFE".to_string(),
-                    )
+                    (format!("{:.1}MHz SAFE", snap.lora.freq_mhz), egui::Color32::WHITE, "SAFE".to_string())
                 } else if snap.lora_usb_connected {
                     (
                         format!("{:.1}MHz RF LOST", snap.lora.freq_mhz),
@@ -518,11 +423,7 @@ impl GcsApp {
                 draw_micro_icon(
                     p,
                     egui::pos2(top_right.left() + 20.0, top_right.center().y),
-                    MicroIcon::Battery(if usb_only_pwr {
-                        0.0
-                    } else {
-                        bat_smooth / 100.0
-                    }),
+                    MicroIcon::Battery(if usb_only_pwr { 0.0 } else { bat_smooth / 100.0 }),
                     bat_col,
                 );
                 let health_str = if compact_hud {
@@ -656,29 +557,16 @@ impl GcsApp {
                     }
                     d_tick += 5;
                 }
-                let has_gps_fix =
-                    is_valid_gps_coord(snap.telemetry.gps_lat, snap.telemetry.gps_lon);
-                let map_lat = if has_gps_fix {
-                    snap.telemetry.gps_lat
-                } else {
-                    self.map_center_lat
-                };
-                let map_lon = if has_gps_fix {
-                    snap.telemetry.gps_lon
-                } else {
-                    self.map_center_lon
-                };
-                let home_bearing =
-                    ((self.map_center_lon - map_lon).atan2(self.map_center_lat - map_lat) as f32)
-                        .to_degrees()
-                        .rem_euclid(360.0);
-                let h_rel =
-                    ((home_bearing - hdg_deg + 180.0).rem_euclid(360.0) - 180.0).clamp(-32.0, 32.0);
+                let has_gps_fix = is_valid_gps_coord(snap.telemetry.gps_lat, snap.telemetry.gps_lon);
+                let map_lat = if has_gps_fix { snap.telemetry.gps_lat } else { self.map_center_lat };
+                let map_lon = if has_gps_fix { snap.telemetry.gps_lon } else { self.map_center_lon };
+                let home_bearing = ((self.map_center_lon - map_lon).atan2(self.map_center_lat - map_lat)
+                    as f32)
+                    .to_degrees()
+                    .rem_euclid(360.0);
+                let h_rel = ((home_bearing - hdg_deg + 180.0).rem_euclid(360.0) - 180.0).clamp(-32.0, 32.0);
                 tp.text(
-                    egui::pos2(
-                        tape_rect.center().x + h_rel * px_per_deg,
-                        tape_rect.bottom() - 3.5,
-                    ),
+                    egui::pos2(tape_rect.center().x + h_rel * px_per_deg, tape_rect.bottom() - 3.5),
                     egui::Align2::CENTER_BOTTOM,
                     "H",
                     egui::FontId::proportional(9.0),
@@ -699,17 +587,9 @@ impl GcsApp {
                 p.text(
                     nmode_rect.center(),
                     egui::Align2::CENTER_CENTER,
-                    if self.map_nose_up {
-                        "HDG-LOCK"
-                    } else {
-                        "N-MODE"
-                    },
+                    if self.map_nose_up { "HDG-LOCK" } else { "N-MODE" },
                     egui::FontId::proportional(10.5),
-                    if self.map_nose_up {
-                        theme::ACCENT_LIME
-                    } else {
-                        egui::Color32::WHITE
-                    },
+                    if self.map_nose_up { theme::ACCENT_LIME } else { egui::Color32::WHITE },
                 );
                 let hdg_box = egui::Rect::from_center_size(
                     egui::pos2(tape_rect.center().x, tape_rect.bottom() + 12.0),
@@ -760,10 +640,7 @@ impl GcsApp {
                     let y_b = ruler_bot - (a0 / 25.0) * (ruler_bot - ruler_top);
                     let y_t = ruler_bot - (a1 / 25.0) * (ruler_bot - ruler_top);
                     p.line_segment(
-                        [
-                            egui::pos2(alt_card.right() - 8.0, y_b),
-                            egui::pos2(alt_card.right() - 8.0, y_t),
-                        ],
+                        [egui::pos2(alt_card.right() - 8.0, y_b), egui::pos2(alt_card.right() - 8.0, y_t)],
                         egui::Stroke::new(3.5_f32, col),
                     );
                 }
@@ -772,10 +649,7 @@ impl GcsApp {
                     let major = ft % 5 == 0;
                     let tw = if major { 9.5 } else { 4.5 };
                     p.line_segment(
-                        [
-                            egui::pos2(alt_card.right() - 12.5 - tw, y),
-                            egui::pos2(alt_card.right() - 12.5, y),
-                        ],
+                        [egui::pos2(alt_card.right() - 12.5 - tw, y), egui::pos2(alt_card.right() - 12.5, y)],
                         egui::Stroke::new(
                             1.0_f32,
                             egui::Color32::from_rgba_unmultiplied(
@@ -845,15 +719,9 @@ impl GcsApp {
                 );
                 let loupe_expanded = self.show_loupe
                     && snap.cam1_frame.is_some()
-                    && matches!(
-                        self.layout_mode,
-                        CameraLayoutMode::Pip | CameraLayoutMode::Cam1Only
-                    );
+                    && matches!(self.layout_mode, CameraLayoutMode::Pip | CameraLayoutMode::Cam1Only);
                 let loupe_outer = if loupe_expanded {
-                    egui::Rect::from_min_max(
-                        l_head.min,
-                        egui::pos2(outer_right, loupe_rect.bottom() + 8.0),
-                    )
+                    egui::Rect::from_min_max(l_head.min, egui::pos2(outer_right, loupe_rect.bottom() + 8.0))
                 } else {
                     l_head
                 };
@@ -876,11 +744,7 @@ impl GcsApp {
                     p.rect_filled(left_strip, 0.0, theme::GLASS_CAPSULE);
                     p.rect_filled(right_strip, 0.0, theme::GLASS_CAPSULE);
                 }
-                p.rect_stroke(
-                    loupe_outer,
-                    11.0,
-                    egui::Stroke::new(1.0_f32, theme::GLASS_STROKE),
-                );
+                p.rect_stroke(loupe_outer, 11.0, egui::Stroke::new(1.0_f32, theme::GLASS_STROKE));
                 p.text(
                     egui::pos2(l_head.left() + 10.0, l_head.center().y),
                     egui::Align2::LEFT_CENTER,
@@ -903,11 +767,7 @@ impl GcsApp {
                     self.show_loupe = !self.show_loupe;
                 }
                 let stack_y0 = if loupe_expanded {
-                    p.rect_stroke(
-                        loupe_rect,
-                        6.0,
-                        egui::Stroke::new(1.2_f32, theme::GLASS_STROKE),
-                    );
+                    p.rect_stroke(loupe_rect, 6.0, egui::Stroke::new(1.2_f32, theme::GLASS_STROKE));
                     if let Some(top_b) = self
                         .pinned_target_id
                         .and_then(|id| snap.detections.boxes.iter().find(|b| b.id == id))
@@ -916,12 +776,7 @@ impl GcsApp {
                         draw_pill_label(
                             p,
                             egui::pos2(loupe_rect.left() + 8.0, loupe_rect.bottom() - 24.0),
-                            &format!(
-                                "#{} {} {:.0}%",
-                                top_b.id,
-                                top_b.label,
-                                top_b.confidence * 100.0
-                            ),
+                            &format!("#{} {} {:.0}%", top_b.id, top_b.label, top_b.confidence * 100.0),
                             egui::Color32::WHITE,
                         );
                     }
@@ -932,17 +787,12 @@ impl GcsApp {
 
                 // Telemetry Readout Card below Loupe (clipped & responsive so nothing overflows)
                 let outer_w = outer_right - outer_left;
-                let telem_card = egui::Rect::from_min_size(
-                    egui::pos2(outer_left, stack_y0),
-                    egui::vec2(outer_w, 84.0),
-                );
+                let telem_card =
+                    egui::Rect::from_min_size(egui::pos2(outer_left, stack_y0), egui::vec2(outer_w, 84.0));
                 theme::paint_glass_card(p, telem_card, 10.0);
                 let tp_card = p.with_clip_rect(telem_card.shrink2(egui::vec2(6.0, 2.0)));
-                let (src_w, src_h) = snap
-                    .cam1_frame
-                    .as_ref()
-                    .map(|f| (f.width, f.height))
-                    .unwrap_or((1280, 720));
+                let (src_w, src_h) =
+                    snap.cam1_frame.as_ref().map(|f| (f.width, f.height)).unwrap_or((1280, 720));
                 let mode_tag = if snap.telemetry.telemetry_live {
                     snap.telemetry.flight_mode.as_str()
                 } else {
@@ -955,10 +805,7 @@ impl GcsApp {
                 };
                 let mono_sz = if compact_hud { 8.5 } else { 9.5 };
                 let gps_line = if has_gps_fix {
-                    format!(
-                        "{:.4}°, {:.4}°",
-                        snap.telemetry.gps_lat, snap.telemetry.gps_lon
-                    )
+                    format!("{:.4}°, {:.4}°", snap.telemetry.gps_lat, snap.telemetry.gps_lon)
                 } else {
                     format!("{:.4}°, {:.4}° (NO FIX)", map_lat, map_lon)
                 };
@@ -977,10 +824,7 @@ impl GcsApp {
                     theme::TEXT_PRIMARY,
                 );
                 let cam_row_txt = if show_cam2_dock {
-                    format!(
-                        "{}×{} • C1:{:.0} • C2:{:.0} fps",
-                        src_w, src_h, snap.cam1_fps, snap.cam2_fps
-                    )
+                    format!("{}×{} • C1:{:.0} • C2:{:.0} fps", src_w, src_h, snap.cam1_fps, snap.cam2_fps)
                 } else {
                     format!("{}×{} • {:.0} fps  [SET]", src_w, src_h, snap.cam1_fps)
                 };
@@ -996,11 +840,7 @@ impl GcsApp {
                     theme::ACCENT_CYAN,
                 );
                 if ui
-                    .interact(
-                        cam_row_rect,
-                        ui.id().with("hud_cam_res_btn"),
-                        egui::Sense::click(),
-                    )
+                    .interact(cam_row_rect, ui.id().with("hud_cam_res_btn"), egui::Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .on_hover_text("Click to change RPi camera resolution / FPS / quality live")
                     .clicked()
@@ -1038,10 +878,7 @@ impl GcsApp {
                                             let sel = self.cam_req_width == m.width
                                                 && self.cam_req_height == m.height;
                                             if ui
-                                                .selectable_label(
-                                                    sel,
-                                                    format!("{}x{}", m.width, m.height),
-                                                )
+                                                .selectable_label(sel, format!("{}x{}", m.width, m.height))
                                                 .clicked()
                                             {
                                                 self.cam_req_width = m.width;
@@ -1050,24 +887,19 @@ impl GcsApp {
                                             }
                                         }
                                     });
+                                    ui.add(egui::Slider::new(&mut self.cam_req_fps, 2.0..=30.0).text("FPS"));
                                     ui.add(
-                                        egui::Slider::new(&mut self.cam_req_fps, 2.0..=30.0)
-                                            .text("FPS"),
-                                    );
-                                    ui.add(
-                                        egui::Slider::new(&mut self.cam_req_quality, 25..=90)
-                                            .text("Qual"),
+                                        egui::Slider::new(&mut self.cam_req_quality, 25..=90).text("Qual"),
                                     );
                                     ui.horizontal(|ui| {
                                         if ui.button("Apply Live").clicked() {
-                                            let _ =
-                                                self.bench_tx.send(BenchCommand::SetCamConfig {
-                                                    cam_id: if self.swapped_cams { 1 } else { 0 },
-                                                    width: self.cam_req_width,
-                                                    height: self.cam_req_height,
-                                                    fps: self.cam_req_fps,
-                                                    quality: self.cam_req_quality,
-                                                });
+                                            let _ = self.bench_tx.send(BenchCommand::SetCamConfig {
+                                                cam_id: if self.swapped_cams { 1 } else { 0 },
+                                                width: self.cam_req_width,
+                                                height: self.cam_req_height,
+                                                fps: self.cam_req_fps,
+                                                quality: self.cam_req_quality,
+                                            });
                                         }
                                         if ui.button("Close").clicked() {
                                             self.cam_ctrl_open = false;
@@ -1079,15 +911,10 @@ impl GcsApp {
                 let has_ext_hygro_src = snap.mav_msg_stats.iter().any(|s| {
                     s.count > 0
                         && (s.name == "HYGROMETER_SENSOR"
-                            || (s.name == "NAMED_VALUE_FLOAT"
-                                && s.last_fields.starts_with("hum_pct=")))
+                            || (s.name == "NAMED_VALUE_FLOAT" && s.last_fields.starts_with("hum_pct=")))
                 });
                 let is_no_rh_sentinel = snap.bme_chip_id == Some(0x58)
-                    || (snap
-                        .telemetry
-                        .esp_humidity_pct
-                        .map(|h| (h - 100.0).abs() < 0.05)
-                        .unwrap_or(false)
+                    || (snap.telemetry.esp_humidity_pct.map(|h| (h - 100.0).abs() < 0.05).unwrap_or(false)
                         && snap.bme_chip_id != Some(0x60)
                         && !has_ext_hygro_src);
                 let atmo_src = if snap.bme_chip_id == Some(0x60) {
@@ -1106,29 +933,22 @@ impl GcsApp {
                     snap.telemetry.esp_pressure_hpa,
                     snap.telemetry.esp_humidity_pct,
                 ) {
-                    (Some(t), Some(pr), Some(rh)) if is_no_rh_sentinel => (
-                        format!("{atmo_src} {t:.1}°C • {pr:.1}hPa • {rh:.0}%"),
-                        theme::SEMANTIC_WARN,
-                    ),
-                    (Some(t), Some(pr), Some(rh)) => (
-                        format!("{atmo_src} {t:.1}°C • {pr:.1}hPa • {rh:.0}%"),
-                        theme::ACCENT_LIME,
-                    ),
-                    (Some(t), Some(pr), None) => (
-                        format!("{atmo_src} {t:.1}°C • {pr:.1}hPa"),
-                        theme::ACCENT_CYAN,
-                    ),
-                    (None, Some(pr), Some(rh)) => (
-                        format!("{atmo_src} {pr:.1}hPa • {rh:.0}% RH"),
-                        theme::ACCENT_CYAN,
-                    ),
-                    (Some(t), None, Some(rh)) => (
-                        format!("{atmo_src} {t:.1}°C • {rh:.0}% RH"),
-                        theme::ACCENT_LIME,
-                    ),
-                    (None, Some(pr), None) => {
-                        (format!("{atmo_src} {pr:.1}hPa"), theme::TEXT_PRIMARY)
+                    (Some(t), Some(pr), Some(rh)) if is_no_rh_sentinel => {
+                        (format!("{atmo_src} {t:.1}°C • {pr:.1}hPa • {rh:.0}%"), theme::SEMANTIC_WARN)
                     }
+                    (Some(t), Some(pr), Some(rh)) => {
+                        (format!("{atmo_src} {t:.1}°C • {pr:.1}hPa • {rh:.0}%"), theme::ACCENT_LIME)
+                    }
+                    (Some(t), Some(pr), None) => {
+                        (format!("{atmo_src} {t:.1}°C • {pr:.1}hPa"), theme::ACCENT_CYAN)
+                    }
+                    (None, Some(pr), Some(rh)) => {
+                        (format!("{atmo_src} {pr:.1}hPa • {rh:.0}% RH"), theme::ACCENT_CYAN)
+                    }
+                    (Some(t), None, Some(rh)) => {
+                        (format!("{atmo_src} {t:.1}°C • {rh:.0}% RH"), theme::ACCENT_LIME)
+                    }
+                    (None, Some(pr), None) => (format!("{atmo_src} {pr:.1}hPa"), theme::TEXT_PRIMARY),
                     _ => ("ATMO NO DATA (I2C/PARAM)".to_string(), theme::TEXT_MUTED),
                 };
                 let atmo_dot_col = if snap.bme_chip_id == Some(0x60) {
@@ -1156,10 +976,7 @@ impl GcsApp {
                 let bw = (act_bar.width() - 8.0) / 3.0;
                 for idx in 0..3 {
                     let r = egui::Rect::from_min_size(
-                        egui::pos2(
-                            act_bar.left() + 4.0 + idx as f32 * bw + 2.0,
-                            act_bar.top() + 4.0,
-                        ),
+                        egui::pos2(act_bar.left() + 4.0 + idx as f32 * bw + 2.0, act_bar.top() + 4.0),
                         egui::vec2(bw - 4.0, act_bar.height() - 8.0),
                     );
                     let resp = ui
@@ -1182,11 +999,7 @@ impl GcsApp {
                         7.0,
                         egui::Stroke::new(
                             1.0_f32,
-                            if rec_active {
-                                theme::SEMANTIC_CRIT
-                            } else {
-                                theme::GLASS_STROKE
-                            },
+                            if rec_active { theme::SEMANTIC_CRIT } else { theme::GLASS_STROKE },
                         ),
                     );
                     match idx {
@@ -1235,11 +1048,7 @@ impl GcsApp {
                                 egui::Align2::CENTER_CENTER,
                                 "REC",
                                 egui::FontId::proportional(11.0),
-                                if self.recording {
-                                    theme::SEMANTIC_CRIT
-                                } else {
-                                    egui::Color32::WHITE
-                                },
+                                if self.recording { theme::SEMANTIC_CRIT } else { egui::Color32::WHITE },
                             );
                         }
                     }
@@ -1260,24 +1069,14 @@ impl GcsApp {
                 {
                     // Keep pip_dock_rect completely transparent so WGPU Cam 2 shows at 100% brightness
                     theme::paint_glass_card(p, map_rect.expand(4.0), 10.0);
-                    p.rect_stroke(
-                        dual_dock,
-                        12.0,
-                        egui::Stroke::new(1.0_f32, theme::GLASS_STROKE),
-                    );
+                    p.rect_stroke(dual_dock, 12.0, egui::Stroke::new(1.0_f32, theme::GLASS_STROKE));
                 } else {
                     theme::paint_glass_card(p, dual_dock, 12.0);
                 }
-                let n_pill = egui::Rect::from_min_size(
-                    map_rect.min + egui::vec2(5.0, 5.0),
-                    egui::vec2(50.0, 17.0),
-                );
+                let n_pill =
+                    egui::Rect::from_min_size(map_rect.min + egui::vec2(5.0, 5.0), egui::vec2(50.0, 17.0));
                 if ui
-                    .interact(
-                        n_pill,
-                        ui.id().with("gta6_north_nose"),
-                        egui::Sense::click(),
-                    )
+                    .interact(n_pill, ui.id().with("gta6_north_nose"), egui::Sense::click())
                     .on_hover_text("Toggle Lock North (N) / Nose (HDG) [M]")
                     .clicked()
                 {
@@ -1298,14 +1097,8 @@ impl GcsApp {
                     }
                 }
                 let target_scale = (1.0 - (speed_smooth / 65.0).clamp(0.0, 0.45)).clamp(0.55, 1.0);
-                let map_scale = self
-                    .map_scale_spring
-                    .step(target_scale, dt, 6.0, reduced_motion);
-                let desired_rot = if self.map_nose_up {
-                    -snap.telemetry.yaw_rad
-                } else {
-                    0.0
-                };
+                let map_scale = self.map_scale_spring.step(target_scale, dt, 6.0, reduced_motion);
+                let desired_rot = if self.map_nose_up { -snap.telemetry.yaw_rad } else { 0.0 };
                 let mut delta = (desired_rot - self.map_rot_spring.value) % std::f32::consts::TAU;
                 if delta > std::f32::consts::PI {
                     delta -= std::f32::consts::TAU;
@@ -1314,9 +1107,7 @@ impl GcsApp {
                     delta += std::f32::consts::TAU;
                 }
                 let target_rot = self.map_rot_spring.value + delta;
-                let map_rot = self
-                    .map_rot_spring
-                    .step(target_rot, dt, 10.0, reduced_motion);
+                let map_rot = self.map_rot_spring.step(target_rot, dt, 10.0, reduced_motion);
                 if (map_rot - target_rot).abs() > 0.002 && !reduced_motion {
                     ctx.request_repaint();
                 }
@@ -1335,45 +1126,20 @@ impl GcsApp {
                 );
                 let mp = p.with_clip_rect(map_rect);
                 let mc = map_rect.center();
-                let mpp = (meters_per_pixel(map_lat, self.map_zoom).max(0.05) as f32)
-                    / map_scale.max(0.4);
-                let hover_mini_s =
-                    predict_hover_seconds_remaining(&snap.telemetry, snap.r_int_ohm, cap_mah);
-                let r_rth_mini =
-                    ((hover_mini_s * 5.0 * 0.45).clamp(25.0, 2500.0) / mpp).clamp(26.0, 48.0);
-                mp.circle_filled(
-                    mc,
-                    r_rth_mini,
-                    egui::Color32::from_rgba_unmultiplied(0, 229, 255, 28),
-                );
-                mp.circle_stroke(
-                    mc,
-                    r_rth_mini,
-                    egui::Stroke::new(1.6_f32, theme::ACCENT_CYAN),
-                );
+                let mpp = (meters_per_pixel(map_lat, self.map_zoom).max(0.05) as f32) / map_scale.max(0.4);
+                let hover_mini_s = predict_hover_seconds_remaining(&snap.telemetry, snap.r_int_ohm, cap_mah);
+                let r_rth_mini = ((hover_mini_s * 5.0 * 0.45).clamp(25.0, 2500.0) / mpp).clamp(26.0, 48.0);
+                mp.circle_filled(mc, r_rth_mini, egui::Color32::from_rgba_unmultiplied(0, 229, 255, 28));
+                mp.circle_stroke(mc, r_rth_mini, egui::Stroke::new(1.6_f32, theme::ACCENT_CYAN));
                 let chevron_yaw = snap.telemetry.yaw_rad + map_rot;
-                draw_quadrotor_icon(
-                    &mp,
-                    mc + egui::vec2(0.0, -7.0),
-                    chevron_yaw,
-                    8.5,
-                    egui::Color32::WHITE,
-                );
-                let map_status_lbl = if has_gps_fix {
-                    "SAFE RTH"
-                } else {
-                    "NO GPS • HOME"
-                };
+                draw_quadrotor_icon(&mp, mc + egui::vec2(0.0, -7.0), chevron_yaw, 8.5, egui::Color32::WHITE);
+                let map_status_lbl = if has_gps_fix { "SAFE RTH" } else { "NO GPS • HOME" };
                 let status_pill = egui::Rect::from_center_size(
                     mc + egui::vec2(0.0, 22.0),
                     egui::vec2(if has_gps_fix { 64.0 } else { 86.0 }, 16.0),
                 );
                 mp.rect_filled(status_pill, 5.0, theme::GLASS_CAPSULE);
-                mp.rect_stroke(
-                    status_pill,
-                    5.0,
-                    egui::Stroke::new(1.0_f32, theme::GLASS_STROKE),
-                );
+                mp.rect_stroke(status_pill, 5.0, egui::Stroke::new(1.0_f32, theme::GLASS_STROKE));
                 mp.text(
                     status_pill.center(),
                     egui::Align2::CENTER_CENTER,
@@ -1381,11 +1147,7 @@ impl GcsApp {
                     egui::FontId::proportional(8.8),
                     egui::Color32::WHITE,
                 );
-                p.rect_stroke(
-                    map_rect,
-                    7.0,
-                    egui::Stroke::new(1.0_f32, theme::GLASS_STROKE),
-                );
+                p.rect_stroke(map_rect, 7.0, egui::Stroke::new(1.0_f32, theme::GLASS_STROKE));
                 p.rect_filled(n_pill, 5.0, theme::GLASS_CAPSULE);
                 p.rect_stroke(n_pill, 5.0, egui::Stroke::new(1.0_f32, theme::GLASS_STROKE));
                 p.text(
@@ -1402,11 +1164,7 @@ impl GcsApp {
                     egui::vec2(50.0, 16.0),
                 );
                 p.rect_filled(cam_mode_pill, 5.0, theme::GLASS_CAPSULE);
-                p.rect_stroke(
-                    cam_mode_pill,
-                    5.0,
-                    egui::Stroke::new(1.0_f32, theme::GLASS_STROKE),
-                );
+                p.rect_stroke(cam_mode_pill, 5.0, egui::Stroke::new(1.0_f32, theme::GLASS_STROKE));
                 p.text(
                     cam_mode_pill.center(),
                     egui::Align2::CENTER_CENTER,
@@ -1415,11 +1173,7 @@ impl GcsApp {
                     theme::ACCENT_CYAN,
                 );
                 if ui
-                    .interact(
-                        cam_mode_pill,
-                        ui.id().with("dock_cam_view_btn"),
-                        egui::Sense::click(),
-                    )
+                    .interact(cam_mode_pill, ui.id().with("dock_cam_view_btn"), egui::Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                     .on_hover_text("Cycle Camera Focus: Auto / 1-Cam / Dual")
                     .clicked()
@@ -1437,11 +1191,7 @@ impl GcsApp {
                         p.text(
                             pip_dock_rect.center() + egui::vec2(0.0, -7.0),
                             egui::Align2::CENTER_CENTER,
-                            if self.pip_custom_pos {
-                                "CAM 2 DETACHED"
-                            } else {
-                                "CAM 2 STANDBY"
-                            },
+                            if self.pip_custom_pos { "CAM 2 DETACHED" } else { "CAM 2 STANDBY" },
                             egui::FontId::proportional(10.5),
                             theme::TEXT_MUTED,
                         );
@@ -1455,21 +1205,13 @@ impl GcsApp {
                             );
                         }
                     }
-                    p.rect_stroke(
-                        pip_dock_rect,
-                        7.0,
-                        egui::Stroke::new(1.0_f32, theme::GLASS_STROKE),
-                    );
+                    p.rect_stroke(pip_dock_rect, 7.0, egui::Stroke::new(1.0_f32, theme::GLASS_STROKE));
                     let swap_split_rect = egui::Rect::from_min_size(
                         egui::pos2(pip_dock_rect.right() - 92.0, pip_dock_rect.bottom() - 22.0),
                         egui::vec2(87.0, 18.0),
                     );
                     p.rect_filled(swap_split_rect, 5.0, theme::GLASS_CAPSULE);
-                    p.rect_stroke(
-                        swap_split_rect,
-                        5.0,
-                        egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE),
-                    );
+                    p.rect_stroke(swap_split_rect, 5.0, egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE));
                     p.text(
                         swap_split_rect.center(),
                         egui::Align2::CENTER_CENTER,
@@ -1477,11 +1219,8 @@ impl GcsApp {
                         egui::FontId::proportional(9.5),
                         egui::Color32::WHITE,
                     );
-                    let ss_resp = ui.interact(
-                        swap_split_rect,
-                        ui.id().with("swap_split_dock"),
-                        egui::Sense::click(),
-                    );
+                    let ss_resp =
+                        ui.interact(swap_split_rect, ui.id().with("swap_split_dock"), egui::Sense::click());
                     if ss_resp.clicked() {
                         self.swapped_cams = !self.swapped_cams;
                         let _ = self.cam_swap_tx.send(self.swapped_cams);
@@ -1495,21 +1234,14 @@ impl GcsApp {
                 let wc = egui::pos2(vid_rect.right() - 72.0, vid_rect.bottom() - 72.0);
                 let dr = 47.0_f32;
                 p.circle_filled(sc, dr + 4.0, theme::GLASS_CAPSULE);
-                p.circle_stroke(
-                    sc,
-                    dr + 4.0,
-                    egui::Stroke::new(1.0_f32, theme::GLASS_STROKE),
-                );
+                p.circle_stroke(sc, dr + 4.0, egui::Stroke::new(1.0_f32, theme::GLASS_STROKE));
                 draw_arc(
                     p,
                     sc,
                     dr - 2.0,
                     135.0,
                     405.0,
-                    egui::Stroke::new(
-                        3.0_f32,
-                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 70),
-                    ),
+                    egui::Stroke::new(3.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 70)),
                 );
                 let spd_frac = (speed_smooth / 100.0).clamp(0.0, 1.0);
                 if spd_frac > 0.01 {
@@ -1539,11 +1271,7 @@ impl GcsApp {
 
                 // Wind Compass Dial with perimeter ticks + cardinal label
                 p.circle_filled(wc, dr + 4.0, theme::GLASS_CAPSULE);
-                p.circle_stroke(
-                    wc,
-                    dr + 4.0,
-                    egui::Stroke::new(1.0_f32, theme::GLASS_STROKE),
-                );
+                p.circle_stroke(wc, dr + 4.0, egui::Stroke::new(1.0_f32, theme::GLASS_STROKE));
                 for i in 0..12 {
                     let a = (i as f32 * 30.0).to_radians();
                     let r_in = if i % 3 == 0 { dr - 5.0 } else { dr - 2.0 };
@@ -1561,39 +1289,24 @@ impl GcsApp {
                         ),
                     );
                 }
-                let has_wind_rx = snap
-                    .mav_msg_stats
-                    .iter()
-                    .any(|s| s.name == "WIND" && s.count > 0);
+                let has_wind_rx = snap.mav_msg_stats.iter().any(|s| s.name == "WIND" && s.count > 0);
                 // ArduPilot WIND.direction is meteorological FROM (0=N, 90=E); rim mark shows FROM, arrow points TO flow
                 let from_rad = (snap.wind.dir_deg - 90.0).to_radians();
                 let flow_rad = (snap.wind.dir_deg + 90.0).to_radians();
-                let dial_col = if has_wind_rx {
-                    theme::ACCENT_CYAN
-                } else {
-                    theme::TEXT_MUTED
-                };
-                let from_pt =
-                    wc + egui::vec2(from_rad.cos() * (dr - 4.0), from_rad.sin() * (dr - 4.0));
-                let tip_pt =
-                    wc + egui::vec2(flow_rad.cos() * (dr - 8.0), flow_rad.sin() * (dr - 8.0));
+                let dial_col = if has_wind_rx { theme::ACCENT_CYAN } else { theme::TEXT_MUTED };
+                let from_pt = wc + egui::vec2(from_rad.cos() * (dr - 4.0), from_rad.sin() * (dr - 4.0));
+                let tip_pt = wc + egui::vec2(flow_rad.cos() * (dr - 8.0), flow_rad.sin() * (dr - 8.0));
                 p.circle_filled(from_pt, 2.3, dial_col);
                 if has_wind_rx && snap.wind.speed_mps > 0.05 {
                     p.line_segment(
                         [
                             wc + egui::vec2(from_rad.cos() * 14.0, from_rad.sin() * 14.0),
-                            wc + egui::vec2(
-                                from_rad.cos() * (dr - 7.0),
-                                from_rad.sin() * (dr - 7.0),
-                            ),
+                            wc + egui::vec2(from_rad.cos() * (dr - 7.0), from_rad.sin() * (dr - 7.0)),
                         ],
                         egui::Stroke::new(1.2_f32, dial_col),
                     );
                     p.line_segment(
-                        [
-                            wc + egui::vec2(flow_rad.cos() * 14.0, flow_rad.sin() * 14.0),
-                            tip_pt,
-                        ],
+                        [wc + egui::vec2(flow_rad.cos() * 14.0, flow_rad.sin() * 14.0), tip_pt],
                         egui::Stroke::new(2.0_f32, dial_col),
                     );
                     p.circle_filled(tip_pt, 3.0, dial_col);
@@ -1644,23 +1357,12 @@ impl GcsApp {
                     }
                     p.add(egui::Shape::line(
                         path_pts.clone(),
-                        egui::Stroke::new(
-                            6.0_f32,
-                            egui::Color32::from_rgba_unmultiplied(217, 249, 77, 48),
-                        ),
+                        egui::Stroke::new(6.0_f32, egui::Color32::from_rgba_unmultiplied(217, 249, 77, 48)),
                     ));
-                    p.add(egui::Shape::line(
-                        path_pts,
-                        egui::Stroke::new(2.0_f32, theme::ACCENT_LIME),
-                    ));
+                    p.add(egui::Shape::line(path_pts, egui::Stroke::new(2.0_f32, theme::ACCENT_LIME)));
                     for (pin_pos, lbl) in [(p0, "P1"), (p1, "Z1")] {
                         p.circle_filled(pin_pos, 4.5, theme::ACCENT_LIME);
-                        draw_pill_label(
-                            p,
-                            pin_pos + egui::vec2(-16.0, -24.0),
-                            lbl,
-                            theme::ACCENT_LIME,
-                        );
+                        draw_pill_label(p, pin_pos + egui::vec2(-16.0, -24.0), lbl, theme::ACCENT_LIME);
                     }
                 }
 
@@ -1678,30 +1380,20 @@ impl GcsApp {
                 let vv_pos = egui::pos2(
                     cam1_center_x + (body_lat_mps * 6.5).clamp(-90.0, 90.0),
                     cam1_center_y
-                        + ((agl_smooth - snap.telemetry.agl_ft) * 14.0 + pitch * 42.0)
-                            .clamp(-70.0, 70.0),
+                        + ((agl_smooth - snap.telemetry.agl_ft) * 14.0 + pitch * 42.0).clamp(-70.0, 70.0),
                 );
                 let vv_col = egui::Color32::from_rgba_unmultiplied(0, 229, 255, 225);
                 p.circle_stroke(vv_pos, 6.5, egui::Stroke::new(1.5_f32, vv_col));
                 p.line_segment(
-                    [
-                        vv_pos + egui::vec2(-15.0, 0.0),
-                        vv_pos + egui::vec2(-6.5, 0.0),
-                    ],
+                    [vv_pos + egui::vec2(-15.0, 0.0), vv_pos + egui::vec2(-6.5, 0.0)],
                     egui::Stroke::new(1.5_f32, vv_col),
                 );
                 p.line_segment(
-                    [
-                        vv_pos + egui::vec2(6.5, 0.0),
-                        vv_pos + egui::vec2(15.0, 0.0),
-                    ],
+                    [vv_pos + egui::vec2(6.5, 0.0), vv_pos + egui::vec2(15.0, 0.0)],
                     egui::Stroke::new(1.5_f32, vv_col),
                 );
                 p.line_segment(
-                    [
-                        vv_pos + egui::vec2(0.0, -6.5),
-                        vv_pos + egui::vec2(0.0, -13.0),
-                    ],
+                    [vv_pos + egui::vec2(0.0, -6.5), vv_pos + egui::vec2(0.0, -13.0)],
                     egui::Stroke::new(1.5_f32, vv_col),
                 );
                 if snap.cam1_frame.is_none() && self.layout_mode != CameraLayoutMode::Cam2Only {
@@ -1722,10 +1414,7 @@ impl GcsApp {
                 // Kill Switch Activated Alert Banner + GeoFence Proximity + ADS-B
                 if kill_activated {
                     let reason = if snap.lora.state == KillSwitchState::Triggered {
-                        format!(
-                            "LoRa RF {:.1} MHz ({} dBm)",
-                            snap.lora.freq_mhz, snap.lora.rssi_dbm
-                        )
+                        format!("LoRa RF {:.1} MHz ({} dBm)", snap.lora.freq_mhz, snap.lora.rssi_dbm)
                     } else {
                         snap.telemetry
                             .fc_kill_reason
@@ -1739,11 +1428,9 @@ impl GcsApp {
                         theme::SEMANTIC_CRIT,
                     );
                 }
-                if let Some(d_fence) = distance_to_fence_m(
-                    snap.telemetry.gps_lat,
-                    snap.telemetry.gps_lon,
-                    &self.fence_points,
-                ) {
+                if let Some(d_fence) =
+                    distance_to_fence_m(snap.telemetry.gps_lat, snap.telemetry.gps_lon, &self.fence_points)
+                {
                     if d_fence < 15.0 {
                         draw_pill_label(
                             p,
@@ -1754,12 +1441,7 @@ impl GcsApp {
                     }
                 }
                 for ad in &snap.adsb_targets {
-                    let d_m = haversine_m(
-                        snap.telemetry.gps_lat,
-                        snap.telemetry.gps_lon,
-                        ad.lat,
-                        ad.lon,
-                    );
+                    let d_m = haversine_m(snap.telemetry.gps_lat, snap.telemetry.gps_lon, ad.lat, ad.lon);
                     if d_m < 2000.0 {
                         draw_pill_label(
                             p,
@@ -1785,10 +1467,7 @@ impl GcsApp {
                 let cam1_pane = match self.layout_mode {
                     CameraLayoutMode::SplitH => egui::Rect::from_min_max(
                         vid_rect.min,
-                        egui::pos2(
-                            vid_rect.left() + vid_rect.width() * 0.499,
-                            vid_rect.bottom(),
-                        ),
+                        egui::pos2(vid_rect.left() + vid_rect.width() * 0.499, vid_rect.bottom()),
                     ),
                     CameraLayoutMode::SplitV => egui::Rect::from_min_max(
                         vid_rect.min,
@@ -1796,10 +1475,7 @@ impl GcsApp {
                     ),
                     CameraLayoutMode::Focus70_30 => egui::Rect::from_min_max(
                         vid_rect.min,
-                        egui::pos2(
-                            vid_rect.left() + vid_rect.width() * 0.699,
-                            vid_rect.bottom(),
-                        ),
+                        egui::pos2(vid_rect.left() + vid_rect.width() * 0.699, vid_rect.bottom()),
                     ),
                     CameraLayoutMode::Cam2Only => egui::Rect::NOTHING,
                     _ => vid_rect,
@@ -1818,10 +1494,7 @@ impl GcsApp {
                             )
                         } else {
                             let h = cam1_pane.width() / tex_aspect;
-                            egui::Rect::from_center_size(
-                                cam1_pane.center(),
-                                egui::vec2(cam1_pane.width(), h),
-                            )
+                            egui::Rect::from_center_size(cam1_pane.center(), egui::vec2(cam1_pane.width(), h))
                         }
                     }
                 } else {
@@ -1846,13 +1519,8 @@ impl GcsApp {
                         let y1 = cam1_draw_rect.top() + b.bbox_norm[3] * cam1_draw_rect.height();
                         let c_len = ((x1 - x0).min(y1 - y0) * 0.25).clamp(8.0, 20.0);
                         let is_pinned = self.pinned_target_id == Some(b.id);
-                        let box_col = if is_pinned {
-                            theme::ACCENT_CYAN
-                        } else {
-                            theme::ACCENT_LIME
-                        };
-                        let st =
-                            egui::Stroke::new(if is_pinned { 2.4_f32 } else { 1.8_f32 }, box_col);
+                        let box_col = if is_pinned { theme::ACCENT_CYAN } else { theme::ACCENT_LIME };
+                        let st = egui::Stroke::new(if is_pinned { 2.4_f32 } else { 1.8_f32 }, box_col);
                         p.line_segment([egui::pos2(x0, y0), egui::pos2(x0 + c_len, y0)], st);
                         p.line_segment([egui::pos2(x0, y0), egui::pos2(x0, y0 + c_len)], st);
                         p.line_segment([egui::pos2(x1, y0), egui::pos2(x1 - c_len, y0)], st);
@@ -1883,8 +1551,7 @@ impl GcsApp {
                             px = (excl_tr.left() - 154.0).max(cam1_draw_rect.left() + 82.0);
                         }
                         let pill_pos = egui::pos2(px, py);
-                        let pill_txt =
-                            format!("TARGET #{} {} {:.0}%", b.id, b.label, b.confidence * 100.0);
+                        let pill_txt = format!("TARGET #{} {} {:.0}%", b.id, b.label, b.confidence * 100.0);
                         draw_pill_label(p, pill_pos, &pill_txt, box_col);
                         if ui
                             .interact(
@@ -1900,12 +1567,11 @@ impl GcsApp {
                 }
 
                 // 7. CENTERED FLOATING COMMAND CAPSULE (centered in bottom gap so it never overlaps dual_dock or dials)
-                let cap_cx =
-                    if compact_hud && (dual_dock.right() + 12.0 + cap_w + 12.0) <= dials_left_x {
-                        (dual_dock.right() + dials_left_x) * 0.5
-                    } else {
-                        vid_rect.center().x
-                    };
+                let cap_cx = if compact_hud && (dual_dock.right() + 12.0 + cap_w + 12.0) <= dials_left_x {
+                    (dual_dock.right() + dials_left_x) * 0.5
+                } else {
+                    vid_rect.center().x
+                };
                 let capsule = egui::Rect::from_center_size(
                     egui::pos2(cap_cx, vid_rect.bottom() - 34.0),
                     egui::vec2(cap_w, 40.0),

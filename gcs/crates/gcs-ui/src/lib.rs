@@ -16,21 +16,19 @@ use anim::SpringF32;
 use calibration_3d::Calibration3DState;
 use eframe::egui;
 use gcs_autopilot::{
-    core_param_metadata, is_valid_gps_coord, AdsbTarget, DetectedSerialPort, FcLogDownloadStatus,
-    FcLogEntry, LinkMode, MagCalFeedback, MavFtpUploadStatus, MavlinkMsgStat,
-    MissionAssistantState, MultiSourcePositions, OperatingMode, ParamMetaEntry, ParamMetaItem,
-    PidTuningSample, RadioLinkHealth, StreamRateProfile, TelemetrySample, WindState,
+    core_param_metadata, is_valid_gps_coord, AdsbTarget, DetectedSerialPort, FcLogDownloadStatus, FcLogEntry,
+    LinkMode, MagCalFeedback, MavFtpUploadStatus, MavlinkMsgStat, MissionAssistantState,
+    MultiSourcePositions, OperatingMode, ParamMetaEntry, ParamMetaItem, PidTuningSample, RadioLinkHealth,
+    StreamRateProfile, TelemetrySample, WindState,
 };
 use gcs_protocol::{
-    CamModeOption, CameraViewMode, DetectionBoxSet, KillSwitchState, LoraDeviceSummary,
-    LoraInterlockFrame, NodeCapabilityBeacon, NormalizedTelemetry, PowerProfile, RemoteCamCaps,
-    RfEmitterHit,
+    CamModeOption, CameraViewMode, DetectionBoxSet, KillSwitchState, LoraDeviceSummary, LoraInterlockFrame,
+    NodeCapabilityBeacon, NormalizedTelemetry, PowerProfile, RemoteCamCaps, RfEmitterHit,
 };
 use gcs_scheduler::AssignmentTable;
 use gcs_vision::recorder::{
-    format_srt_cue, utc_timestamp_ms_tag, utc_timestamp_tag, AtmoCsvLogger, AtmoCsvSample,
-    AtmoLogMode, BookmarkRecord, CaptureCamTarget, FlightRecorder, MediaRecorder, PhotoFormat,
-    VideoFormat,
+    format_srt_cue, utc_timestamp_ms_tag, utc_timestamp_tag, AtmoCsvLogger, AtmoCsvSample, AtmoLogMode,
+    BookmarkRecord, CaptureCamTarget, FlightRecorder, MediaRecorder, PhotoFormat, VideoFormat,
 };
 use gcs_vision::LiveFrame;
 use gcs_vision::VisionPipelineConfig;
@@ -91,29 +89,11 @@ impl CameraLayoutMode {
 pub enum BenchCommand {
     RequestParams,
     SetParam(String, f32),
-    PreflightCal {
-        gyro: bool,
-        mag: bool,
-        accel: bool,
-        radio: bool,
-    },
-    MotorTest {
-        motor_1based: u8,
-        throttle_pct: f32,
-        duration_s: f32,
-    },
-    SetServo {
-        servo_1based: u8,
-        pwm_us: u16,
-    },
+    PreflightCal { gyro: bool, mag: bool, accel: bool, radio: bool },
+    MotorTest { motor_1based: u8, throttle_pct: f32, duration_s: f32 },
+    SetServo { servo_1based: u8, pwm_us: u16 },
     SetEdgeModeB(bool),
-    SetCamConfig {
-        cam_id: u8,
-        width: u32,
-        height: u32,
-        fps: f32,
-        quality: u8,
-    },
+    SetCamConfig { cam_id: u8, width: u32, height: u32, fps: f32, quality: u8 },
     ScanRpiLan,
     UploadMission(Vec<(f64, f64, f32)>),
     RebootFc,
@@ -269,10 +249,7 @@ pub struct HudSnapshot {
 }
 
 /// Collect all active fault conditions across telemetry, links, cameras, RPi 5, and FC STATUSTEXT.
-pub fn collect_active_errors(
-    snap: &HudSnapshot,
-    cam_view_mode: CameraViewMode,
-) -> Vec<(bool, String)> {
+pub fn collect_active_errors(snap: &HudSnapshot, cam_view_mode: CameraViewMode) -> Vec<(bool, String)> {
     let mut out: Vec<(bool, String)> = Vec::new();
     let mut push = |crit: bool, msg: String| {
         if !msg.is_empty() && !out.iter().any(|(_, m)| m == &msg) {
@@ -285,10 +262,7 @@ pub fn collect_active_errors(
             true,
             format!(
                 "FC KILL ACTIVE: {}",
-                snap.telemetry
-                    .fc_kill_reason
-                    .as_deref()
-                    .unwrap_or("Emergency Stop")
+                snap.telemetry.fc_kill_reason.as_deref().unwrap_or("Emergency Stop")
             ),
         );
     }
@@ -296,22 +270,13 @@ pub fn collect_active_errors(
         push(true, format!("Link: {err}"));
     }
     if snap.mavlink_packets == 0 {
-        push(
-            false,
-            format!("No FC MAVLink packets ({})", snap.active_link_label),
-        );
+        push(false, format!("No FC MAVLink packets ({})", snap.active_link_label));
     } else {
         if !snap.telemetry.telemetry_live {
             push(true, "MAVLink telemetry link timed out (>1.5s)".to_string());
         }
         if snap.ekf_vel_var >= 1.0 || snap.ekf_pos_var >= 1.0 {
-            push(
-                true,
-                format!(
-                    "EKF unhealthy (pos={:.2}, vel={:.2})",
-                    snap.ekf_pos_var, snap.ekf_vel_var
-                ),
-            );
+            push(true, format!("EKF unhealthy (pos={:.2}, vel={:.2})", snap.ekf_pos_var, snap.ekf_vel_var));
         }
         if snap.vibe_xyz.iter().any(|&v| v >= 15.0) {
             push(
@@ -323,10 +288,7 @@ pub fn collect_active_errors(
             );
         }
         if snap.telemetry.gps_sats < 6 {
-            push(
-                false,
-                format!("GPS no 3D lock ({} sats)", snap.telemetry.gps_sats),
-            );
+            push(false, format!("GPS no 3D lock ({} sats)", snap.telemetry.gps_sats));
         }
         if snap.telemetry.battery_remaining_pct <= 20 && snap.telemetry.battery_v > 2.0 {
             push(
@@ -339,27 +301,18 @@ pub fn collect_active_errors(
         }
     }
     if snap.cam1_frame.is_none() {
-        push(
-            false,
-            "Cam 1 offline (UDP :5600 — check RPi5 / LAN / firewall)".to_string(),
-        );
+        push(false, "Cam 1 offline (UDP :5600 — check RPi5 / LAN / firewall)".to_string());
     }
     if cam_view_mode == CameraViewMode::DualAlways && snap.cam2_frame.is_none() {
         push(false, "Cam 2 offline (UDP :5601)".to_string());
     }
     if let Some(th) = snap.rpi_throttled {
         if (th & 0x1) != 0 {
-            push(
-                true,
-                format!("RPi 5 ACTIVE UNDERVOLTAGE (0x{th:X}) — use 5V 3A-5A supply!"),
-            );
+            push(true, format!("RPi 5 ACTIVE UNDERVOLTAGE (0x{th:X}) — use 5V 3A-5A supply!"));
         } else if (th & 0xF) != 0 {
             push(true, format!("RPi 5 ACTIVE THROTTLING (0x{th:X})"));
         } else if (th & 0x50000) != 0 {
-            push(
-                false,
-                format!("RPi 5 prior undervolt/temp event (0x{th:X})"),
-            );
+            push(false, format!("RPi 5 prior undervolt/temp event (0x{th:X})"));
         }
     }
     if let Some(tc) = snap.rpi_temp_c {
@@ -381,31 +334,11 @@ pub fn collect_active_errors(
 
 pub fn default_cam_modes() -> Vec<CamModeOption> {
     vec![
-        CamModeOption {
-            width: 320,
-            height: 240,
-            max_fps: 30.0,
-        },
-        CamModeOption {
-            width: 640,
-            height: 480,
-            max_fps: 30.0,
-        },
-        CamModeOption {
-            width: 800,
-            height: 600,
-            max_fps: 30.0,
-        },
-        CamModeOption {
-            width: 1280,
-            height: 720,
-            max_fps: 30.0,
-        },
-        CamModeOption {
-            width: 1920,
-            height: 1080,
-            max_fps: 30.0,
-        },
+        CamModeOption { width: 320, height: 240, max_fps: 30.0 },
+        CamModeOption { width: 640, height: 480, max_fps: 30.0 },
+        CamModeOption { width: 800, height: 600, max_fps: 30.0 },
+        CamModeOption { width: 1280, height: 720, max_fps: 30.0 },
+        CamModeOption { width: 1920, height: 1080, max_fps: 30.0 },
     ]
 }
 
@@ -752,22 +685,14 @@ impl eframe::App for GcsApp {
             &atmo_sample,
         ) {
             let msg = if toggled_on {
-                format!(
-                    "BME CSV LOGGING ON (S{} @ 2Hz)",
-                    self.atmo_logger.session_id
-                )
+                format!("BME CSV LOGGING ON (S{} @ 2Hz)", self.atmo_logger.session_id)
             } else {
-                format!(
-                    "BME CSV LOGGING PAUSED ({} rows)",
-                    self.atmo_logger.rows_written
-                )
+                format!("BME CSV LOGGING PAUSED ({} rows)", self.atmo_logger.rows_written)
             };
             self.snap_toast = Some((msg, Instant::now()));
         }
         self.map_tiles.poll_ready(ctx);
-        if self.map_follow_drone
-            && is_valid_gps_coord(snap.telemetry.gps_lat, snap.telemetry.gps_lon)
-        {
+        if self.map_follow_drone && is_valid_gps_coord(snap.telemetry.gps_lat, snap.telemetry.gps_lon) {
             self.map_center_lat = snap.telemetry.gps_lat;
             self.map_center_lon = snap.telemetry.gps_lon;
         }
@@ -785,33 +710,23 @@ impl eframe::App for GcsApp {
 
         let reduced_motion = snap.local_power_profile == PowerProfile::Eco;
         if self.active_tab != self.prev_tab {
-            self.tab_dir = if self.active_tab.index() >= self.prev_tab.index() {
-                1.0
-            } else {
-                -1.0
-            };
+            self.tab_dir = if self.active_tab.index() >= self.prev_tab.index() { 1.0 } else { -1.0 };
             self.tab_anim_spring = SpringF32::new(0.0);
             self.prev_tab = self.active_tab;
         }
         let tab_t = self.tab_anim_spring.step(1.0, dt, 16.0, reduced_motion);
         let target_tab_idx = self.active_tab.index() as f32;
-        let dock_pill_x = self
-            .dock_pill_spring
-            .step(target_tab_idx, dt, 22.0, reduced_motion);
+        let dock_pill_x = self.dock_pill_spring.step(target_tab_idx, dt, 22.0, reduced_motion);
         if (tab_t < 0.998 || (dock_pill_x - target_tab_idx).abs() > 0.002) && !reduced_motion {
             ctx.request_repaint();
         }
         let dock_pill_x_unused = dock_pill_x;
-        let agl_smooth = self
-            .agl_spring
-            .step(snap.telemetry.agl_ft, dt, 16.0, reduced_motion);
+        let agl_smooth = self.agl_spring.step(snap.telemetry.agl_ft, dt, 16.0, reduced_motion);
         let raw_speed_kmh = (snap.telemetry.vx_mps * snap.telemetry.vx_mps
             + snap.telemetry.vy_mps * snap.telemetry.vy_mps)
             .sqrt()
             * 3.6;
-        let speed_smooth = self
-            .speed_spring
-            .step(raw_speed_kmh, dt, 14.0, reduced_motion);
+        let speed_smooth = self.speed_spring.step(raw_speed_kmh, dt, 14.0, reduced_motion);
         let bat_smooth = self.bat_spring.step(
             snap.telemetry.battery_remaining_pct.min(100) as f32,
             dt,
@@ -861,8 +776,7 @@ impl eframe::App for GcsApp {
         if ctx.input(|i| i.key_pressed(egui::Key::Z)) {
             self.show_loupe = !self.show_loupe;
         }
-        self.hud_active
-            .store(self.active_tab == ActiveTab::FlightHud, Ordering::Relaxed);
+        self.hud_active.store(self.active_tab == ActiveTab::FlightHud, Ordering::Relaxed);
 
         let wrap_target = |current: f32, target: f32| -> f32 {
             let mut d = (target - current) % std::f32::consts::TAU;
@@ -878,16 +792,8 @@ impl eframe::App for GcsApp {
         let pitch_tgt = wrap_target(self.pitch_spring.value, snap.telemetry.pitch_rad);
         let raw_roll = self.roll_spring.step(roll_tgt, dt, 22.0, reduced_motion);
         let raw_pitch = self.pitch_spring.step(pitch_tgt, dt, 22.0, reduced_motion);
-        let roll = if self.invert_hud_roll {
-            -raw_roll
-        } else {
-            raw_roll
-        };
-        let pitch = if self.invert_hud_pitch {
-            -raw_pitch
-        } else {
-            raw_pitch
-        };
+        let roll = if self.invert_hud_roll { -raw_roll } else { raw_roll };
+        let pitch = if self.invert_hud_pitch { -raw_pitch } else { raw_pitch };
         let [dx_m, dy_m] = anim::compute_body_drop_reticle_offset_m(
             snap.telemetry.agl_ft,
             snap.telemetry.yaw_rad,
@@ -897,52 +803,27 @@ impl eframe::App for GcsApp {
             snap.telemetry.wind_vy_mps,
             0.25,
         );
-        let rx_norm =
-            self.reticle_x_spring
-                .step((dx_m * 0.04).clamp(-0.35, 0.35), dt, 16.0, reduced_motion);
-        let ry_norm =
-            self.reticle_y_spring
-                .step((dy_m * 0.04).clamp(-0.35, 0.35), dt, 16.0, reduced_motion);
+        let rx_norm = self.reticle_x_spring.step((dx_m * 0.04).clamp(-0.35, 0.35), dt, 16.0, reduced_motion);
+        let ry_norm = self.reticle_y_spring.step((dy_m * 0.04).clamp(-0.35, 0.35), dt, 16.0, reduced_motion);
 
         if snap.telemetry.agl_ft >= 25.0 {
-            self.voice.speak_debounced(
-                "agl_crit",
-                "Altitude ceiling reached",
-                Duration::from_secs(10),
-            );
+            self.voice.speak_debounced("agl_crit", "Altitude ceiling reached", Duration::from_secs(10));
         } else if snap.telemetry.agl_ft >= 22.0 {
-            self.voice.speak_debounced(
-                "agl_warn",
-                "Altitude warning 22 feet",
-                Duration::from_secs(15),
-            );
+            self.voice.speak_debounced("agl_warn", "Altitude warning 22 feet", Duration::from_secs(15));
         }
         if snap.lora.state == KillSwitchState::Triggered || snap.telemetry.fc_kill_active {
-            self.voice.speak_debounced(
-                "lora_kill",
-                "Kill switch activated",
-                Duration::from_secs(8),
-            );
+            self.voice.speak_debounced("lora_kill", "Kill switch activated", Duration::from_secs(8));
         }
         if snap.nodes.len() >= 2 {
-            self.voice.speak_debounced(
-                "mesh_n2",
-                "Co-pilot node joined mesh",
-                Duration::from_secs(60),
-            );
+            self.voice.speak_debounced("mesh_n2", "Co-pilot node joined mesh", Duration::from_secs(60));
         }
 
-        if matches!(
-            self.active_tab,
-            ActiveTab::BenchAndLogs | ActiveTab::Settings
-        ) {
+        if matches!(self.active_tab, ActiveTab::BenchAndLogs | ActiveTab::Settings) {
             egui::TopBottomPanel::bottom("dronedex_bottom_dock")
                 .exact_height(56.0)
                 .resizable(false)
                 .frame(
-                    egui::Frame::none()
-                        .fill(theme::BG_DOCK)
-                        .inner_margin(egui::Margin::symmetric(12.0, 8.0)),
+                    egui::Frame::none().fill(theme::BG_DOCK).inner_margin(egui::Margin::symmetric(12.0, 8.0)),
                 )
                 .show(ctx, |ui| {
                     let dock_rect = ui.max_rect();
@@ -978,9 +859,7 @@ impl eframe::App for GcsApp {
             ActiveTab::MapAndMission => {
                 self.render_map_tab(ctx, &snap, tab_t, speed_smooth, dock_pill_x_unused)
             }
-            ActiveTab::BenchAndLogs => {
-                self.render_bench_logs_tab(ctx, &snap, tab_t, dt, reduced_motion)
-            }
+            ActiveTab::BenchAndLogs => self.render_bench_logs_tab(ctx, &snap, tab_t, dt, reduced_motion),
             ActiveTab::FlightHud => self.render_hud_tab(ctx, &snap, tab_t, &mut hud_in),
         }
         trigger_poi = hud_in.trigger_poi;
@@ -989,16 +868,8 @@ impl eframe::App for GcsApp {
 
         if trigger_poi {
             let has_fix = is_valid_gps_coord(snap.telemetry.gps_lat, snap.telemetry.gps_lon);
-            let base_lat = if has_fix {
-                snap.telemetry.gps_lat
-            } else {
-                self.map_center_lat
-            };
-            let base_lon = if has_fix {
-                snap.telemetry.gps_lon
-            } else {
-                self.map_center_lon
-            };
+            let base_lat = if has_fix { snap.telemetry.gps_lat } else { self.map_center_lat };
+            let base_lon = if has_fix { snap.telemetry.gps_lon } else { self.map_center_lon };
             let (plat, plon) = mission_geo::offset_latlon_m(
                 base_lat,
                 base_lon,
@@ -1013,16 +884,12 @@ impl eframe::App for GcsApp {
             let tag = utc_timestamp_ms_tag();
             let ts_ms = self.start_time.elapsed().as_millis() as u64;
             let cam1 = if self.capture_cam_target.include_cam1() {
-                snap.cam1_frame
-                    .as_ref()
-                    .map(|f| (snap.cam1_label.clone(), Arc::clone(f)))
+                snap.cam1_frame.as_ref().map(|f| (snap.cam1_label.clone(), Arc::clone(f)))
             } else {
                 None
             };
             let cam2 = if self.capture_cam_target.include_cam2() {
-                snap.cam2_frame
-                    .as_ref()
-                    .map(|f| (snap.cam2_label.clone(), Arc::clone(f)))
+                snap.cam2_frame.as_ref().map(|f| (snap.cam2_label.clone(), Arc::clone(f)))
             } else {
                 None
             };
@@ -1039,8 +906,7 @@ impl eframe::App for GcsApp {
                 "esp_humidity_pct": snap.telemetry.esp_humidity_pct,
                 "detections": snap.detections.boxes.len(),
             });
-            self.media_recorder
-                .save_snapshot(snap_dir, tag, self.photo_format, cam1, cam2, meta);
+            self.media_recorder.save_snapshot(snap_dir, tag, self.photo_format, cam1, cam2, meta);
         }
         if trigger_rec {
             self.recording = !self.recording;
@@ -1108,11 +974,7 @@ impl eframe::App for GcsApp {
                         snap.wind.speed_mps,
                         snap.detections.boxes.len(),
                     );
-                    if let Ok(mut f) = std::fs::OpenOptions::new()
-                        .create(true)
-                        .append(true)
-                        .open(&srt_path)
-                    {
+                    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&srt_path) {
                         use std::io::Write;
                         let _ = f.write_all(cue.as_bytes());
                     }
@@ -1144,15 +1006,9 @@ impl eframe::App for GcsApp {
             &atmo_sample,
         ) {
             let msg = if toggled_on {
-                format!(
-                    "BME CSV LOGGING ON (S{} @ 2Hz)",
-                    self.atmo_logger.session_id
-                )
+                format!("BME CSV LOGGING ON (S{} @ 2Hz)", self.atmo_logger.session_id)
             } else {
-                format!(
-                    "BME CSV LOGGING PAUSED ({} rows)",
-                    self.atmo_logger.rows_written
-                )
+                format!("BME CSV LOGGING PAUSED ({} rows)", self.atmo_logger.rows_written)
             };
             self.snap_toast = Some((msg, Instant::now()));
         }
@@ -1206,11 +1062,7 @@ mod tests {
     fn collect_active_errors_surfaces_rpi_cam_link_and_fc_alerts() {
         let mut s = HudSnapshot {
             telemetry: NormalizedTelemetry::default(),
-            detections: DetectionBoxSet {
-                frame_id: 0,
-                inference_ms: 0.0,
-                boxes: Vec::new(),
-            },
+            detections: DetectionBoxSet { frame_id: 0, inference_ms: 0.0, boxes: Vec::new() },
             lora: LoraInterlockFrame::default(),
             lora_usb_connected: false,
             lora_devices: Vec::new(),

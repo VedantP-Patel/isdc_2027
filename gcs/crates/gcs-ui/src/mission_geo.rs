@@ -13,10 +13,7 @@ pub(crate) fn latlon_to_screen(
 ) -> egui::Pos2 {
     let (cx, cy) = map_tiles::lat_lon_to_tile_frac(center_lat, center_lon, zoom);
     let (px, py) = map_tiles::lat_lon_to_tile_frac(lat, lon, zoom);
-    egui::pos2(
-        rect.center().x + ((px - cx) * 256.0) as f32,
-        rect.center().y + ((py - cy) * 256.0) as f32,
-    )
+    egui::pos2(rect.center().x + ((px - cx) * 256.0) as f32, rect.center().y + ((py - cy) * 256.0) as f32)
 }
 
 pub(crate) fn screen_to_latlon(
@@ -72,21 +69,12 @@ pub fn generate_survey_grid(
         let lines = ((2.0 * half_size_m) / sp).floor() as i32 + 1;
         for i in 0..lines {
             let x = -half_size_m + (i as f64) * sp;
-            let (y0, y1) = if i % 2 == 0 {
-                (-half_size_m, half_size_m)
-            } else {
-                (half_size_m, -half_size_m)
-            };
+            let (y0, y1) = if i % 2 == 0 { (-half_size_m, half_size_m) } else { (half_size_m, -half_size_m) };
             for y in [y0, y1] {
                 let east = x * ca - y * sa;
                 let north = x * sa + y * ca;
                 let (lat, lon) = offset_latlon_m(center_lat, center_lon, north, east);
-                wps.push(WaypointItem {
-                    seq,
-                    lat,
-                    lon,
-                    alt_m,
-                });
+                wps.push(WaypointItem { seq, lat, lon, alt_m });
                 seq += 1;
             }
         }
@@ -110,12 +98,7 @@ pub fn generate_corridor_scan(
     ];
     for (i, (east, north)) in pts.iter().enumerate() {
         let (lat, lon) = offset_latlon_m(center_lat, center_lon, *north, *east);
-        wps.push(WaypointItem {
-            seq: (i + 1) as u16,
-            lat,
-            lon,
-            alt_m,
-        });
+        wps.push(WaypointItem { seq: (i + 1) as u16, lat, lon, alt_m });
     }
     wps
 }
@@ -132,18 +115,9 @@ pub fn generate_orbit_pattern(
     (0..=n)
         .map(|i| {
             let ang = (i as f64 / n as f64) * std::f64::consts::TAU;
-            let (lat, lon) = offset_latlon_m(
-                center_lat,
-                center_lon,
-                ang.cos() * radius_m,
-                ang.sin() * radius_m,
-            );
-            WaypointItem {
-                seq: (i + 1) as u16,
-                lat,
-                lon,
-                alt_m,
-            }
+            let (lat, lon) =
+                offset_latlon_m(center_lat, center_lon, ang.cos() * radius_m, ang.sin() * radius_m);
+            WaypointItem { seq: (i + 1) as u16, lat, lon, alt_m }
         })
         .collect()
 }
@@ -163,19 +137,11 @@ pub fn generate_facade_scan(
     for t in 0..t_cnt {
         let frac = t as f32 / (t_cnt - 1).max(1) as f32;
         let alt = min_alt_m + (max_alt_m - min_alt_m) * frac;
-        let (e0, e1) = if t % 2 == 0 {
-            (-width_m * 0.5, width_m * 0.5)
-        } else {
-            (width_m * 0.5, -width_m * 0.5)
-        };
+        let (e0, e1) =
+            if t % 2 == 0 { (-width_m * 0.5, width_m * 0.5) } else { (width_m * 0.5, -width_m * 0.5) };
         for east in [e0, e1] {
             let (lat, lon) = offset_latlon_m(center_lat, center_lon, 15.0, east);
-            wps.push(WaypointItem {
-                seq,
-                lat,
-                lon,
-                alt_m: alt,
-            });
+            wps.push(WaypointItem { seq, lat, lon, alt_m: alt });
             seq += 1;
         }
     }
@@ -191,12 +157,7 @@ pub fn compute_gsd_cm_px(alt_m: f32) -> f32 {
 pub fn compute_camera_footprint(lat: f64, lon: f64, agl_m: f32, yaw_rad: f32) -> [(f64, f64); 4] {
     let half_w = (agl_m.max(2.0) * 0.65) as f64;
     let half_h = (agl_m.max(2.0) * 0.42) as f64;
-    let corners = [
-        (-half_w, half_h),
-        (half_w, half_h),
-        (half_w, -half_h),
-        (-half_w, -half_h),
-    ];
+    let corners = [(-half_w, half_h), (half_w, half_h), (half_w, -half_h), (-half_w, -half_h)];
     let (cy, sy) = ((yaw_rad as f64).cos(), (yaw_rad as f64).sin());
     let mut out = [(lat, lon); 4];
     for (i, &(x, y)) in corners.iter().enumerate() {
@@ -209,9 +170,7 @@ pub fn compute_camera_footprint(lat: f64, lon: f64, agl_m: f32, yaw_rad: f32) ->
 
 pub fn export_qgc_wpl_110(home_lat: f64, home_lon: f64, wps: &[WaypointItem]) -> String {
     let mut out = String::from("QGC WPL 110\n");
-    out.push_str(&format!(
-        "0\t1\t0\t16\t0\t0\t0\t0\t{home_lat:.7}\t{home_lon:.7}\t0.00\t1\n"
-    ));
+    out.push_str(&format!("0\t1\t0\t16\t0\t0\t0\t0\t{home_lat:.7}\t{home_lon:.7}\t0.00\t1\n"));
     for (idx, wp) in wps.iter().enumerate() {
         out.push_str(&format!(
             "{}\t0\t3\t16\t0\t0\t0\t0\t{:.7}\t{:.7}\t{:.2}\t1\n",

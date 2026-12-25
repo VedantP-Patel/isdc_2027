@@ -275,16 +275,10 @@ impl AtmoCsvLogger {
                 _ => "NONE",
             };
             let safe_mode = sample.flight_mode.replace(',', "_");
-            let lat_s = if sample.gps_lat.abs() > 0.05 {
-                format!("{:.7}", sample.gps_lat)
-            } else {
-                String::new()
-            };
-            let lon_s = if sample.gps_lon.abs() > 0.05 {
-                format!("{:.7}", sample.gps_lon)
-            } else {
-                String::new()
-            };
+            let lat_s =
+                if sample.gps_lat.abs() > 0.05 { format!("{:.7}", sample.gps_lat) } else { String::new() };
+            let lon_s =
+                if sample.gps_lon.abs() > 0.05 { format!("{:.7}", sample.gps_lon) } else { String::new() };
 
             let _ = writeln!(
                 w,
@@ -316,9 +310,7 @@ pub fn utc_timestamp_ms_tag() -> String {
 }
 
 fn utc_ymdhms_ms() -> (i64, i64, i64, i64, i64, i64, u32) {
-    let dur = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
+    let dur = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     let secs = dur.as_secs() as i64;
     let ms = dur.subsec_millis();
     let days = secs.div_euclid(86_400);
@@ -341,9 +333,7 @@ fn utc_ymdhms_ms() -> (i64, i64, i64, i64, i64, i64, u32) {
 
 /// Encode `LiveFrame` RGBA buffer into JPEG bytes (strips alpha cleanly).
 pub fn encode_frame_jpeg(frame: &LiveFrame, quality: u8) -> Result<Vec<u8>, String> {
-    let expected = (frame.width as usize)
-        .saturating_mul(frame.height as usize)
-        .saturating_mul(4);
+    let expected = (frame.width as usize).saturating_mul(frame.height as usize).saturating_mul(4);
     if frame.width == 0 || frame.height == 0 || frame.rgba.len() < expected {
         return Err("invalid RGBA frame dimensions".to_string());
     }
@@ -362,21 +352,14 @@ pub fn encode_frame_jpeg(frame: &LiveFrame, quality: u8) -> Result<Vec<u8>, Stri
 
 /// Encode `LiveFrame` RGBA buffer into PNG bytes.
 pub fn encode_frame_png(frame: &LiveFrame) -> Result<Vec<u8>, String> {
-    let expected = (frame.width as usize)
-        .saturating_mul(frame.height as usize)
-        .saturating_mul(4);
+    let expected = (frame.width as usize).saturating_mul(frame.height as usize).saturating_mul(4);
     if frame.width == 0 || frame.height == 0 || frame.rgba.len() < expected {
         return Err("invalid RGBA frame dimensions".to_string());
     }
     let mut out = Vec::with_capacity(128 * 1024);
     let enc = PngEncoder::new(&mut out);
-    enc.write_image(
-        &frame.rgba[..expected],
-        frame.width,
-        frame.height,
-        ColorType::Rgba8.into(),
-    )
-    .map_err(|e| format!("png encode failed: {e}"))?;
+    enc.write_image(&frame.rgba[..expected], frame.width, frame.height, ColorType::Rgba8.into())
+        .map_err(|e| format!("png encode failed: {e}"))?;
     Ok(out)
 }
 
@@ -484,8 +467,7 @@ impl MjpegAviWriter {
         hdr.extend_from_slice(b"movi");
         debug_assert_eq!(hdr.len(), 224);
 
-        w.write_all(&hdr)
-            .map_err(|e| format!("write avi header failed: {e}"))?;
+        w.write_all(&hdr).map_err(|e| format!("write avi header failed: {e}"))?;
 
         Ok(Self {
             writer: w,
@@ -510,16 +492,11 @@ impl MjpegAviWriter {
             .and_then(|_| self.writer.write_all(jpeg))
             .map_err(|e| format!("write avi frame failed: {e}"))?;
         if (len & 1) != 0 {
-            self.writer
-                .write_all(&[0u8])
-                .map_err(|e| format!("write avi pad failed: {e}"))?;
+            self.writer.write_all(&[0u8]).map_err(|e| format!("write avi pad failed: {e}"))?;
         }
         self.movi_payload_bytes = self.movi_payload_bytes.saturating_add(8 + padded);
         self.max_frame_bytes = self.max_frame_bytes.max(len);
-        self.index.push(AviIndexEntry {
-            offset_from_movi,
-            size: len,
-        });
+        self.index.push(AviIndexEntry { offset_from_movi, size: len });
         Ok(())
     }
 
@@ -553,15 +530,11 @@ impl MjpegAviWriter {
         let rate_thousand = (avg_fps * 1000.0).round() as u32;
         let max_bps = (self.max_frame_bytes as f64 * avg_fps) as u32;
         let movi_size = 4u32.saturating_add(self.movi_payload_bytes);
-        let total_file_bytes = 224u32
-            .saturating_add(self.movi_payload_bytes)
-            .saturating_add(8)
-            .saturating_add(idx1_bytes);
+        let total_file_bytes =
+            224u32.saturating_add(self.movi_payload_bytes).saturating_add(8).saturating_add(idx1_bytes);
         let riff_size = total_file_bytes.saturating_sub(8);
 
-        self.writer
-            .flush()
-            .map_err(|e| format!("flush avi failed: {e}"))?;
+        self.writer.flush().map_err(|e| format!("flush avi failed: {e}"))?;
         let file = self.writer.get_mut();
         let mut patch = |pos: u64, val: u32| -> Result<(), String> {
             file.seek(SeekFrom::Start(pos))
@@ -577,8 +550,7 @@ impl MjpegAviWriter {
         patch(Self::OFFSET_STRH_LENGTH, frames)?;
         patch(Self::OFFSET_STRH_BUF_SIZE, self.max_frame_bytes.max(1024))?;
         patch(Self::OFFSET_MOVI_SIZE, movi_size)?;
-        file.flush()
-            .map_err(|e| format!("final avi flush failed: {e}"))?;
+        file.flush().map_err(|e| format!("final avi flush failed: {e}"))?;
         Ok(self.index.len())
     }
 }
@@ -591,11 +563,7 @@ impl Drop for MjpegAviWriter {
 
 enum ActiveStreamSink {
     Avi(MjpegAviWriter),
-    Ffmpeg {
-        child: Child,
-        stdin: Option<ChildStdin>,
-        frames: usize,
-    },
+    Ffmpeg { child: Child, stdin: Option<ChildStdin>, frames: usize },
 }
 
 impl ActiveStreamSink {
@@ -637,15 +605,7 @@ impl ActiveStreamSink {
                 .spawn();
             if let Ok(mut child) = spawn_res {
                 let stdin = child.stdin.take();
-                return Ok((
-                    Self::Ffmpeg {
-                        child,
-                        stdin,
-                        frames: 0,
-                    },
-                    mp4_path,
-                    false,
-                ));
+                return Ok((Self::Ffmpeg { child, stdin, frames: 0 }, mp4_path, false));
             }
             // Fall back to pure-Rust AVI if ffmpeg is unavailable
             let avi_path = path_without_ext.with_extension("avi");
@@ -672,8 +632,7 @@ impl ActiveStreamSink {
                 let Some(ref mut pipe) = stdin else {
                     return Err("ffmpeg stdin closed".to_string());
                 };
-                pipe.write_all(jpeg)
-                    .map_err(|e| format!("ffmpeg write failed: {e}"))?;
+                pipe.write_all(jpeg).map_err(|e| format!("ffmpeg write failed: {e}"))?;
                 *frames += 1;
                 Ok(())
             }
@@ -683,11 +642,7 @@ impl ActiveStreamSink {
     fn finish(mut self) -> usize {
         match &mut self {
             Self::Avi(w) => w.finish().unwrap_or(0),
-            Self::Ffmpeg {
-                child,
-                stdin,
-                frames,
-            } => {
+            Self::Ffmpeg { child, stdin, frames } => {
                 drop(stdin.take());
                 let _ = child.wait();
                 *frames
@@ -771,21 +726,13 @@ impl MediaRecorder {
 
                 while let Ok(cmd) = rx.recv() {
                     match cmd {
-                        MediaCommand::SaveSnap {
-                            snap_dir,
-                            tag,
-                            format,
-                            cam1,
-                            cam2,
-                            mut meta,
-                        } => {
+                        MediaCommand::SaveSnap { snap_dir, tag, format, cam1, cam2, mut meta } => {
                             let _ = std::fs::create_dir_all(&snap_dir);
                             let ext = format.extension();
                             let mut saved_cams = Vec::new();
-                            for (slot_key, label_key, opt) in [
-                                ("cam1", "cam1_label", cam1),
-                                ("cam2", "cam2_label", cam2),
-                            ] {
+                            for (slot_key, label_key, opt) in
+                                [("cam1", "cam1_label", cam1), ("cam2", "cam2_label", cam2)]
+                            {
                                 if let Some((lbl, frame)) = opt {
                                     let encoded = match format {
                                         PhotoFormat::Jpg => encode_frame_jpeg(&frame, 92),
@@ -828,12 +775,7 @@ impl MediaRecorder {
                                 ));
                             }
                         }
-                        MediaCommand::StartVideo {
-                            videos_dir,
-                            session_tag,
-                            format,
-                            target,
-                        } => {
+                        MediaCommand::StartVideo { videos_dir, session_tag, format, target } => {
                             if let Some(prev) = active.take() {
                                 close_session(prev, false);
                             }
@@ -861,11 +803,7 @@ impl MediaRecorder {
                             let Ok(jpeg) = encode_frame_jpeg(&frame, 82) else {
                                 continue;
                             };
-                            let slot = if cam_idx == 0 {
-                                &mut sess.cam1
-                            } else {
-                                &mut sess.cam2
-                            };
+                            let slot = if cam_idx == 0 { &mut sess.cam1 } else { &mut sess.cam2 };
                             if let Some(ref existing) = slot {
                                 if let Some((w, h)) = existing.dimensions() {
                                     if w != frame.width || h != frame.height {
@@ -878,15 +816,9 @@ impl MediaRecorder {
                             }
                             if slot.is_none() {
                                 let cam_name = if cam_idx == 0 { "cam1" } else { "cam2" };
-                                let stem = sess
-                                    .videos_dir
-                                    .join(format!("rec_{}_{cam_name}", sess.session_tag));
-                                match ActiveStreamSink::open(
-                                    &stem,
-                                    frame.width,
-                                    frame.height,
-                                    sess.format,
-                                ) {
+                                let stem =
+                                    sess.videos_dir.join(format!("rec_{}_{cam_name}", sess.session_tag));
+                                match ActiveStreamSink::open(&stem, frame.width, frame.height, sess.format) {
                                     Ok((sink, _path, fallback)) => {
                                         if fallback && !sess.fell_back_avi {
                                             sess.fell_back_avi = true;
@@ -925,11 +857,7 @@ impl MediaRecorder {
             })
             .ok();
 
-        Self {
-            tx,
-            status_note,
-            worker,
-        }
+        Self { tx, status_note, worker }
     }
 
     pub fn save_snapshot(
@@ -941,14 +869,7 @@ impl MediaRecorder {
         cam2: Option<(String, Arc<LiveFrame>)>,
         meta: serde_json::Value,
     ) {
-        let _ = self.tx.try_send(MediaCommand::SaveSnap {
-            snap_dir,
-            tag,
-            format,
-            cam1,
-            cam2,
-            meta,
-        });
+        let _ = self.tx.try_send(MediaCommand::SaveSnap { snap_dir, tag, format, cam1, cam2, meta });
     }
 
     pub fn start_video(
@@ -958,18 +879,11 @@ impl MediaRecorder {
         format: VideoFormat,
         target: CaptureCamTarget,
     ) {
-        let _ = self.tx.try_send(MediaCommand::StartVideo {
-            videos_dir,
-            session_tag,
-            format,
-            target,
-        });
+        let _ = self.tx.try_send(MediaCommand::StartVideo { videos_dir, session_tag, format, target });
     }
 
     pub fn push_video_frame(&self, cam_idx: u8, frame: Arc<LiveFrame>) {
-        let _ = self
-            .tx
-            .try_send(MediaCommand::PushVideoFrame { cam_idx, frame });
+        let _ = self.tx.try_send(MediaCommand::PushVideoFrame { cam_idx, frame });
     }
 
     pub fn stop_video(&self) {
@@ -1025,8 +939,7 @@ pub struct FlightRecorder {
 
 impl FlightRecorder {
     pub fn spawn(output_jsonl: PathBuf) -> Self {
-        let (tx, mut rx): (Producer<BookmarkRecord>, Consumer<BookmarkRecord>) =
-            RingBuffer::new(256);
+        let (tx, mut rx): (Producer<BookmarkRecord>, Consumer<BookmarkRecord>) = RingBuffer::new(256);
         let stop = Arc::new(AtomicBool::new(false));
         let stop_w = Arc::clone(&stop);
         let worker = thread::Builder::new()
@@ -1035,11 +948,7 @@ impl FlightRecorder {
                 if let Some(parent) = output_jsonl.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
-                let mut file = OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&output_jsonl)
-                    .ok();
+                let mut file = OpenOptions::new().create(true).append(true).open(&output_jsonl).ok();
                 loop {
                     let mut wrote = false;
                     while let Ok(rec) = rx.pop() {
@@ -1128,12 +1037,7 @@ mod tests {
         for _ in 0..(w * h) {
             rgba.extend_from_slice(&[r, g, b, 255]);
         }
-        Arc::new(LiveFrame {
-            width: w,
-            height: h,
-            rgba,
-            seq,
-        })
+        Arc::new(LiveFrame { width: w, height: h, rgba, seq })
     }
 
     #[test]
@@ -1222,28 +1126,19 @@ mod tests {
 
         // CH7 <= 1500 -> stays off
         rc[6] = 1050;
-        assert_eq!(
-            logger.step(AtmoLogMode::RcCh7, &rc, true, &tmp, &sample),
-            None
-        );
+        assert_eq!(logger.step(AtmoLogMode::RcCh7, &rc, true, &tmp, &sample), None);
         assert!(!logger.active);
         assert_eq!(logger.rows_written, 0);
 
         // CH7 > 1500 -> transitions ON (session 1) and writes row
         rc[6] = 1950;
-        assert_eq!(
-            logger.step(AtmoLogMode::RcCh7, &rc, true, &tmp, &sample),
-            Some(true)
-        );
+        assert_eq!(logger.step(AtmoLogMode::RcCh7, &rc, true, &tmp, &sample), Some(true));
         assert!(logger.active);
         assert_eq!(logger.session_id, 1);
         assert_eq!(logger.rows_written, 1);
 
         // Immediate call (<480 ms) throttled at 2 Hz
-        assert_eq!(
-            logger.step(AtmoLogMode::RcCh7, &rc, true, &tmp, &sample),
-            None
-        );
+        assert_eq!(logger.step(AtmoLogMode::RcCh7, &rc, true, &tmp, &sample), None);
         assert_eq!(logger.rows_written, 1);
 
         // Backdate last_write_at by 520 ms -> logs second 2 Hz row
@@ -1253,10 +1148,7 @@ mod tests {
 
         // CH7 <= 1500 -> transitions OFF cleanly
         rc[6] = 1100;
-        assert_eq!(
-            logger.step(AtmoLogMode::RcCh7, &rc, true, &tmp, &sample),
-            Some(false)
-        );
+        assert_eq!(logger.step(AtmoLogMode::RcCh7, &rc, true, &tmp, &sample), Some(false));
         assert!(!logger.active);
 
         let csv_path = logger.current_csv_path.clone().unwrap();

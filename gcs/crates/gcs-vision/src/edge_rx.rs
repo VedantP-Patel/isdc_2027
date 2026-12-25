@@ -4,8 +4,7 @@
 
 use crate::LiveFrame;
 use gcs_protocol::{
-    CamModeOption, DetectionBox, DetectionBoxSet, RemoteCamCaps, VideoChunkHeader,
-    VIDEO_CHUNK_HEADER_LEN,
+    CamModeOption, DetectionBox, DetectionBoxSet, RemoteCamCaps, VideoChunkHeader, VIDEO_CHUNK_HEADER_LEN,
 };
 use serde::Deserialize;
 use std::borrow::Cow;
@@ -50,17 +49,10 @@ const ANNEX_K_DHT: [u8; 420] = [
 
 /// Inject Annex K Huffman tables when a hardware UVC MJPG frame omits `0xFFC4`.
 pub fn ensure_jpeg_dht(raw: &[u8]) -> Cow<'_, [u8]> {
-    if raw.len() < 8
-        || raw[0] != 0xFF
-        || raw[1] != 0xD8
-        || raw.windows(2).any(|w| w == [0xFF, 0xC4])
-    {
+    if raw.len() < 8 || raw[0] != 0xFF || raw[1] != 0xD8 || raw.windows(2).any(|w| w == [0xFF, 0xC4]) {
         return Cow::Borrowed(raw);
     }
-    let split = raw
-        .windows(2)
-        .position(|w| w == [0xFF, 0xC0] || w == [0xFF, 0xDA])
-        .unwrap_or(2);
+    let split = raw.windows(2).position(|w| w == [0xFF, 0xC0] || w == [0xFF, 0xDA]).unwrap_or(2);
     let mut out = Vec::with_capacity(raw.len() + ANNEX_K_DHT.len());
     out.extend_from_slice(&raw[..split]);
     out.extend_from_slice(&ANNEX_K_DHT);
@@ -102,11 +94,7 @@ pub fn parse_cam_caps_json(pkt: &[u8]) -> Option<RemoteCamCaps> {
         .unwrap_or_default()
         .into_iter()
         .filter(|m| m[0] >= 160.0 && m[1] >= 120.0)
-        .map(|m| CamModeOption {
-            width: m[0] as u32,
-            height: m[1] as u32,
-            max_fps: m[2].max(1.0),
-        })
+        .map(|m| CamModeOption { width: m[0] as u32, height: m[1] as u32, max_fps: m[2].max(1.0) })
         .collect();
     Some(RemoteCamCaps {
         cam_id: w.cam_id.unwrap_or(0),
@@ -328,8 +316,7 @@ impl EdgeRpiLink {
                                     let maybe_jpeg: Option<Vec<u8>> =
                                         if VideoChunkHeader::parse(pkt).is_some() {
                                             assembler.ingest(pkt)
-                                        } else if pkt.len() > 16 && pkt[0] == 0xFF && pkt[1] == 0xD8
-                                        {
+                                        } else if pkt.len() > 16 && pkt[0] == 0xFF && pkt[1] == 0xD8 {
                                             Some(pkt.to_vec())
                                         } else {
                                             None
@@ -390,11 +377,7 @@ impl EdgeRpiLink {
 
     pub fn set_rf_mode(&mut self, mode_b: bool) {
         self.mode_b_active = mode_b;
-        let cmd = if mode_b {
-            b"ISDC_EDGE_MODE_B" as &[u8]
-        } else {
-            b"ISDC_EDGE_MODE_A" as &[u8]
-        };
+        let cmd = if mode_b { b"ISDC_EDGE_MODE_B" as &[u8] } else { b"ISDC_EDGE_MODE_A" as &[u8] };
         if let (Some(ref s), Ok(peer_guard)) = (&self.ctrl_sock, self.last_peer.lock()) {
             if let Some(peer) = *peer_guard {
                 let _ = s.send_to(cmd, peer);
@@ -410,18 +393,8 @@ mod tests {
     #[test]
     fn reassembles_out_of_order_chunks() {
         let mut asm = ChunkAssembler::default();
-        let h0 = VideoChunkHeader {
-            frame_seq: 42,
-            chunk_idx: 0,
-            total_chunks: 2,
-        }
-        .encode();
-        let h1 = VideoChunkHeader {
-            frame_seq: 42,
-            chunk_idx: 1,
-            total_chunks: 2,
-        }
-        .encode();
+        let h0 = VideoChunkHeader { frame_seq: 42, chunk_idx: 0, total_chunks: 2 }.encode();
+        let h1 = VideoChunkHeader { frame_seq: 42, chunk_idx: 1, total_chunks: 2 }.encode();
         let mut p1 = h1.to_vec();
         p1.extend_from_slice(b"WORLD");
         let mut p0 = h0.to_vec();
@@ -435,23 +408,13 @@ mod tests {
     #[test]
     fn recovers_when_sender_restarts_from_seq_1() {
         let mut asm = ChunkAssembler::default();
-        let old = VideoChunkHeader {
-            frame_seq: 420,
-            chunk_idx: 0,
-            total_chunks: 1,
-        }
-        .encode();
+        let old = VideoChunkHeader { frame_seq: 420, chunk_idx: 0, total_chunks: 1 }.encode();
         let mut p_old = old.to_vec();
         p_old.extend_from_slice(b"OLD");
         assert_eq!(asm.ingest(&p_old).unwrap(), b"OLD");
 
         // Simulated Gazebo / Pi bridge restart sends frame_seq=1 immediately
-        let new1 = VideoChunkHeader {
-            frame_seq: 1,
-            chunk_idx: 0,
-            total_chunks: 1,
-        }
-        .encode();
+        let new1 = VideoChunkHeader { frame_seq: 1, chunk_idx: 0, total_chunks: 1 }.encode();
         let mut p_new = new1.to_vec();
         p_new.extend_from_slice(b"NEW");
         assert_eq!(asm.ingest(&p_new).unwrap(), b"NEW");

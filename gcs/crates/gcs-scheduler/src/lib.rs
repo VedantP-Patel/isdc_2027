@@ -17,11 +17,7 @@ pub struct SystemPowerState {
 
 impl Default for SystemPowerState {
     fn default() -> Self {
-        Self {
-            ac_power: true,
-            battery_pct: 100,
-            battery_saver: false,
-        }
+        Self { ac_power: true, battery_pct: 100, battery_saver: false }
     }
 }
 
@@ -35,11 +31,7 @@ pub fn query_system_power() -> SystemPowerState {
         if ok != 0 {
             return SystemPowerState {
                 ac_power: status.ACLineStatus == 1,
-                battery_pct: if status.BatteryLifePercent <= 100 {
-                    status.BatteryLifePercent
-                } else {
-                    100
-                },
+                battery_pct: if status.BatteryLifePercent <= 100 { status.BatteryLifePercent } else { 100 },
                 battery_saver: status.SystemStatusFlag == 1,
             };
         }
@@ -51,9 +43,7 @@ pub fn query_system_power() -> SystemPowerState {
 pub fn query_display_refresh_hz() -> u16 {
     #[cfg(windows)]
     {
-        use windows_sys::Win32::Graphics::Gdi::{
-            EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS,
-        };
+        use windows_sys::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
         let mut dm: DEVMODEW = unsafe { core::mem::zeroed() };
         dm.dmSize = core::mem::size_of::<DEVMODEW>() as u16;
         let ok = unsafe { EnumDisplaySettingsW(core::ptr::null(), ENUM_CURRENT_SETTINGS, &mut dm) };
@@ -206,10 +196,7 @@ pub fn compute_assignments(nodes: &[NodeCapabilityBeacon], local_node_id: u64) -
     let node_count = sorted.len().max(1);
     let local_role = if node_count == 1 {
         MeshTopologyRole::SoloUnified
-    } else if sorted
-        .iter()
-        .any(|n| n.node_id == local_node_id && n.is_pilot_pinned)
-    {
+    } else if sorted.iter().any(|n| n.node_id == local_node_id && n.is_pilot_pinned) {
         MeshTopologyRole::PilotPrimary
     } else if task_owners.get(&WorkloadTask::Cam2NadirAiAndReticle) == Some(&local_node_id) {
         MeshTopologyRole::CoPilotInspection
@@ -217,11 +204,7 @@ pub fn compute_assignments(nodes: &[NodeCapabilityBeacon], local_node_id: u64) -
         MeshTopologyRole::SquadronDiagnostics
     };
 
-    AssignmentTable {
-        node_count,
-        task_owners,
-        local_role,
-    }
+    AssignmentTable { node_count, task_owners, local_role }
 }
 
 #[cfg(test)]
@@ -268,25 +251,12 @@ mod tests {
         let table_n2 = compute_assignments(&[pilot.clone(), copilot], 1);
         assert_eq!(table_n2.node_count, 2);
         assert_eq!(table_n2.task_owners.get(&WorkloadTask::HudRender), Some(&1));
-        assert_eq!(
-            table_n2
-                .task_owners
-                .get(&WorkloadTask::Cam2NadirAiAndReticle),
-            Some(&2)
-        );
-        assert_eq!(
-            table_n2.task_owners.get(&WorkloadTask::TerrainMap3D),
-            Some(&2)
-        );
+        assert_eq!(table_n2.task_owners.get(&WorkloadTask::Cam2NadirAiAndReticle), Some(&2));
+        assert_eq!(table_n2.task_owners.get(&WorkloadTask::TerrainMap3D), Some(&2));
 
         // Simulate hot-leave of node 2 -> node 1 absorbs immediately
         let table_fallback = compute_assignments(&[pilot], 1);
-        assert_eq!(
-            table_fallback
-                .task_owners
-                .get(&WorkloadTask::Cam2NadirAiAndReticle),
-            Some(&1)
-        );
+        assert_eq!(table_fallback.task_owners.get(&WorkloadTask::Cam2NadirAiAndReticle), Some(&1));
     }
 
     #[test]
