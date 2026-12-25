@@ -72,8 +72,9 @@ jobs:
           rm -rf /var/lib/apt/lists/*
 
       - name: Build & Test ROS 2 Packages
+        shell: bash
         run: |
-          source /opt/ros/jazzy/setup.bash
+          . /opt/ros/jazzy/setup.bash
           cd ros2_ws
           colcon build --packages-select drone_interfaces mars_autonomy
           colcon test --packages-select mars_autonomy

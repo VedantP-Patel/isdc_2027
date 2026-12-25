@@ -7,6 +7,8 @@ pub use app_runner::{desktop_main, run_gui_app, Cli, CliPowerProfile};
 #[cfg(target_os = "android")]
 #[no_mangle]
 pub extern "Rust" fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    use winit::platform::android::EventLoopBuilderExtAndroid;
+
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info));
     log::info!("Starting ISDC 2027 Tactical GCS v{} on Android", env!("CARGO_PKG_VERSION"));
 
@@ -25,7 +27,9 @@ pub extern "Rust" fn android_main(app: winit::platform::android::activity::Andro
             desired_maximum_frame_latency: Some(1),
             ..Default::default()
         },
-        android_app: Some(app),
+        event_loop_builder: Some(Box::new(move |builder| {
+            builder.with_android_app(app);
+        })),
         ..Default::default()
     };
 
