@@ -171,7 +171,7 @@ jobs:
   build-macos-gcs:
     name: Build macOS arm64 GCS (Apple Silicon)
     needs: [verify-gcs, verify-ros2]
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -214,13 +214,22 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
-
-      - name: Install Android NDK 26 & SDK 34
+      - name: Locate or Install Android NDK 26 & SDK 34
         run: |
-          printf 'y\ny\ny\ny\ny\ny\ny\ny\ny\ny\n' | sdkmanager --licenses >/dev/null || true
-          sdkmanager "ndk;26.3.11579264" "platforms;android-34" "build-tools;34.0.0"
-          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/26.3.11579264" >> "$GITHUB_ENV"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDK_ROOT="$HOME/android-sdk"
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            curl -fsSL -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q /tmp/cmdline-tools.zip -d "$SDK_ROOT/cmdline-tools"
+            mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+          fi
+          SDKMGR="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          printf 'y\ny\ny\ny\ny\ny\ny\ny\ny\ny\n' | "$SDKMGR" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMGR" --sdk_root="$SDK_ROOT" "ndk;26.3.11579264" "platforms;android-34" "build-tools;34.0.0"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/26.3.11579264" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -276,7 +285,7 @@ jobs:
           tar -C dist -czf "release_out/isdc-2027-${TAG}-rpi-companion.tar.gz" "isdc-2027-${TAG}-rpi-companion"
 
       - name: Install PlatformIO & Esptool
-        run: python3 -m pip install --upgrade platformio esptool
+        run: python3 -m pip install --upgrade platformio "esptool>=4.7,<5"
 
       - name: Compile Pre-Built ESP32 & ESP32-S3 Firmware Binaries
         run: |

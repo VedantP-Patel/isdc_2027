@@ -18,8 +18,6 @@
 static constexpr int PIN_KILL_SWITCH = 4;  // Active-LOW physical E-stop switch (INPUT_PULLUP)
 static constexpr uint16_t UDP_KILL_PORT = 14555;
 static constexpr unsigned long ACK_STALE_MS = 1200;
-
-static constexpr unsigned long LORA_ACK_WAIT_MS = 80;
 static constexpr int REARM_BURST_FRAMES = 5;
 
 enum RadioKind { RADIO_NONE = 0, RADIO_SX1278_433 = 1, RADIO_SX1262_865 = 2 };
@@ -197,7 +195,7 @@ static void transmit_and_poll_ack(uint8_t cmd) {
     if (g_radio_kind == RADIO_SX1262_865 && g_sx1262 != nullptr) {
         g_sx1262->transmit(cipher, sizeof(cipher));
         uint8_t rx_buf[16]{};
-        if (g_sx1262->receive(rx_buf, sizeof(rx_buf), LORA_ACK_WAIT_MS) == RADIOLIB_ERR_NONE) {
+        if (g_sx1262->receive(rx_buf, sizeof(rx_buf)) == RADIOLIB_ERR_NONE) {
             KillFrame ack{};
             aes_decrypt(rx_buf, ack);
             if (ack.ack_flag == 0xAA && ack.boot_epoch == g_boot_epoch && ack.seq_nonce == pkt.seq_nonce) {
@@ -211,7 +209,7 @@ static void transmit_and_poll_ack(uint8_t cmd) {
     } else if (g_radio_kind == RADIO_SX1278_433 && g_sx1278 != nullptr) {
         g_sx1278->transmit(cipher, sizeof(cipher));
         uint8_t rx_buf[16]{};
-        if (g_sx1278->receive(rx_buf, sizeof(rx_buf), LORA_ACK_WAIT_MS) == RADIOLIB_ERR_NONE) {
+        if (g_sx1278->receive(rx_buf, sizeof(rx_buf)) == RADIOLIB_ERR_NONE) {
             KillFrame ack{};
             aes_decrypt(rx_buf, ack);
             if (ack.ack_flag == 0xAA && ack.boot_epoch == g_boot_epoch && ack.seq_nonce == pkt.seq_nonce) {

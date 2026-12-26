@@ -7,4 +7,5 @@ pymavlink>=2.4.41
 pyserial>=3.5
 numpy>=1.24.0
 opencv-python-headless>=4.8.0
-esptool>=4.7.0
+# esptool>=4.7,<5 keeps classic write_flash / merge_bin CLI across platforms
+esptool>=4.7,<5

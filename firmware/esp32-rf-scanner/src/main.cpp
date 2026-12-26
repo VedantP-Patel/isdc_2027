@@ -88,7 +88,7 @@ static void probe_frequency(float freq_mhz, float bw_khz, uint8_t sf, uint8_t sy
     const int16_t cad = radio.scanChannel();
     if (cad == RADIOLIB_LORA_DETECTED) {
         uint8_t rx_buf[64]{};
-        const int16_t rx_st = radio.receive(rx_buf, sizeof(rx_buf), 38);
+        const int16_t rx_st = radio.receive(rx_buf, sizeof(rx_buf));
         const float pkt_rssi = (rx_st == RADIOLIB_ERR_NONE) ? radio.getRSSI() : noise_rssi;
         const float pkt_snr = (rx_st == RADIOLIB_ERR_NONE) ? radio.getSNR() : -10.0f;
         const size_t plen = (rx_st == RADIOLIB_ERR_NONE) ? radio.getPacketLength() : 0;
