@@ -3,6 +3,7 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export ISDC_REPO_DIR="$REPO_DIR"
 ENV_FILE="/etc/isdc/companion.env"
 if [ -f "$ENV_FILE" ]; then
   # shellcheck source=/dev/null
@@ -22,6 +23,15 @@ GCS_HOST="${GCS_HOST:-auto}"
 for ctrl in /sys/bus/usb/devices/*/power/control; do
   if [ -w "$ctrl" ]; then
     echo "on" > "$ctrl" 2>/dev/null || true
+  fi
+done
+
+# Prefer bundled companion venv (--system-site-packages) so systemd sees pymavlink/pyserial/PyYAML/spidev
+PY_BIN="$(command -v python3)"
+for cand in "$REPO_DIR/.venv/bin/python3" "${HOME:-/home/pi}/.isdc_venv/bin/python3"; do
+  if [ -x "$cand" ]; then
+    PY_BIN="$cand"
+    break
   fi
 done
 
@@ -54,8 +64,8 @@ if [ "$ISDC_MODE" != "standalone_cam" ] && [ -n "$ROS_SETUP" ] && [ -f "$WS_SETU
     "gcs_host:=$GCS_HOST"
 fi
 
-echo "[ISDC-COMPANION] Starting zero-dependency RPi 5 camera streamer (role=$SINGLE_CAMERA_ROLE ${CAM_W}x${CAM_H}@${CAM_FPS}fps)"
-exec python3 "$REPO_DIR/scripts/rpi5_cam_stream.py" \
+echo "[ISDC-COMPANION] Starting RPi 5 camera + kill + telemetry streamer ($PY_BIN, role=$SINGLE_CAMERA_ROLE ${CAM_W}x${CAM_H}@${CAM_FPS}fps)"
+exec "$PY_BIN" "$REPO_DIR/scripts/rpi5_cam_stream.py" \
   --role "$SINGLE_CAMERA_ROLE" \
   --width "$CAM_W" \
   --height "$CAM_H" \

@@ -62,7 +62,7 @@ public:
     odom_timeout_sec_ = std::clamp(this->declare_parameter("odom_timeout_sec", 0.45), 0.15, 3.0);
     vision_timeout_sec_ = std::clamp(this->declare_parameter("vision_timeout_sec", 3.0), 0.5, 10.0);
     use_mavros_servo_ = this->declare_parameter("use_mavros_servo", false);
-    servo_channel_ = static_cast<float>(this->declare_parameter("servo_channel", 9.0));
+    servo_channel_ = static_cast<float>(this->declare_parameter("servo_channel", 5.0));
     servo_open_pwm_ = static_cast<float>(this->declare_parameter("servo_open_pwm", 1900.0));
     cfg.center_tol_m = std::clamp(this->declare_parameter("center_tol_m", 0.30), 0.10, 0.80);
     cfg.drop_center_tol_m = std::clamp(this->declare_parameter("drop_center_tol_m", 0.06), 0.03, 0.20);
@@ -445,7 +445,7 @@ private:
   rclcpp::Time last_odom_rx_{0, 0, RCL_ROS_TIME};
   rclcpp::Time last_perception_rx_{0, 0, RCL_ROS_TIME};
   bool use_mavros_servo_ = false;
-  float servo_channel_ = 9.0F;
+  float servo_channel_ = 5.0F;
   float servo_open_pwm_ = 1900.0F;
   double steer_bias_ = 0.0;
   bool has_odom_ = false;

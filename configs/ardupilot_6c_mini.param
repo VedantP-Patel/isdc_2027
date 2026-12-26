@@ -24,21 +24,28 @@ SR1_POSITION,3
 SR1_RC_CHAN,2
 SR1_RAW_SENS,2
 
-# Companion Computer Link on TELEM2 (SERIAL2 / Pi UART5 @ 57600 baud)
+# Companion Computer Link on TELEM2 (SERIAL2 / Pi UART0 @ 115200 baud)
 SERIAL2_PROTOCOL,2
-SERIAL2_BAUD,57
+SERIAL2_BAUD,115
 SERIAL2_OPTIONS,0
 SR2_EXT_STAT,2
-SR2_EXTRA1,10
-SR2_EXTRA2,10
+SR2_EXTRA1,5
+SR2_EXTRA2,5
 SR2_EXTRA3,2
 SR2_POSITION,5
 SR2_RC_CHAN,5
 SR2_RAW_SENS,2
+MAV2_EXT_STAT,2
+MAV2_EXTRA1,5
+MAV2_EXTRA2,5
+MAV2_EXTRA3,2
+MAV2_POSITION,5
+MAV2_RC_CHAN,5
+MAV2_RAW_SENS,2
 
-# Optional Backup Telemetry / SiK Port on TELEM3 (SERIAL3)
-SERIAL3_PROTOCOL,2
-SERIAL3_BAUD,57
+# GPS1 Port on SERIAL3 (matches Pixhawk 6C Mini GPS1 @ 230400 baud from best.param)
+SERIAL3_PROTOCOL,5
+SERIAL3_BAUD,230
 SERIAL3_OPTIONS,0
 
 # Hard 25 ft (7.62 m) Competition DQ Altitude Fence (23.6 ft safety cap = 7.2 m)
@@ -54,6 +61,12 @@ EK3_SRC1_VELXY,3
 EK3_SRC1_POSZ,1
 GPS1_TYPE,1
 
+# Safe Autonomous Speeds & Loiter Options (from proven best.param)
+LOIT_OPTIONS,1
+WP_SPD,1
+WP_SPD_DN,1
+WP_SPD_UP,1
+
 # Multicopter EKF3 Wind Estimation (body + rotor momentum drag; default 0 disables WIND msg #168)
 # Starter values for ~1.5-2.0 kg ISDC quad; tune EK3_DRAG_BCOEF_X/Y (mass/area) & EK3_DRAG_MCOEF in CFG
 EK3_DRAG_BCOEF_X,18.0
@@ -61,20 +74,20 @@ EK3_DRAG_BCOEF_Y,18.0
 EK3_DRAG_MCOEF,0.18
 BARO1_WCF_ENABLE,1
 
-# Flight Modes (CH6 3-pos: STABILIZE -> ALT_HOLD -> LOITER; LAND removed from accidental edge flips)
+# Flight Modes (CH6 preserved untouched per pilot RC setup: 0=STABILIZE, 5=LOITER, 9=LAND)
 FLTMODE_CH,6
 FLTMODE1,0
 FLTMODE2,0
 FLTMODE3,0
-FLTMODE4,2
+FLTMODE4,5
 FLTMODE5,0
-FLTMODE6,5
+FLTMODE6,9
 
 # AUX Channels: CH7 = 2 Hz BME280 CSV logging toggle; CH8 = Arm/Disarm (153)
 RC7_OPTION,0
 RC8_OPTION,153
 
-# Harmonic Notch Filter (throttle-based) + Full-IMU Batch FFT Logging + Thrust Linearization
+# Harmonic Notch Filter (throttle-based) + Full-IMU Batch FFT Logging + Proven Thrust Linearization (best.param)
 INS_GYRO_FILTER,20
 INS_ACCEL_FILTER,20
 INS_HNTCH_ENABLE,1
@@ -86,13 +99,14 @@ INS_HNTCH_ATT,40
 INS_HNTCH_HMNCS,3
 INS_LOG_BAT_MASK,7
 INS_LOG_BAT_OPT,4
-MOT_THST_EXPO,0.55
+MOT_THST_EXPO,0.65
 ATC_THR_MIX_MAN,0.5
 MOT_YAW_HEADROOM,250
 
-# Dual-Compass Redundancy (External Primary #1 + Internal Backup #2; calibrate both cleanly outdoors)
+# Dual-Compass Redundancy (External Primary #1 + Internal Backup #2; disable unused 3rd compass)
 COMPASS_USE,1
 COMPASS_USE2,1
+COMPASS_USE3,0
 COMPASS_EXTERNAL,1
 COMPASS_EXTERN2,0
 COMPASS_ORIENT,6
@@ -100,6 +114,7 @@ COMPASS_ORIENT2,0
 EK3_MAG_CAL,3
 
 # Battery Failsafe Bypass (no voltage sense wire wired to FC; monitor pack externally pre-flight)
+BATT_MONITOR,0
 BATT_LOW_VOLT,0
 BATT_CRT_VOLT,0
 BATT_FS_LOW_ACT,0
@@ -107,7 +122,11 @@ BATT_FS_CRT_ACT,0
 MOT_BAT_VOLT_MAX,0
 MOT_BAT_VOLT_MIN,0
 
-# AA-Battery Gripper Servo on AUX1 / SERVO9 (RC pass-through + MAV_CMD_DO_SET_SERVO in GUIDED)
+# Payload Gripper Servo on MAIN OUT 5 driven by RC Channel 5 (RCIN5 = 55; AUX1 SERVO9 disabled)
+SERVO5_FUNCTION,55
+SERVO5_MIN,1100
+SERVO5_MAX,1900
+SERVO5_TRIM,1500
 SERVO9_FUNCTION,0
 SERVO9_MIN,1000
 SERVO9_MAX,2000

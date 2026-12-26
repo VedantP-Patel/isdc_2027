@@ -1,0 +1,5 @@
+# Lightweight Raspberry Pi Companion Python dependencies (used inside .venv with --system-site-packages)
+pymavlink>=2.4.41
+pyserial>=3.5
+PyYAML>=6.0
+spidev>=3.6

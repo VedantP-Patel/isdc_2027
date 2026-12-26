@@ -21,11 +21,11 @@ Hardware-first, stage-by-stage ROS 2 + Rust WGPU Ground Control Station + ESP32 
 ### Option A — Prebuilt GitHub Releases (Recommended — Zero Build Tools Needed)
 Download the matching archive directly from the [GitHub Releases](https://github.com/VedantP-Patel/isdc_2027/releases) page:
 
-- **Windows 10/11 (`isdc-2027-vX.Y.Z-gcs-windows-x64.zip`)**: Static CRT build (no VC++ Redistributable required). Extract anywhere and double-click **`Launch_ISDC_2027_GCS.bat`** (or **`Launch_ISDC_2027_GCS_SafeMode_OpenGL.bat`** on older GPUs). Run **`Setup_Windows_GCS_Prereqs.ps1`** as Administrator once to allow UDP `:14550`, `:5600`, `:5601` through Windows Firewall.
+- **Windows 10/11 (`isdc-2027-vX.Y.Z-gcs-windows-x64.zip`)**: Static CRT build (no VC++ Redistributable required). Extract anywhere and double-click **`Launch_ISDC_2027_GCS.bat`** (or **`Launch_ISDC_2027_GCS_SafeMode_OpenGL.bat`** on older GPUs). Run **`Setup_Windows_GCS_Prereqs.ps1`** as Administrator once to allow UDP `:14550`, `:5600`, `:5601` through Windows Firewall, or **`Deploy_To_RPi.ps1`** to 1-click update your Raspberry Pi.
 - **Android Phone/Tablet (`isdc-2027-vX.Y.Z-gcs-android-arm64.apk`)**: 100% standalone native WGPU GCS APK. Connect your phone/tablet directly via **USB-C OTG** to any telemetry radio (SiK **433 / 868 / 915 MHz**, CP210x, FTDI, CH340), Pixhawk USB-C, or Spotter ESP32, plus direct Wi-Fi Cam1/Cam2 feeds.
-- **Ubuntu 22.04 / 24.04 / Linux x64 (`isdc-2027-vX.Y.Z-gcs-linux-x64.tar.gz`)**: Extract, run `./install_linux_deps.sh` once, then launch with `./launch_isdc_gcs.sh`.
+- **Ubuntu 22.04 / 24.04 / Linux x64 (`isdc-2027-vX.Y.Z-gcs-linux-x64.tar.gz`)** & **Raspberry Pi / Linux ARM64 (`isdc-2027-vX.Y.Z-gcs-linux-arm64.tar.gz`)**: Extract, run `./install_linux_deps.sh` once, then launch with `./launch_isdc_gcs.sh`.
 - **macOS Apple Silicon (`isdc-2027-vX.Y.Z-gcs-macos-arm64.tar.gz`)**: Extract and launch with `./launch_isdc_gcs_mac.sh` (clears Gatekeeper quarantine automatically).
-- **Raspberry Pi 4B / Pi 5 Companion (`isdc-2027-vX.Y.Z-rpi-companion.tar.gz`)**: Extract on the Pi and run `./setup_companion.sh`.
+- **Raspberry Pi 4B / Pi 5 Companion (`isdc-2027-vX.Y.Z-rpi-companion.tar.gz` or `.deb`)**: Pre-bundled with `gcs/exporter/` and offline ARM64 Python wheels. Extract on the Pi and run `./setup_companion.sh` (supports `--usb-gadget`), or push from your laptop using `Deploy_To_RPi.ps1` / `deploy_to_rpi.sh`. Self-update anytime via `./check_for_updates.sh --apply`.
 - **ESP32 / ESP32-S3 LoRa Firmware (`isdc-2027-vX.Y.Z-esp32-firmware.zip`)**: Pre-built `.bin` images + `Flash_ESP32.ps1` / `flash_esp32.sh`.
 
 #### Versioning & Safe Updates

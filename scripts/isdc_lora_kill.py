@@ -499,9 +499,9 @@ class RpiPixhawkUartBridge:
                 return
             self.last_scan = now
             baud_map = [
+                (115200, termios.B115200),
                 (57600, termios.B57600),
                 (921600, getattr(termios, "B921600", termios.B115200)),
-                (115200, termios.B115200),
                 (230400, getattr(termios, "B230400", termios.B115200)),
                 (460800, getattr(termios, "B460800", termios.B115200)),
             ]

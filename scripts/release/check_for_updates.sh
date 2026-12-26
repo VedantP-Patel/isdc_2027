@@ -3,9 +3,13 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="${ISDC_GITHUB_REPO:-VedantP-Patel/isdc_2027}"
 APPLY=0
-if [ "${1:-}" = "--apply" ]; then
-    APPLY=1
-fi
+FORCE_COMPANION=0
+for arg in "$@"; do
+    case "$arg" in
+        --apply) APPLY=1 ;;
+        --companion) FORCE_COMPANION=1 ;;
+    esac
+done
 
 CUR="0.0.0"
 if [ -f "$HERE/VERSION" ]; then
@@ -32,16 +36,27 @@ fi
 
 echo "[UPDATE AVAILABLE] v$CUR -> v$LATEST"
 if [ "$APPLY" -ne 1 ]; then
-    echo "Re-run with --apply to download and update cleanly (preserves isdc_recordings/ and isdc_map_cache/)."
+    echo "Re-run with --apply to download and update cleanly (preserves user recordings, caches, .venv, and /etc/isdc/companion.env)."
     exit 0
 fi
 
 OS="$(uname -s)"
-case "$OS" in
-    Linux)  SUFFIX="gcs-linux-x64.tar.gz" ;;
-    Darwin) SUFFIX="gcs-macos-arm64.tar.gz" ;;
-    *)      echo "[ERROR] Unsupported OS: $OS"; exit 1 ;;
-esac
+ARCH="$(uname -m)"
+IS_COMPANION=0
+if [ "$FORCE_COMPANION" -eq 1 ] || { [ -f "$HERE/scripts/isdc_companion_entry.sh" ] && [ ! -f "$HERE/isdc-gcs" ]; } || [ -f "/etc/isdc/companion.env" ] && [ ! -f "$HERE/isdc-gcs" ]; then
+    IS_COMPANION=1
+fi
+
+if [ "$IS_COMPANION" -eq 1 ]; then
+    SUFFIX="rpi-companion.tar.gz"
+else
+    case "$OS/$ARCH" in
+        Linux/x86_64|Linux/amd64)   SUFFIX="gcs-linux-x64.tar.gz" ;;
+        Linux/aarch64|Linux/arm64)  SUFFIX="gcs-linux-arm64.tar.gz" ;;
+        Darwin/arm64|Darwin/aarch64) SUFFIX="gcs-macos-arm64.tar.gz" ;;
+        *) echo "[ERROR] Unsupported OS/Arch: $OS/$ARCH"; exit 1 ;;
+    esac
+fi
 
 URL="$(python3 - "$SUFFIX" <<< "$JSON" <<'PY'
 import json, sys
@@ -57,6 +72,7 @@ PY
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
+echo "Downloading $SUFFIX..."
 curl -fsSL -o "$TMP_DIR/pkg.tar.gz" "$URL"
 tar -xzf "$TMP_DIR/pkg.tar.gz" -C "$TMP_DIR"
 
@@ -64,9 +80,25 @@ SRC_DIR="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
 [ -n "$SRC_DIR" ] || SRC_DIR="$TMP_DIR"
 
 if command -v rsync >/dev/null 2>&1; then
-    rsync -a --exclude='isdc_recordings/' --exclude='isdc_map_cache/' --exclude='.env' "$SRC_DIR/" "$HERE/"
+    rsync -a \
+        --exclude='isdc_recordings/' --exclude='isdc_map_cache/' \
+        --exclude='evidence_out/' --exclude='.venv/' --exclude='.env' \
+        --exclude='ros2_ws/build/' --exclude='ros2_ws/install/' --exclude='ros2_ws/log/' \
+        "$SRC_DIR/" "$HERE/"
 else
-    tar -C "$SRC_DIR" --exclude='isdc_recordings' --exclude='isdc_map_cache' --exclude='.env' -cf - . | tar -C "$HERE" -xf -
+    tar -C "$SRC_DIR" \
+        --exclude='isdc_recordings' --exclude='isdc_map_cache' \
+        --exclude='evidence_out' --exclude='.venv' --exclude='.env' \
+        --exclude='ros2_ws/build' --exclude='ros2_ws/install' --exclude='ros2_ws/log' \
+        -cf - . | tar -C "$HERE" -xf -
 fi
-chmod +x "$HERE/isdc-gcs" "$HERE"/*.sh 2>/dev/null || true
-echo "[OK] Updated cleanly to v$LATEST (user recordings & map cache preserved)."
+
+chmod +x "$HERE"/*.sh "$HERE"/scripts/*.sh 2>/dev/null || true
+[ -f "$HERE/isdc-gcs" ] && chmod +x "$HERE/isdc-gcs" || true
+
+if [ "$IS_COMPANION" -eq 1 ]; then
+    echo "[INFO] Updating RPi Companion setup & restarting service..."
+    bash "$HERE/setup_companion.sh" || true
+fi
+
+echo "[OK] Updated cleanly to v$LATEST (user data, logs, and /etc/isdc/companion.env preserved)."
