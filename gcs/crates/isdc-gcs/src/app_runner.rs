@@ -217,14 +217,14 @@ fn spawn_lan_rpi_scan(
             }
             let found = Arc::new(Mutex::new(Vec::<String>::new()));
             let mut workers = Vec::new();
-            let chunk_size = (all_ips.len() / 24).max(1);
+            let chunk_size = (all_ips.len() / 8).max(1);
             for chunk in all_ips.chunks(chunk_size) {
                 let sub = chunk.to_vec();
                 let found_c = Arc::clone(&found);
                 workers.push(std::thread::spawn(move || {
                     for ip in sub {
                         let addr = SocketAddr::from((ip, 22));
-                        if TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_ok() {
+                        if TcpStream::connect_timeout(&addr, Duration::from_millis(250)).is_ok() {
                             if let Ok(mut fg) = found_c.lock() {
                                 let label = format!("{ip} [SSH:22]");
                                 if !fg.contains(&label) {
@@ -281,7 +281,8 @@ fn dispatch_cam_hellos(
         }
     };
     if rpi_discovery_host.eq_ignore_ascii_case("auto") {
-        let (bcasts, self_ips) = local_ipv4_subnets_and_bcasts();
+        let (bcasts, _self_ips) = local_ipv4_subnets_and_bcasts();
+        let _ = unicast_sweep;
         edge_front.send_hello("255.255.255.255", cam1_port);
         edge_nadir.send_hello("255.255.255.255", cam2_port);
         send_14550("255.255.255.255");
@@ -304,20 +305,6 @@ fn dispatch_cam_hellos(
             edge_front.send_hello(otg, cam1_port);
             edge_nadir.send_hello(otg, cam2_port);
             send_14550(otg);
-        }
-        // Defeat Android/iOS hotspot AP client-isolation & broadcast drops with direct unicast sweep
-        if unicast_sweep {
-            for sip in &self_ips {
-                let o = sip.octets();
-                for last in 1u8..=254 {
-                    let ip = std::net::Ipv4Addr::new(o[0], o[1], o[2], last);
-                    if &ip != sip {
-                        let ip_s = ip.to_string();
-                        edge_front.send_hello(&ip_s, cam1_port);
-                        send_14550(&ip_s);
-                    }
-                }
-            }
         }
     } else if !rpi_discovery_host.trim().is_empty() {
         edge_front.send_hello(rpi_discovery_host, cam1_port);
@@ -829,7 +816,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
             cam2_frame: None,
             rc_channels: [1500; 8],
             mavlink_packets: 0,
-            fc_params: std::collections::HashMap::new(),
+            fc_params: Arc::new(std::collections::HashMap::new()),
             fc_statustext: None,
             servo_outputs: [1500; 8],
             vibe_xyz: [0.0; 3],
@@ -837,8 +824,8 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
             ekf_pos_var: 0.0,
             ekf_vel_var: 0.0,
             ekf_compass_var: 0.0,
-            mav_msg_stats: Vec::new(),
-            telem_history: Vec::new(),
+            mav_msg_stats: Arc::new(Vec::new()),
+            telem_history: Arc::new(Vec::new()),
             edge_mode_b: false,
             wind: WindState::default(),
             baro1_press_temp: None,
@@ -855,7 +842,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
             cam2_fps: 0.0,
             active_link_label: "AUTO".to_string(),
             link_error: None,
-            detected_ports: Vec::new(),
+            detected_ports: Arc::new(Vec::new()),
             radio_health: RadioLinkHealth::default(),
             rate_profile: StreamRateProfile::AutoRate,
             udp_packets_rx: 0,
@@ -868,14 +855,14 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
             fc_logs: Vec::new(),
             log_dl_status: FcLogDownloadStatus::default(),
             mag_cal: MagCalFeedback::default(),
-            pid_history: Vec::new(),
-            fc_alerts: Vec::new(),
+            pid_history: Arc::new(Vec::new()),
+            fc_alerts: Arc::new(Vec::new()),
             rpi_temp_c: None,
             rpi_throttled: None,
             rpi_peer_ip: read_cached_rpi_ip(),
             cam1_caps: None,
             cam2_caps: None,
-            lan_candidates: Vec::new(),
+            lan_candidates: Arc::new(Vec::new()),
             lan_scan_status: None,
         }
     };
@@ -1006,8 +993,19 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
             let mut telem = NormalizedTelemetry::default();
             let mut frame_id = 0u64;
             let mut cached_mav_pkts = u64::MAX;
-            let mut cached_mav_stats = Vec::new();
-            let mut cached_telem_hist = Vec::new();
+            let mut cached_mav_stats = Arc::new(Vec::new());
+            let mut cached_telem_hist = Arc::new(Vec::new());
+            let mut cached_param_rev = u64::MAX;
+            let mut cached_param_len = usize::MAX;
+            let mut cached_fc_params = Arc::new(std::collections::HashMap::new());
+            let mut cached_alert_len = usize::MAX;
+            let mut cached_fc_alerts = Arc::new(Vec::new());
+            let mut cached_pid_len = usize::MAX;
+            let mut cached_pid_hist = Arc::new(Vec::new());
+            let mut cached_ports_len = usize::MAX;
+            let mut cached_det_ports = Arc::new(Vec::new());
+            let mut cached_lan_len = usize::MAX;
+            let mut cached_lan_cands = Arc::new(Vec::new());
             let mut c1_last_seq = 0u64;
             let mut c2_last_seq = 0u64;
             let mut c1_frames_win = 0u32;
@@ -1227,7 +1225,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                         do_sweep,
                     );
                 }
-                if last_lan_scan.elapsed() >= Duration::from_secs(10) {
+                if last_lan_scan.elapsed() >= Duration::from_secs(25) {
                     let both_offline =
                         edge_front.latest_frame.lock().ok().map(|g| g.is_none()).unwrap_or(true)
                             && edge_nadir.latest_frame.lock().ok().map(|g| g.is_none()).unwrap_or(true);
@@ -1459,13 +1457,45 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
 
                 if mav_udp.packets_rx != cached_mav_pkts {
                     cached_mav_pkts = mav_udp.packets_rx;
-                    cached_mav_stats = mav_udp.msg_stats.values().cloned().collect();
-                    cached_mav_stats.sort_by(|a, b| a.name.cmp(&b.name));
-                    cached_telem_hist = mav_udp.history.iter().copied().collect();
+                    let mut stats: Vec<_> = mav_udp.msg_stats.values().cloned().collect();
+                    stats.sort_by(|a, b| a.name.cmp(&b.name));
+                    cached_mav_stats = Arc::new(stats);
+                    cached_telem_hist = Arc::new(mav_udp.history.iter().copied().collect());
                 }
-                let mav_msg_stats = cached_mav_stats.clone();
-                let telem_history = cached_telem_hist.clone();
+                if mav_udp.param_sync_rev != cached_param_rev || mav_udp.params.len() != cached_param_len {
+                    cached_param_rev = mav_udp.param_sync_rev;
+                    cached_param_len = mav_udp.params.len();
+                    cached_fc_params = Arc::new(mav_udp.params.clone());
+                }
+                if mav_udp.fc_alert_history.len() != cached_alert_len {
+                    cached_alert_len = mav_udp.fc_alert_history.len();
+                    cached_fc_alerts = Arc::new(mav_udp.fc_alert_history.iter().cloned().collect());
+                }
+                if mav_udp.pid_history.len() != cached_pid_len {
+                    cached_pid_len = mav_udp.pid_history.len();
+                    cached_pid_hist = Arc::new(mav_udp.pid_history.iter().copied().collect());
+                }
+                if mav_udp.detected_ports.len() != cached_ports_len {
+                    cached_ports_len = mav_udp.detected_ports.len();
+                    cached_det_ports = Arc::new(mav_udp.detected_ports.clone());
+                }
+                let (lan_cands_vec, lan_scan_status) = lan_scan_results
+                    .lock()
+                    .map(|g| (g.0.clone(), g.1.clone()))
+                    .unwrap_or_else(|_| (Vec::new(), None));
+                if lan_cands_vec.len() != cached_lan_len {
+                    cached_lan_len = lan_cands_vec.len();
+                    cached_lan_cands = Arc::new(lan_cands_vec);
+                }
+                let mav_msg_stats = Arc::clone(&cached_mav_stats);
+                let telem_history = Arc::clone(&cached_telem_hist);
+                let fc_params = Arc::clone(&cached_fc_params);
+                let fc_alerts = Arc::clone(&cached_fc_alerts);
+                let pid_history = Arc::clone(&cached_pid_hist);
+                let detected_ports = Arc::clone(&cached_det_ports);
+                let lan_candidates = Arc::clone(&cached_lan_cands);
 
+                let any_cam_live = cam1_frame.is_some() || cam2_frame.is_some();
                 buf_tx.write(HudSnapshot {
                     telemetry: telem.clone(),
                     detections,
@@ -1485,7 +1515,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                     cam2_frame,
                     rc_channels: mav_udp.rc_channels,
                     mavlink_packets: mav_udp.packets_rx,
-                    fc_params: mav_udp.params.clone(),
+                    fc_params,
                     fc_statustext: mav_udp.last_statustext.clone(),
                     servo_outputs: mav_udp.servo_outputs,
                     vibe_xyz: mav_udp.vibe_xyz,
@@ -1511,7 +1541,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                     cam2_fps,
                     active_link_label: mav_udp.active_link_label.clone(),
                     link_error: mav_udp.link_error.clone(),
-                    detected_ports: mav_udp.detected_ports.clone(),
+                    detected_ports,
                     radio_health: mav_udp.radio_health,
                     rate_profile: mav_udp.rate_profile,
                     udp_packets_rx: mav_udp.udp_packets_rx,
@@ -1524,8 +1554,8 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                     fc_logs: mav_udp.fc_logs.clone(),
                     log_dl_status: mav_udp.log_dl_status.clone(),
                     mag_cal: mav_udp.mag_cal.clone(),
-                    pid_history: mav_udp.pid_history.iter().copied().collect(),
-                    fc_alerts: mav_udp.fc_alert_history.iter().cloned().collect(),
+                    pid_history,
+                    fc_alerts,
                     rpi_temp_c: mav_udp.rpi_temp_c,
                     rpi_throttled: mav_udp.rpi_throttled,
                     rpi_peer_ip: {
@@ -1546,11 +1576,12 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                     },
                     cam1_caps: edge_front.latest_caps.lock().ok().and_then(|g| g.clone()),
                     cam2_caps: edge_nadir.latest_caps.lock().ok().and_then(|g| g.clone()),
-                    lan_candidates: lan_scan_results.lock().map(|g| g.0.clone()).unwrap_or_default(),
-                    lan_scan_status: lan_scan_results.lock().ok().and_then(|g| g.1.clone()),
+                    lan_candidates,
+                    lan_scan_status,
                 });
                 frame_id += 1;
-                std::thread::sleep(Duration::from_millis(8));
+                let loop_sleep_ms = if telem.telemetry_live || any_cam_live { 16 } else { 30 };
+                std::thread::sleep(Duration::from_millis(loop_sleep_ms));
             }
         })
         .ok();

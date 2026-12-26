@@ -965,16 +965,31 @@ impl MavlinkUdpReader {
 
     fn rebuild_probe_queue(&mut self) {
         self.refresh_ports();
-        let mut q = Vec::new();
+        let mut eligible: Vec<&DetectedSerialPort> = Vec::new();
+        let mut max_bauds = 0usize;
         for p in &self.detected_ports {
+            let low_name = p.port_name.to_ascii_lowercase();
+            // Skip non-USB ports (Windows BTHENUM Bluetooth SPP enumerates as Unknown and stalls CreateFileW for seconds)
+            if p.vid.is_none() && !low_name.contains("ttyama") {
+                continue;
+            }
             if p.label.contains("Bluetooth SPP") {
                 continue;
             }
             if self.excluded_lora_ports.iter().any(|ex| ex.eq_ignore_ascii_case(&p.port_name)) {
                 continue;
             }
-            for &b in &p.candidate_bauds {
-                q.push((p.port_name.clone(), b));
+            max_bauds = max_bauds.max(p.candidate_bauds.len());
+            eligible.push(p);
+        }
+        // Tier-interleave bauds across all USB ports so silent CDC siblings (e.g. COM18 MI_02)
+        // never block MAVLink (COM19 MI_00) for multiple failed bauds on pass 1.
+        let mut q = Vec::new();
+        for tier in 0..max_bauds {
+            for p in &eligible {
+                if let Some(&b) = p.candidate_bauds.get(tier) {
+                    q.push((p.port_name.clone(), b));
+                }
             }
         }
         self.probe_queue = q;
@@ -2015,7 +2030,7 @@ impl MavlinkUdpReader {
                     return;
                 }
                 if self.serial_port.is_some() {
-                    if self.probe_started_at.elapsed() >= Duration::from_millis(850) {
+                    if self.probe_started_at.elapsed() >= Duration::from_millis(450) {
                         self.advance_probe(true);
                     }
                 } else if self.last_port_scan.elapsed() >= Duration::from_millis(1600) {

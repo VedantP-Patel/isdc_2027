@@ -676,7 +676,8 @@ impl LoraManager {
                     let lbl = if txt.is_empty() { format!("USB {:04X}:{:04X}", u.vid, u.pid) } else { txt };
                     (Some(u.vid), Some(u.pid), lbl)
                 }
-                _ => (None, None, "Serial Port".to_string()),
+                // On Windows, Bluetooth SPP (BTHENUM) COM ports enumerate as Unknown and block CreateFileW for 5+ seconds.
+                _ => continue,
             };
             // Skip known Pixhawk native USB-C bootloader/FC VIDs immediately
             if matches!(vid, Some(0x2DAE) | Some(0x1209) | Some(0x26AC) | Some(0x3162)) {

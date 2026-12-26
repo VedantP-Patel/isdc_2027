@@ -100,7 +100,7 @@ impl GcsApp {
                         }
                         if snap.param_sync_rev != self.last_param_sync_rev {
                             self.last_param_sync_rev = snap.param_sync_rev;
-                            for (k, &v) in &snap.fc_params {
+                            for (k, &v) in snap.fc_params.iter() {
                                 self.param_edit_buf.insert(k.clone(), format!("{v:.4}"));
                             }
                             for i in 0..6 {
@@ -851,7 +851,7 @@ impl GcsApp {
                                             ui.strong("Count");
                                             ui.strong("Live Decoded Fields");
                                             ui.end_row();
-                                            for st in &snap.mav_msg_stats {
+                                            for st in snap.mav_msg_stats.iter() {
                                                 ui.monospace(&st.name);
                                                 ui.monospace(format!("{}/{}", st.sys_id, st.comp_id));
                                                 ui.monospace(format!("{:.1}", st.hz));

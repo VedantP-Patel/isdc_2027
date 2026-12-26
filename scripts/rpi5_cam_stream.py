@@ -88,7 +88,7 @@ class PeerRegistry:
         self._seen: Dict[str, float] = {}
 
     def touch(self, ip: str, now: Optional[float] = None) -> bool:
-        if not ip or ip.startswith("127."):
+        if not ip or ip.startswith("127.") or ip.startswith("169.254."):
             return False
         t = now if now is not None else time.monotonic()
         is_new = ip not in self._seen

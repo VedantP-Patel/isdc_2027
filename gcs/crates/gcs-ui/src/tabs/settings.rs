@@ -123,7 +123,7 @@ impl GcsApp {
                                         .selected_text(selected_lbl)
                                         .width(190.0)
                                         .show_ui(ui, |ui| {
-                                            for p in &snap.detected_ports {
+                                            for p in snap.detected_ports.iter() {
                                                 ui.selectable_value(
                                                     &mut self.link_selected_port,
                                                     p.port_name.clone(),
@@ -219,7 +219,7 @@ impl GcsApp {
                                 if !snap.lan_candidates.is_empty() {
                                     ui.horizontal_wrapped(|ui| {
                                         ui.label("LAN Hosts:");
-                                        for ip in &snap.lan_candidates {
+                                        for ip in snap.lan_candidates.iter() {
                                             let clean_ip = ip.split_whitespace().next().unwrap_or(ip.as_str()).to_string();
                                             if ui.button(format!("Use {ip}")).clicked() {
                                                 self.link_rpi_host_buf = clean_ip.clone();

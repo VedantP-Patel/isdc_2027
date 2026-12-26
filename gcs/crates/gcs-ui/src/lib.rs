@@ -198,7 +198,7 @@ pub struct HudSnapshot {
     pub cam2_frame: Option<Arc<LiveFrame>>,
     pub rc_channels: [u16; 8],
     pub mavlink_packets: u64,
-    pub fc_params: HashMap<String, f32>,
+    pub fc_params: Arc<HashMap<String, f32>>,
     pub fc_statustext: Option<String>,
     pub servo_outputs: [u16; 8],
     pub vibe_xyz: [f32; 3],
@@ -206,8 +206,8 @@ pub struct HudSnapshot {
     pub ekf_pos_var: f32,
     pub ekf_vel_var: f32,
     pub ekf_compass_var: f32,
-    pub mav_msg_stats: Vec<MavlinkMsgStat>,
-    pub telem_history: Vec<TelemetrySample>,
+    pub mav_msg_stats: Arc<Vec<MavlinkMsgStat>>,
+    pub telem_history: Arc<Vec<TelemetrySample>>,
     pub edge_mode_b: bool,
     pub wind: WindState,
     pub baro1_press_temp: Option<(f32, f32)>,
@@ -224,7 +224,7 @@ pub struct HudSnapshot {
     pub cam2_fps: f32,
     pub active_link_label: String,
     pub link_error: Option<String>,
-    pub detected_ports: Vec<DetectedSerialPort>,
+    pub detected_ports: Arc<Vec<DetectedSerialPort>>,
     pub radio_health: RadioLinkHealth,
     pub rate_profile: StreamRateProfile,
     pub udp_packets_rx: u64,
@@ -237,14 +237,14 @@ pub struct HudSnapshot {
     pub fc_logs: Vec<FcLogEntry>,
     pub log_dl_status: FcLogDownloadStatus,
     pub mag_cal: MagCalFeedback,
-    pub pid_history: Vec<PidTuningSample>,
-    pub fc_alerts: Vec<(u8, String)>,
+    pub pid_history: Arc<Vec<PidTuningSample>>,
+    pub fc_alerts: Arc<Vec<(u8, String)>>,
     pub rpi_temp_c: Option<f32>,
     pub rpi_throttled: Option<u32>,
     pub rpi_peer_ip: Option<String>,
     pub cam1_caps: Option<RemoteCamCaps>,
     pub cam2_caps: Option<RemoteCamCaps>,
-    pub lan_candidates: Vec<String>,
+    pub lan_candidates: Arc<Vec<String>>,
     pub lan_scan_status: Option<String>,
 }
 
@@ -1014,15 +1014,20 @@ impl eframe::App for GcsApp {
             self.snap_toast = Some((msg, Instant::now()));
         }
 
-        if self.reflex_enabled && snap.local_power_profile != PowerProfile::Eco {
-            ctx.request_repaint();
+        let has_live_feed = snap.telemetry.telemetry_live
+            || snap.cam1_frame.is_some()
+            || snap.cam2_frame.is_some()
+            || self.recording;
+        let interval_ms = if snap.local_power_profile == PowerProfile::Eco {
+            33
+        } else if self.reflex_enabled && has_live_feed {
+            (1000 / snap.panel_hz.clamp(30, 120) as u64).max(8)
+        } else if has_live_feed {
+            16
         } else {
-            let interval_ms = match snap.local_power_profile {
-                PowerProfile::Eco => 33,
-                _ => (1000 / snap.panel_hz.max(30) as u64).max(6),
-            };
-            ctx.request_repaint_after(std::time::Duration::from_millis(interval_ms));
-        }
+            33
+        };
+        ctx.request_repaint_after(std::time::Duration::from_millis(interval_ms));
     }
 }
 
@@ -1080,7 +1085,7 @@ mod tests {
             cam2_frame: None,
             rc_channels: [1500; 8],
             mavlink_packets: 0,
-            fc_params: HashMap::new(),
+            fc_params: Arc::new(HashMap::new()),
             fc_statustext: None,
             servo_outputs: [1500; 8],
             vibe_xyz: [0.0; 3],
@@ -1088,8 +1093,8 @@ mod tests {
             ekf_pos_var: 0.0,
             ekf_vel_var: 0.0,
             ekf_compass_var: 0.0,
-            mav_msg_stats: Vec::new(),
-            telem_history: Vec::new(),
+            mav_msg_stats: Arc::new(Vec::new()),
+            telem_history: Arc::new(Vec::new()),
             edge_mode_b: false,
             wind: WindState::default(),
             baro1_press_temp: None,
@@ -1106,7 +1111,7 @@ mod tests {
             cam2_fps: 0.0,
             active_link_label: "AUTO".to_string(),
             link_error: Some("COM19 busy".to_string()),
-            detected_ports: Vec::new(),
+            detected_ports: Arc::new(Vec::new()),
             radio_health: RadioLinkHealth::default(),
             rate_profile: StreamRateProfile::AutoRate,
             udp_packets_rx: 0,
@@ -1119,14 +1124,14 @@ mod tests {
             fc_logs: Vec::new(),
             log_dl_status: FcLogDownloadStatus::default(),
             mag_cal: MagCalFeedback::default(),
-            pid_history: Vec::new(),
-            fc_alerts: vec![(3, "PreArm: Compass not calibrated".to_string())],
+            pid_history: Arc::new(Vec::new()),
+            fc_alerts: Arc::new(vec![(3, "PreArm: Compass not calibrated".to_string())]),
             rpi_temp_c: Some(82.5),
             rpi_throttled: Some(0x1),
             rpi_peer_ip: Some("10.32.108.97".to_string()),
             cam1_caps: None,
             cam2_caps: None,
-            lan_candidates: Vec::new(),
+            lan_candidates: Arc::new(Vec::new()),
             lan_scan_status: None,
         };
         let errs = collect_active_errors(&s, CameraViewMode::AutoHideAbsent);

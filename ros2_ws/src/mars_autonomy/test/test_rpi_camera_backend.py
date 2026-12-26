@@ -63,6 +63,7 @@ class TestRpiCameraStack(unittest.TestCase):
 
     def test_peer_ttl_and_isdc_chunking(self):
         reg = PeerRegistry(ttl_s=12.0)
+        self.assertFalse(reg.touch("169.254.44.137", now=100.0))
         reg.touch("10.32.108.18", now=100.0)
         reg.touch("10.204.84.18", now=80.0)
         self.assertEqual(reg.active(now=105.0), ["10.32.108.18"])
