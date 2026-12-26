@@ -470,6 +470,8 @@ enum ActiveReplyPath {
 pub struct MavlinkUdpReader {
     socket: Option<UdpSocket>,
     aux_udp_socket: Option<UdpSocket>,
+    udp_framer: MavlinkStreamFramer,
+    aux_udp_framer: MavlinkStreamFramer,
     serial_port: Option<SerialPortHandle>,
     serial_framer: MavlinkStreamFramer,
     tcp_stream: Option<TcpStream>,
@@ -641,6 +643,8 @@ impl MavlinkUdpReader {
         Self {
             socket,
             aux_udp_socket,
+            udp_framer: MavlinkStreamFramer::default(),
+            aux_udp_framer: MavlinkStreamFramer::default(),
             serial_port: None,
             serial_framer: MavlinkStreamFramer::default(),
             tcp_stream: None,
@@ -963,6 +967,9 @@ impl MavlinkUdpReader {
         self.refresh_ports();
         let mut q = Vec::new();
         for p in &self.detected_ports {
+            if p.label.contains("Bluetooth SPP") {
+                continue;
+            }
             if self.excluded_lora_ports.iter().any(|ex| ex.eq_ignore_ascii_case(&p.port_name)) {
                 continue;
             }
@@ -1133,21 +1140,39 @@ impl MavlinkUdpReader {
         source: ActiveReplyPath,
         telem: &mut NormalizedTelemetry,
     ) -> bool {
-        self.packets_rx += 1;
-        match source {
-            ActiveReplyPath::Udp => {
-                self.udp_packets_rx += 1;
-                self.last_udp_rx_at = Some(Instant::now());
+        let is_companion_msg = hdr.component_id == 191
+            || matches!(
+                &msg,
+                MavMessage::HEARTBEAT(hb)
+                    if matches!(
+                        hb.mavtype,
+                        MavType::MAV_TYPE_ONBOARD_CONTROLLER
+                            | MavType::MAV_TYPE_CAMERA
+                            | MavType::MAV_TYPE_GCS
+                    )
+            );
+        if is_companion_msg {
+            self.last_rpi_rx_at = Some(Instant::now());
+            if source == ActiveReplyPath::Udp && self.reply_path == ActiveReplyPath::None {
+                self.reply_path = ActiveReplyPath::Udp;
             }
-            ActiveReplyPath::Serial | ActiveReplyPath::Tcp => {
-                self.stream_packets_rx += 1;
-                self.last_stream_rx_at = Some(Instant::now());
+        } else {
+            self.packets_rx += 1;
+            match source {
+                ActiveReplyPath::Udp => {
+                    self.udp_packets_rx += 1;
+                    self.last_udp_rx_at = Some(Instant::now());
+                }
+                ActiveReplyPath::Serial | ActiveReplyPath::Tcp => {
+                    self.stream_packets_rx += 1;
+                    self.last_stream_rx_at = Some(Instant::now());
+                }
+                ActiveReplyPath::None => {}
             }
-            ActiveReplyPath::None => {}
+            self.reply_path = source;
+            self.fc_mav_version = mav_ver;
+            self.last_rx_at = Some(Instant::now());
         }
-        self.reply_path = source;
-        self.fc_mav_version = mav_ver;
-        self.last_rx_at = Some(Instant::now());
 
         if let MavMessage::RADIO_STATUS(rs) = &msg {
             self.radio_health = RadioLinkHealth {
@@ -1183,15 +1208,17 @@ impl MavlinkUdpReader {
             return false;
         }
 
-        telem.telemetry_live = true;
-        if source == ActiveReplyPath::Serial && !self.probe_locked {
-            self.probe_locked = true;
-            self.probing_serial_port = None;
-            if let (Some(p), Some(b)) = (&self.active_serial_port, self.active_serial_baud) {
-                self.active_link_label = format!("SERIAL {} @ {} (v{})", p, b, mav_ver);
+        if !is_companion_msg {
+            telem.telemetry_live = true;
+            if source == ActiveReplyPath::Serial && !self.probe_locked {
+                self.probe_locked = true;
+                self.probing_serial_port = None;
+                if let (Some(p), Some(b)) = (&self.active_serial_port, self.active_serial_baud) {
+                    self.active_link_label = format!("SERIAL {} @ {} (v{})", p, b, mav_ver);
+                }
             }
+            self.link_error = None;
         }
-        self.link_error = None;
 
         match msg {
             MavMessage::HEARTBEAT(hb) => {
@@ -1864,34 +1891,34 @@ impl MavlinkUdpReader {
             }
             _ => {}
         }
-        true
+        !is_companion_msg
     }
 
     fn poll_udp_socket(&mut self, primary: bool, telem: &mut NormalizedTelemetry) -> bool {
         let sock_opt = if primary { self.socket.take() } else { self.aux_udp_socket.take() };
         let Some(sock) = sock_opt else { return false };
-        let mut buf = [0u8; 512];
-        let mut got_sample = false;
+        let mut buf = [0u8; 4096];
         while let Ok((len, peer)) = sock.recv_from(&mut buf) {
             if len == 0 {
                 continue;
             }
-            let ver = if buf[0] == 0xFE { 1 } else { 2 };
-            let mut cur = mavlink::peek_reader::PeekReader::new(Cursor::new(&buf[..len]));
-            let parsed = if ver == 1 {
-                mavlink::read_v1_msg::<MavMessage, _>(&mut cur)
+            self.last_peer = Some(peer);
+            if primary {
+                self.udp_framer.push_bytes(&buf[..len]);
             } else {
-                mavlink::read_v2_msg::<MavMessage, _>(&mut cur)
-            };
-            if let Ok((hdr, msg)) = parsed {
-                self.last_peer = Some(peer);
-                got_sample |= self.handle_decoded_msg(ver, hdr, msg, ActiveReplyPath::Udp, telem);
+                self.aux_udp_framer.push_bytes(&buf[..len]);
             }
         }
         if primary {
             self.socket = Some(sock);
         } else {
             self.aux_udp_socket = Some(sock);
+        }
+        let mut got_sample = false;
+        loop {
+            let next = if primary { self.udp_framer.next_msg() } else { self.aux_udp_framer.next_msg() };
+            let Some((ver, hdr, msg)) = next else { break };
+            got_sample |= self.handle_decoded_msg(ver, hdr, msg, ActiveReplyPath::Udp, telem);
         }
         got_sample
     }
@@ -2026,6 +2053,8 @@ impl MavlinkUdpReader {
             if last.elapsed().as_secs_f32() > 1.5 {
                 telem.telemetry_live = false;
                 telem.ekf_healthy = false;
+                telem.armed = false;
+                telem.flight_mode = "NO LINK".to_string();
             }
         }
 
@@ -3532,6 +3561,27 @@ mod tests {
         reader.handle_decoded_msg(2, comp_hdr, comp_hb, ActiveReplyPath::Udp, &mut telem);
         assert!(telem.armed);
         assert_eq!(telem.autopilot, gcs_protocol::AutopilotKind::ArduPilot);
+        assert!(reader.last_rpi_rx_at.is_some());
+    }
+
+    #[test]
+    fn companion_only_packets_do_not_fake_fc_telemetry_live() {
+        let mut reader = MavlinkUdpReader::bind(0);
+        let mut telem = NormalizedTelemetry::default();
+        let comp_hdr = mavlink::MavHeader { system_id: 1, component_id: 191, sequence: 1 };
+        let comp_hb = MavMessage::HEARTBEAT(mavlink::ardupilotmega::HEARTBEAT_DATA {
+            custom_mode: 0,
+            mavtype: MavType::MAV_TYPE_ONBOARD_CONTROLLER,
+            autopilot: mavlink::ardupilotmega::MavAutopilot::MAV_AUTOPILOT_INVALID,
+            base_mode: mavlink::ardupilotmega::MavModeFlag::empty(),
+            system_status: MavState::MAV_STATE_ACTIVE,
+            mavlink_version: 3,
+        });
+        let live = reader.handle_decoded_msg(2, comp_hdr, comp_hb, ActiveReplyPath::Udp, &mut telem);
+        assert!(!live);
+        assert!(!telem.telemetry_live);
+        assert_eq!(reader.packets_rx, 0);
+        assert_eq!(telem.flight_mode, "NO LINK");
         assert!(reader.last_rpi_rx_at.is_some());
     }
 }

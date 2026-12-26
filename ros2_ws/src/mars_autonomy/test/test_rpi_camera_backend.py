@@ -163,6 +163,10 @@ class TestRpiCameraStack(unittest.TestCase):
         hb_pkt = pack_mav2(0, __import__("struct").pack("<IBBBBB", 0, 2, 3, 0, 4, 3), 1, sys_id=1, comp_id=1)
         self.assertTrue(has_valid_mavlink_packet(hb_pkt))
         self.assertFalse(has_valid_mavlink_packet(bytes.fromhex("e6608000009878000680808678060060869880009866181e9e9efee686800000")))
+        bridge.rx_buf.extend(b"\x01\x02" + hb_pkt + hb_pkt[:5])
+        sliced = bridge._inspect_mav_frames()
+        self.assertEqual(sliced, [hb_pkt])
+        self.assertEqual(bytes(bridge.rx_buf), hb_pkt[:5])
         _ = build_cmd_long(176, 1.0, 9.0, 0, 1)
 
     def test_local_ipv4_bcasts_returns_valid_non_loopback_ips(self):

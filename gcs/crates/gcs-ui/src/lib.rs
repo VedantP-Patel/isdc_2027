@@ -269,12 +269,13 @@ pub fn collect_active_errors(snap: &HudSnapshot, cam_view_mode: CameraViewMode) 
     if let Some(ref err) = snap.link_error {
         push(true, format!("Link: {err}"));
     }
-    if snap.mavlink_packets == 0 {
-        push(false, format!("No FC MAVLink packets ({})", snap.active_link_label));
-    } else {
-        if !snap.telemetry.telemetry_live {
+    if !snap.telemetry.telemetry_live {
+        if snap.mavlink_packets == 0 {
+            push(false, format!("No FC MAVLink link ({})", snap.active_link_label));
+        } else {
             push(true, "MAVLink telemetry link timed out (>1.5s)".to_string());
         }
+    } else {
         if snap.ekf_vel_var >= 1.0 || snap.ekf_pos_var >= 1.0 {
             push(true, format!("EKF unhealthy (pos={:.2}, vel={:.2})", snap.ekf_pos_var, snap.ekf_vel_var));
         }

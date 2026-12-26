@@ -27,7 +27,7 @@ from rpi_camera_backend import (  # noqa: E402
     open_camera_stream,
     resolve_camera_selection,
 )
-from isdc_lora_kill import RpiKillMonitor  # noqa: E402
+from isdc_lora_kill import RpiKillMonitor, _env_opt_int, _load_companion_env, _release_gpio, lgpio  # noqa: E402
 
 # Minimal MAVLink v2 CRC_EXTRA subset matching gcs_telemetry_bridge.py
 _MAV_CRC_EXTRA: Dict[int, int] = {
@@ -176,6 +176,9 @@ class StandaloneCamCompanion:
         self.mav_seq = 0
         self.running = True
         self.cam_err_msg: Optional[str] = None
+        self._cam_pwr_h = None
+        self._cam_pwr_pin = _env_opt_int(_load_companion_env(), "CAM_PWR_GPIO")
+        self._init_cam_power_gpio()
         self.kill_mon = RpiKillMonitor(rc_log_channel=7)
         self.kill_mon.start_background_loop(self.mav_sock, lambda: self.peers.active(), self.mav_port, hz=50.0)
         print(
@@ -200,6 +203,36 @@ class StandaloneCamCompanion:
         except OSError:
             pass
         return s
+
+    def _init_cam_power_gpio(self) -> None:
+        if self._cam_pwr_pin is None or lgpio is None:
+            return
+        env_map = _load_companion_env()
+        active_low = env_map.get("CAM_PWR_ACTIVE_LOW", "0").strip() in ("1", "true", "yes")
+        for chip_idx in (0, 4):
+            try:
+                self._cam_pwr_h = lgpio.gpiochip_open(chip_idx)
+                lgpio.gpio_claim_output(self._cam_pwr_h, self._cam_pwr_pin, 0 if active_low else 1)
+                time.sleep(0.15)
+                print(f"[ISDC-CAM] Enabled camera power GPIO{self._cam_pwr_pin} (active_low={active_low})", flush=True)
+                return
+            except Exception:
+                if self._cam_pwr_h is not None:
+                    try:
+                        lgpio.gpiochip_close(self._cam_pwr_h)
+                    except Exception:
+                        pass
+                    self._cam_pwr_h = None
+                self._cam_pwr_pin = None
+
+    def _release_cam_power_gpio(self) -> None:
+        if self._cam_pwr_h is not None and self._cam_pwr_pin is not None:
+            _release_gpio(self._cam_pwr_h, self._cam_pwr_pin)
+            try:
+                lgpio.gpiochip_close(self._cam_pwr_h)
+            except Exception:
+                pass
+            self._cam_pwr_h = None
 
     def _caps_bytes(self) -> Optional[bytes]:
         if self.desc is None:
@@ -398,6 +431,7 @@ class StandaloneCamCompanion:
 
         self.kill_mon.stop()
         self._close_camera()
+        self._release_cam_power_gpio()
 
 
 def main() -> None:

@@ -146,13 +146,25 @@ def encode_kill_ack(epoch: int, nonce: int, cmd: int, rssi_dbm: int, snr_db: flo
 class _Sx127xDriver:
     """Minimal SX1276/SX1278 LoRa driver over Linux spidev + lgpio."""
 
-    def __init__(self, spi, chip_h: Optional[int], cs_pin: Optional[int], rst_pin: Optional[int], freq_mhz: float = 433.2) -> None:
+    def __init__(
+        self,
+        spi,
+        chip_h: Optional[int],
+        cs_pin: Optional[int],
+        rst_pin: Optional[int],
+        freq_mhz: float = 433.2,
+        dio0_pin: Optional[int] = None,
+        hw_cs: int = 0,
+    ) -> None:
         self.spi = spi
         self.chip_h = chip_h
         self.cs_pin = cs_pin
         self.rst_pin = rst_pin
+        self.dio0_pin = dio0_pin
         self.freq_mhz = freq_mhz
-        self.name = f"SX1278@{freq_mhz:.1f}"
+        cs_lbl = f"GPIO{cs_pin}" if cs_pin is not None else f"CE{hw_cs}"
+        rst_lbl = f"GPIO{rst_pin}" if rst_pin is not None else "none"
+        self.name = f"SX1278@{freq_mhz:.1f}({cs_lbl}/RST={rst_lbl})"
         self._init_radio()
 
     def _xfer(self, data: List[int]) -> List[int]:
@@ -224,10 +236,67 @@ class _Sx127xDriver:
         self._wreg(0x01, 0x85)
 
 
+def _load_companion_env() -> Dict[str, str]:
+    vals: Dict[str, str] = {}
+    env_path = os.environ.get("ISDC_COMPANION_ENV", "/etc/isdc/companion.env")
+    try:
+        with open(env_path, "r", encoding="utf-8", errors="ignore") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                vals[k.strip()] = v.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    for k, v in os.environ.items():
+        vals[k] = v
+    return vals
+
+
+def _env_opt_int(env_map: Dict[str, str], key: str) -> Optional[int]:
+    raw = env_map.get(key, "").strip().lower()
+    if not raw or raw in ("none", "auto", "-1"):
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+
+
+def _release_gpio(chip_h: Optional[int], pin: int) -> None:
+    if chip_h is None or lgpio is None:
+        return
+    try:
+        lgpio.gpio_claim_input(chip_h, pin, getattr(lgpio, "SET_PULL_NONE", 0))
+    except Exception:
+        pass
+    try:
+        lgpio.gpio_free(chip_h, pin)
+    except Exception:
+        pass
+
+
 def probe_rpi5_lora() -> Optional[Any]:
-    """Scan RPi 5 SPI0 hardware CS and common Waveshare/Ra-02 GPIO CS/RST pins."""
+    """Scan RPi 5 SPI0 + configured/common GPIO CS & RST pins cleanly, restoring unused GPIOs."""
     if spidev is None:
         return None
+    env_map = _load_companion_env()
+    try:
+        freq_mhz = float(env_map.get("LORA_FREQ_MHZ", "433.2") or "433.2")
+    except ValueError:
+        freq_mhz = 433.2
+    try:
+        spi_hz = max(100_000, min(4_000_000, int(env_map.get("LORA_SPI_HZ", "500000") or "500000")))
+    except ValueError:
+        spi_hz = 500_000
+
+    cfg_bus = _env_opt_int(env_map, "LORA_SPI_BUS")
+    cfg_dev_cs = _env_opt_int(env_map, "LORA_SPI_CS")
+    cfg_man_cs = _env_opt_int(env_map, "LORA_CS_GPIO")
+    cfg_rst = _env_opt_int(env_map, "LORA_RST_GPIO")
+    cfg_dio0 = _env_opt_int(env_map, "LORA_DIO0_GPIO")
+
     chip_h = None
     if lgpio is not None:
         for chip_idx in (0, 4):
@@ -237,18 +306,24 @@ def probe_rpi5_lora() -> Optional[Any]:
             except Exception:
                 pass
 
-    # Candidate tuples: (spidev_bus, spidev_cs, manual_cs_gpio, rst_gpio)
-    # Verified on ISDC RPi 5 hardware: SX1278 RegVersion=0x12 at CS=GPIO8 (spidev0.0), RST=GPIO25
-    candidates = [
-        (0, 0, None, 25),
-        (0, 0, None, 22),
-        (0, 0, None, 17),
-        (0, 0, None, 27),
-        (0, 1, None, 25),
-        (0, 0, 21, 18),
-        (0, 0, 25, 17),
-    ]
+    candidates: List[Tuple[int, int, Optional[int], Optional[int]]] = []
+    if cfg_man_cs is not None or cfg_rst is not None or cfg_bus is not None or cfg_dev_cs is not None:
+        candidates.append((cfg_bus if cfg_bus is not None else 0, cfg_dev_cs if cfg_dev_cs is not None else 0, cfg_man_cs, cfg_rst))
+    # Hardware CS first (spidev0.0 / spidev0.1) with common RST GPIOs
+    for dev_cs in (0, 1):
+        for rst in (25, 22, 17, 27, 24, 23, 5, 6, None):
+            candidates.append((0, dev_cs, None, rst))
+    # Expanded manual GPIO CS scan across common header pins
+    for man_cs in (5, 7, 17, 18, 21, 22, 23, 24, 25, 26, 27):
+        for rst in (25, 22, 17, 27, 24, 23, 5, 6, None):
+            if rst != man_cs:
+                candidates.append((0, 0, man_cs, rst))
+
+    seen = set()
     for bus, dev_cs, man_cs, rst in candidates:
+        if (bus, dev_cs, man_cs, rst) in seen:
+            continue
+        seen.add((bus, dev_cs, man_cs, rst))
         if not os.path.exists(f"/dev/spidev{bus}.{dev_cs}"):
             continue
         if man_cs is not None and (chip_h is None or lgpio is None):
@@ -257,8 +332,13 @@ def probe_rpi5_lora() -> Optional[Any]:
         claimed: List[int] = []
         try:
             spi.open(bus, dev_cs)
-            spi.max_speed_hz = 500_000
+            spi.max_speed_hz = spi_hz
             spi.mode = 0
+            if man_cs is not None:
+                try:
+                    spi.no_cs = True
+                except Exception:
+                    pass
             if chip_h is not None and lgpio is not None:
                 if man_cs is not None:
                     lgpio.gpio_claim_output(chip_h, man_cs, 1)
@@ -269,34 +349,117 @@ def probe_rpi5_lora() -> Optional[Any]:
                     lgpio.gpio_write(chip_h, rst, 0)
                     time.sleep(0.01)
                     lgpio.gpio_write(chip_h, rst, 1)
-                    time.sleep(0.015)
+                    time.sleep(0.02)
 
-            if man_cs is not None and chip_h is not None:
-                lgpio.gpio_write(chip_h, man_cs, 0)
-                ver = spi.xfer2([0x42, 0x00])[1]
-                lgpio.gpio_write(chip_h, man_cs, 1)
-            else:
-                ver = spi.xfer2([0x42, 0x00])[1]
-            if ver == 0x12:
-                return _Sx127xDriver(spi, chip_h, man_cs, rst, freq_mhz=433.2)
+            vers: List[int] = []
+            for _ in range(2):
+                if man_cs is not None and chip_h is not None:
+                    lgpio.gpio_write(chip_h, man_cs, 0)
+                    v = spi.xfer2([0x42, 0x00])[1]
+                    lgpio.gpio_write(chip_h, man_cs, 1)
+                else:
+                    v = spi.xfer2([0x42, 0x00])[1]
+                vers.append(v)
+            if vers[0] in (0x12, 0x22) and vers[0] == vers[1]:
+                if cfg_dio0 is not None and chip_h is not None and cfg_dio0 not in claimed:
+                    try:
+                        lgpio.gpio_claim_input(chip_h, cfg_dio0, getattr(lgpio, "SET_PULL_DOWN", 0))
+                    except Exception:
+                        pass
+                return _Sx127xDriver(
+                    spi,
+                    chip_h,
+                    man_cs,
+                    rst,
+                    freq_mhz=freq_mhz,
+                    dio0_pin=cfg_dio0,
+                    hw_cs=dev_cs,
+                )
             spi.close()
         except Exception:
             try:
                 spi.close()
             except Exception:
                 pass
-        if chip_h is not None and lgpio is not None:
-            for g in claimed:
-                try:
-                    lgpio.gpio_free(chip_h, g)
-                except Exception:
-                    pass
+        for g in claimed:
+            _release_gpio(chip_h, g)
     if chip_h is not None and lgpio is not None:
         try:
             lgpio.gpiochip_close(chip_h)
         except Exception:
             pass
     return None
+
+
+class _DirectGpioKill:
+    """Optional physical GPIO kill switch input (`KILL_IN_GPIO`) & relay cut output (`KILL_OUT_GPIO`)."""
+
+    def __init__(self) -> None:
+        env_map = _load_companion_env()
+        self.in_pin = _env_opt_int(env_map, "KILL_IN_GPIO")
+        self.out_pin = _env_opt_int(env_map, "KILL_OUT_GPIO")
+        self.in_active_low = env_map.get("KILL_IN_ACTIVE_LOW", "1").strip() not in ("0", "false", "no")
+        self.out_active_high = env_map.get("KILL_OUT_ACTIVE_HIGH", "1").strip() not in ("0", "false", "no")
+        self.chip_h = None
+        self._assert_count = 0
+        if lgpio is None or (self.in_pin is None and self.out_pin is None):
+            return
+        for chip_idx in (0, 4):
+            try:
+                self.chip_h = lgpio.gpiochip_open(chip_idx)
+                break
+            except Exception:
+                pass
+        if self.chip_h is None:
+            return
+        if self.in_pin is not None:
+            pull = getattr(lgpio, "SET_PULL_UP" if self.in_active_low else "SET_PULL_DOWN", 0)
+            try:
+                lgpio.gpio_claim_input(self.chip_h, self.in_pin, pull)
+            except Exception:
+                self.in_pin = None
+        if self.out_pin is not None:
+            init_level = 0 if self.out_active_high else 1
+            try:
+                lgpio.gpio_claim_output(self.chip_h, self.out_pin, init_level)
+            except Exception:
+                self.out_pin = None
+
+    def poll_triggered(self) -> bool:
+        if self.chip_h is None or self.in_pin is None or lgpio is None:
+            return False
+        try:
+            lvl = int(lgpio.gpio_read(self.chip_h, self.in_pin))
+        except Exception:
+            return False
+        active = (lvl == 0) if self.in_active_low else (lvl == 1)
+        if active:
+            self._assert_count += 1
+        else:
+            self._assert_count = 0
+        return self._assert_count >= 3
+
+    def set_relay_killed(self, killed: bool) -> None:
+        if self.chip_h is None or self.out_pin is None or lgpio is None:
+            return
+        level = (1 if self.out_active_high else 0) if killed else (0 if self.out_active_high else 1)
+        try:
+            lgpio.gpio_write(self.chip_h, self.out_pin, level)
+        except Exception:
+            pass
+
+    def close(self) -> None:
+        if self.chip_h is None:
+            return
+        if self.in_pin is not None:
+            _release_gpio(self.chip_h, self.in_pin)
+        if self.out_pin is not None:
+            _release_gpio(self.chip_h, self.out_pin)
+        try:
+            lgpio.gpiochip_close(self.chip_h)
+        except Exception:
+            pass
+        self.chip_h = None
 
 
 # --- Stdlib MAVLink v2 Helpers & Pixhawk /dev/ttyAMA0 Bridge ---
@@ -614,19 +777,34 @@ class RpiPixhawkUartBridge:
             if not chunk:
                 return
             self.last_rx_at = time.monotonic()
-            for host in targets:
-                try:
-                    gcs_sock.sendto(chunk, (host, mav_port))
-                except OSError:
-                    pass
             self.rx_buf.extend(chunk)
             if len(self.rx_buf) > 8192:
                 del self.rx_buf[:-2048]
-            self._inspect_mav_frames()
+            complete_packets = self._inspect_mav_frames()
+            if complete_packets and targets:
+                batch = bytearray()
+                for pkt in complete_packets:
+                    if len(batch) + len(pkt) > 1200 and batch:
+                        raw = bytes(batch)
+                        for host in targets:
+                            try:
+                                gcs_sock.sendto(raw, (host, mav_port))
+                            except OSError:
+                                pass
+                        batch.clear()
+                    batch.extend(pkt)
+                if batch:
+                    raw = bytes(batch)
+                    for host in targets:
+                        try:
+                            gcs_sock.sendto(raw, (host, mav_port))
+                        except OSError:
+                            pass
         except OSError:
             self.close()
 
-    def _inspect_mav_frames(self) -> None:
+    def _inspect_mav_frames(self) -> List[bytes]:
+        packets_out: List[bytes] = []
         while len(self.rx_buf) >= 12:
             if self.rx_buf[0] not in (0xFD, 0xFE):
                 idx_v2 = self.rx_buf.find(b"\xfd")
@@ -634,28 +812,31 @@ class RpiPixhawkUartBridge:
                 cuts = [i for i in (idx_v2, idx_v1) if i >= 0]
                 if not cuts:
                     self.rx_buf.clear()
-                    return
+                    return packets_out
                 del self.rx_buf[:min(cuts)]
                 continue
             if self.rx_buf[0] == 0xFE:
                 plen = self.rx_buf[1]
                 flen = plen + 8
                 if len(self.rx_buf) < flen:
-                    return
-                msg_id = self.rx_buf[5]
-                payload = bytes(self.rx_buf[6:6 + plen])
-                sys_id = self.rx_buf[3]
+                    return packets_out
+                raw_pkt = bytes(self.rx_buf[:flen])
+                msg_id = raw_pkt[5]
+                payload = raw_pkt[6:6 + plen]
+                sys_id = raw_pkt[3]
                 del self.rx_buf[:flen]
             else:
                 plen = self.rx_buf[1]
                 incompat = self.rx_buf[2]
                 flen = 12 + plen + (13 if (incompat & 0x01) else 0)
                 if len(self.rx_buf) < flen:
-                    return
-                msg_id = self.rx_buf[7] | (self.rx_buf[8] << 8) | (self.rx_buf[9] << 16)
-                payload = bytes(self.rx_buf[10:10 + plen])
-                sys_id = self.rx_buf[5]
+                    return packets_out
+                raw_pkt = bytes(self.rx_buf[:flen])
+                msg_id = raw_pkt[7] | (raw_pkt[8] << 8) | (raw_pkt[9] << 16)
+                payload = raw_pkt[10:10 + plen]
+                sys_id = raw_pkt[5]
                 del self.rx_buf[:flen]
+            packets_out.append(raw_pkt)
             self.fc_sys_id = sys_id or 1
             if msg_id == 0:
                 p = payload.ljust(9, b"\x00")
@@ -723,6 +904,7 @@ class RpiPixhawkUartBridge:
                     self.bme_temp_c = t_cdeg * 0.01
                 if h_cper != 65535 and 0 <= h_cper <= 10000:
                     self.bme_hum_pct = h_cper * 0.01
+        return packets_out
 
     def close(self) -> None:
         if self.fd is not None:
@@ -849,6 +1031,8 @@ class RpiKillMonitor:
     def __init__(self, exclude_uart_port: str = "", evidence_dir: Optional[str] = None, rc_log_channel: int = 7) -> None:
         self._lock = threading.Lock()
         self.radio = probe_rpi5_lora()
+        self.last_radio_probe_at = time.monotonic()
+        self.gpio_kill = _DirectGpioKill()
         self.fc_uart = RpiPixhawkUartBridge(exclude_port=exclude_uart_port)
         self.bme_logger = RpiBmeRcCsvLogger(out_dir=evidence_dir, rc_channel=rc_log_channel, hz=2.0)
         self.udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -863,7 +1047,7 @@ class RpiKillMonitor:
         self.state = "UNKNOWN"  # ARMED_OK | TRIGGERED | UNKNOWN
         self.rssi_dbm = -120
         self.snr_db = -20.0
-        self.freq_mhz = 433.2 if self.radio is not None else 2412.0
+        self.freq_mhz = self.radio.freq_mhz if self.radio is not None else 2412.0
         self.last_rx_at = 0.0
         self.last_warn_at = 0.0
         self._bg_stop = threading.Event()
@@ -892,6 +1076,7 @@ class RpiKillMonitor:
         if self._bg_thread is not None:
             self._bg_thread.join(timeout=1.0)
             self._bg_thread = None
+        self.gpio_kill.close()
         self.bme_logger.close()
         self.fc_uart.close()
 
@@ -911,6 +1096,23 @@ class RpiKillMonitor:
             now = time.monotonic()
             killed_edge = False
             alert: Optional[str] = None
+
+            # Auto re-probe LoRa SPI0 every 5s if not attached at boot
+            if self.radio is None and (now - self.last_radio_probe_at) >= 5.0:
+                self.last_radio_probe_at = now
+                self.radio = probe_rpi5_lora()
+                if self.radio is not None:
+                    self.freq_mhz = self.radio.freq_mhz
+                    print(f"[ISDC-CAM] LoRa RF locked live: {self.radio.name}", flush=True)
+
+            # 0. Optional Direct Physical GPIO Kill Switch
+            if self.gpio_kill.poll_triggered():
+                prev = self.state
+                self.state = "TRIGGERED"
+                self.last_rx_at = now
+                if prev != "TRIGGERED":
+                    killed_edge = True
+                    alert = f"RPi5 GPIO{self.gpio_kill.in_pin} KILL -> 2s HOVER+LAND+DISARM"
 
             # 1. SPI0 LoRa RX
             if self.radio is not None:
@@ -998,6 +1200,7 @@ class RpiKillMonitor:
             if self.last_rx_at > 0 and (now - self.last_rx_at) > 2.5 and self.state == "ARMED_OK":
                 self.state = "UNKNOWN"
 
+            self.gpio_kill.set_relay_killed(self.state == "TRIGGERED")
             if killed_edge or self.state == "TRIGGERED":
                 self.fc_uart.trigger_safe_land_kill()
 

@@ -236,14 +236,17 @@ impl GcsApp {
 
                 // 1. TOP 3-CAPSULE FLOATING BAR (Left: GPS & Preflight | Center: Compass Tape | Right: Bat, HOV, LoRa, Mesh)
                 let bat_pct = snap.telemetry.battery_remaining_pct.min(100);
-                let ekf_ok = snap.ekf_vel_var < 1.0 && snap.ekf_pos_var < 1.0;
-                let vibe_ok = snap.vibe_xyz.iter().all(|&v| v < 15.0);
-                let gps_ok = snap.telemetry.telemetry_live && snap.telemetry.gps_sats >= 6;
-                let usb_only_pwr = snap.telemetry.telemetry_live && snap.telemetry.battery_v < 3.0;
-                let batt_ok =
-                    snap.telemetry.telemetry_live && snap.telemetry.battery_v >= 3.0 && bat_pct > 20;
+                let fc_link_live = snap.telemetry.telemetry_live;
+                let ekf_ok = fc_link_live
+                    && snap.telemetry.ekf_healthy
+                    && snap.ekf_vel_var < 1.0
+                    && snap.ekf_pos_var < 1.0;
+                let vibe_ok = fc_link_live && snap.vibe_xyz.iter().all(|&v| v < 15.0);
+                let gps_ok = fc_link_live && snap.telemetry.gps_sats >= 6;
+                let usb_only_pwr = fc_link_live && snap.telemetry.battery_v < 3.0;
+                let batt_ok = fc_link_live && snap.telemetry.battery_v >= 3.0 && bat_pct > 20;
                 let lora_ok = snap.lora.link_healthy;
-                let all_ready = snap.telemetry.telemetry_live
+                let all_ready = fc_link_live
                     && ekf_ok
                     && vibe_ok
                     && batt_ok
@@ -321,7 +324,7 @@ impl GcsApp {
                         egui::vec2(316.0, card_h),
                     );
                     theme::paint_glass_card(p, card, 10.0);
-                    let kill_pf_ok = !kill_activated && (!snap.lora_usb_connected || lora_ok);
+                    let kill_pf_ok = !kill_activated && snap.lora_usb_connected && lora_ok;
                     let rc_lbl = if snap.radio_health.rx_count > 0 {
                         format!("RC / SiK (RSSI {})", snap.radio_health.rssi)
                     } else {
@@ -332,20 +335,65 @@ impl GcsApp {
                     } else {
                         "Battery >20%".to_string()
                     };
-                    let items = [
-                        ("EKF3 / IMU", ekf_ok && vibe_ok),
-                        ("GPS 3D Fix", gps_ok),
-                        (batt_pf_lbl.as_str(), batt_ok),
-                        (rc_lbl.as_str(), snap.mavlink_packets > 0),
+                    let items: [(&str, bool, &str); 6] = [
+                        (
+                            "EKF3 / IMU",
+                            ekf_ok && vibe_ok,
+                            if !fc_link_live {
+                                "N/C"
+                            } else if ekf_ok && vibe_ok {
+                                "OK"
+                            } else {
+                                "WAIT"
+                            },
+                        ),
+                        (
+                            "GPS 3D Fix",
+                            gps_ok,
+                            if !fc_link_live {
+                                "N/C"
+                            } else if gps_ok {
+                                "OK"
+                            } else {
+                                "WAIT"
+                            },
+                        ),
+                        (
+                            batt_pf_lbl.as_str(),
+                            batt_ok,
+                            if !fc_link_live {
+                                "N/C"
+                            } else if batt_ok {
+                                "OK"
+                            } else {
+                                "WAIT"
+                            },
+                        ),
+                        (rc_lbl.as_str(), fc_link_live, if fc_link_live { "OK" } else { "WAIT" }),
                         (
                             if snap.lora_usb_connected { "LoRa Kill Loop" } else { "Kill Interlock (N/C)" },
                             kill_pf_ok,
+                            if kill_activated {
+                                "KILL"
+                            } else if !snap.lora_usb_connected {
+                                "N/C"
+                            } else if lora_ok {
+                                "OK"
+                            } else {
+                                "WAIT"
+                            },
                         ),
-                        ("Storage / Rec", true),
+                        ("Storage / Rec", true, "OK"),
                     ];
-                    for (idx, (lbl, ok)) in items.iter().enumerate() {
+                    for (idx, (lbl, ok, tag)) in items.iter().enumerate() {
                         let y = card.top() + 16.0 + idx as f32 * 18.5;
-                        let c = if *ok { theme::ACCENT_LIME } else { theme::SEMANTIC_WARN };
+                        let c = if *ok {
+                            theme::ACCENT_LIME
+                        } else if *tag == "N/C" {
+                            theme::TEXT_MUTED
+                        } else {
+                            theme::SEMANTIC_WARN
+                        };
                         p.circle_filled(egui::pos2(card.left() + 14.0, y), 4.0, c);
                         p.text(
                             egui::pos2(card.left() + 24.0, y),
@@ -357,7 +405,7 @@ impl GcsApp {
                         p.text(
                             egui::pos2(card.right() - 12.0, y),
                             egui::Align2::RIGHT_CENTER,
-                            if *ok { "OK" } else { "WAIT" },
+                            *tag,
                             egui::FontId::proportional(10.0),
                             c,
                         );
@@ -413,7 +461,9 @@ impl GcsApp {
                     egui::vec2(tr_w, 34.0),
                 );
                 theme::paint_glass_card(p, top_right, 17.0);
-                let bat_col = if usb_only_pwr {
+                let bat_col = if !fc_link_live {
+                    theme::TEXT_MUTED
+                } else if usb_only_pwr {
                     theme::ACCENT_CYAN
                 } else if bat_pct <= 20 {
                     theme::SEMANTIC_CRIT
@@ -423,10 +473,17 @@ impl GcsApp {
                 draw_micro_icon(
                     p,
                     egui::pos2(top_right.left() + 20.0, top_right.center().y),
-                    MicroIcon::Battery(if usb_only_pwr { 0.0 } else { bat_smooth / 100.0 }),
+                    MicroIcon::Battery(if !fc_link_live || usb_only_pwr { 0.0 } else { bat_smooth / 100.0 }),
                     bat_col,
                 );
-                let health_str = if compact_hud {
+                let remote_peers = snap.nodes.len().saturating_sub(1);
+                let health_str = if !fc_link_live {
+                    if compact_hud {
+                        format!("NO FC • {} • P={}", lora_short, remote_peers)
+                    } else {
+                        format!("FC NO LINK  •  {}  •  {} PEERS", lora_txt, remote_peers)
+                    }
+                } else if compact_hud {
                     if usb_only_pwr {
                         format!(
                             "USB {:.1}V • {} • N={}",
