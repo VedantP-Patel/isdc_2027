@@ -26,3 +26,11 @@ __pycache__/
 # Flight recordings & mission evidence output
 isdc_recordings/
 evidence_out/
+
+# Android Gradle & NDK build outputs
+android-gcs/.gradle/
+android-gcs/app/build/
+android-gcs/app/src/main/jniLibs/
+android-gcs/local.properties
+*.apk
+*.aab
