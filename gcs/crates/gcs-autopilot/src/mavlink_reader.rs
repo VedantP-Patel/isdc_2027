@@ -477,6 +477,7 @@ pub struct MavlinkUdpReader {
     tcp_stream: Option<TcpStream>,
     tcp_framer: MavlinkStreamFramer,
     last_tcp_attempt: Instant,
+    last_udp_rebind_attempt: Instant,
 
     pub link_mode: LinkMode,
     pub rate_profile: StreamRateProfile,
@@ -640,6 +641,11 @@ impl MavlinkUdpReader {
         let aux_udp_socket = if port == 14550 { bind_nonblocking_udp(14540) } else { None };
         let initial_mode = if port == 0 { LinkMode::UdpOnly } else { LinkMode::Auto };
         let detected_ports = if port == 0 { Vec::new() } else { list_serial_ports() };
+        let bind_err = if port > 0 && socket.is_none() {
+            Some(format!("UDP :{} busy (close Mission Planner / QGC to auto-connect)", port))
+        } else {
+            None
+        };
         Self {
             socket,
             aux_udp_socket,
@@ -650,6 +656,7 @@ impl MavlinkUdpReader {
             tcp_stream: None,
             tcp_framer: MavlinkStreamFramer::default(),
             last_tcp_attempt: now - Duration::from_secs(5),
+            last_udp_rebind_attempt: now,
             link_mode: initial_mode.clone(),
             rate_profile: StreamRateProfile::AutoRate,
             udp_bind_port: port,
@@ -666,7 +673,7 @@ impl MavlinkUdpReader {
             } else {
                 format!("AUTO (UDP :{} + USB Scan)", port)
             },
-            link_error: None,
+            link_error: bind_err,
             detected_ports,
             radio_health: RadioLinkHealth::default(),
             rc_channels: [1500; 8],
@@ -783,6 +790,16 @@ impl MavlinkUdpReader {
             });
         telem.fc_kill_active = reason.is_some();
         telem.fc_kill_reason = reason;
+    }
+
+    pub fn send_udp_hello(&self, host_or_broadcast: &str, target_port: u16) {
+        let Some(ref s) = self.socket else { return };
+        let target = format!("{}:{}", host_or_broadcast.trim(), target_port);
+        if let Ok(mut addrs) = target.to_socket_addrs() {
+            if let Some(addr) = addrs.next() {
+                let _ = s.send_to(b"ISDC_HELLO", addr);
+            }
+        }
     }
 
     pub fn refresh_ports(&mut self) {
@@ -1929,6 +1946,25 @@ impl MavlinkUdpReader {
         } else {
             self.aux_udp_socket = Some(sock);
         }
+        if self.socket.is_none()
+            && self.udp_bind_port > 0
+            && self.last_udp_rebind_attempt.elapsed() >= Duration::from_millis(1500)
+        {
+            self.last_udp_rebind_attempt = Instant::now();
+            if let Some(sock) = bind_nonblocking_udp(self.udp_bind_port) {
+                self.socket = Some(sock);
+                if self.aux_udp_socket.is_none() && self.udp_bind_port == 14550 {
+                    self.aux_udp_socket = bind_nonblocking_udp(14540);
+                }
+                self.link_error = None;
+            } else if self.link_error.is_none() {
+                self.link_error = Some(format!(
+                    "UDP :{} busy (close Mission Planner / QGC to auto-connect)",
+                    self.udp_bind_port
+                ));
+            }
+        }
+
         let mut got_sample = false;
         loop {
             let next = if primary { self.udp_framer.next_msg() } else { self.aux_udp_framer.next_msg() };
@@ -1964,6 +2000,25 @@ impl MavlinkUdpReader {
             self.probing_serial_port = None;
             self.probe_locked = false;
         }
+        if self.socket.is_none()
+            && self.udp_bind_port > 0
+            && self.last_udp_rebind_attempt.elapsed() >= Duration::from_millis(1500)
+        {
+            self.last_udp_rebind_attempt = Instant::now();
+            if let Some(sock) = bind_nonblocking_udp(self.udp_bind_port) {
+                self.socket = Some(sock);
+                if self.aux_udp_socket.is_none() && self.udp_bind_port == 14550 {
+                    self.aux_udp_socket = bind_nonblocking_udp(14540);
+                }
+                self.link_error = None;
+            } else if self.link_error.is_none() {
+                self.link_error = Some(format!(
+                    "UDP :{} busy (close Mission Planner / QGC to auto-connect)",
+                    self.udp_bind_port
+                ));
+            }
+        }
+
         let mut got_sample = false;
         while let Some((ver, hdr, msg)) = self.serial_framer.next_msg() {
             got_sample |= self.handle_decoded_msg(ver, hdr, msg, ActiveReplyPath::Serial, telem);
@@ -2001,6 +2056,25 @@ impl MavlinkUdpReader {
         if !drop_conn {
             self.tcp_stream = Some(stream);
         }
+        if self.socket.is_none()
+            && self.udp_bind_port > 0
+            && self.last_udp_rebind_attempt.elapsed() >= Duration::from_millis(1500)
+        {
+            self.last_udp_rebind_attempt = Instant::now();
+            if let Some(sock) = bind_nonblocking_udp(self.udp_bind_port) {
+                self.socket = Some(sock);
+                if self.aux_udp_socket.is_none() && self.udp_bind_port == 14550 {
+                    self.aux_udp_socket = bind_nonblocking_udp(14540);
+                }
+                self.link_error = None;
+            } else if self.link_error.is_none() {
+                self.link_error = Some(format!(
+                    "UDP :{} busy (close Mission Planner / QGC to auto-connect)",
+                    self.udp_bind_port
+                ));
+            }
+        }
+
         let mut got_sample = false;
         while let Some((ver, hdr, msg)) = self.tcp_framer.next_msg() {
             got_sample |= self.handle_decoded_msg(ver, hdr, msg, ActiveReplyPath::Tcp, telem);
@@ -2070,6 +2144,25 @@ impl MavlinkUdpReader {
                 telem.ekf_healthy = false;
                 telem.armed = false;
                 telem.flight_mode = "NO LINK".to_string();
+            }
+        }
+
+        if self.socket.is_none()
+            && self.udp_bind_port > 0
+            && self.last_udp_rebind_attempt.elapsed() >= Duration::from_millis(1500)
+        {
+            self.last_udp_rebind_attempt = Instant::now();
+            if let Some(sock) = bind_nonblocking_udp(self.udp_bind_port) {
+                self.socket = Some(sock);
+                if self.aux_udp_socket.is_none() && self.udp_bind_port == 14550 {
+                    self.aux_udp_socket = bind_nonblocking_udp(14540);
+                }
+                self.link_error = None;
+            } else if self.link_error.is_none() {
+                self.link_error = Some(format!(
+                    "UDP :{} busy (close Mission Planner / QGC to auto-connect)",
+                    self.udp_bind_port
+                ));
             }
         }
 

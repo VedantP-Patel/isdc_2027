@@ -263,18 +263,20 @@ fn spawn_lan_rpi_scan(
 fn dispatch_cam_hellos(
     edge_front: &EdgeRpiLink,
     edge_nadir: &EdgeRpiLink,
+    mav_udp: &MavlinkUdpReader,
     cam1_port: u16,
     cam2_port: u16,
     rpi_discovery_host: &str,
     cached_mdns_ip: Option<&str>,
     unicast_sweep: bool,
 ) {
-    let mav_sock = std::net::UdpSocket::bind("0.0.0.0:0").ok();
-    if let Some(ref s) = mav_sock {
+    let fallback_sock = std::net::UdpSocket::bind("0.0.0.0:0").ok();
+    if let Some(ref s) = fallback_sock {
         let _ = s.set_broadcast(true);
     }
     let send_14550 = |host: &str| {
-        if let Some(ref s) = mav_sock {
+        mav_udp.send_udp_hello(host, 14550);
+        if let Some(ref s) = fallback_sock {
             if let Ok(addr) = format!("{host}:14550").parse::<std::net::SocketAddr>() {
                 let _ = s.send_to(b"ISDC_HELLO", addr);
             }
@@ -536,6 +538,7 @@ fn run_headless_verify_cam(cli: &Cli) -> i32 {
             dispatch_cam_hellos(
                 &edge_front,
                 &edge_nadir,
+                &mav_udp,
                 cli.cam1_port,
                 cli.cam2_port,
                 &cli.remote_host,
@@ -1136,31 +1139,8 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                         }
                         BenchCommand::SendLoraCmd(s) => {
                             let _ = lora_cmd_tx.send(LoraThreadCmd::Send(s.clone()));
-                            let up = s.to_ascii_uppercase();
-                            let peer = edge_front
-                                .last_peer
-                                .lock()
-                                .ok()
-                                .and_then(|g| *g)
-                                .map(|a| a.ip().to_string())
-                                .or_else(|| mdns_ip_slot.lock().ok().and_then(|g| g.clone()));
-                            if up.contains("KILL") {
-                                dispatch_udp_kill_notice(peer.as_deref(), "TRIGGERED");
-                                mav_udp.trigger_safe_land_kill();
-                            } else if up.contains("ARM") || up.contains("RESET") {
-                                dispatch_udp_kill_notice(peer.as_deref(), "ARMED_OK");
-                                mav_udp.cancel_safe_kill();
-                            }
                         }
                         BenchCommand::SafeKillFc => {
-                            let peer = edge_front
-                                .last_peer
-                                .lock()
-                                .ok()
-                                .and_then(|g| *g)
-                                .map(|a| a.ip().to_string())
-                                .or_else(|| mdns_ip_slot.lock().ok().and_then(|g| g.clone()));
-                            dispatch_udp_kill_notice(peer.as_deref(), "TRIGGERED");
                             mav_udp.trigger_safe_land_kill();
                         }
                         BenchCommand::HardKillFc => {
@@ -1218,6 +1198,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                     dispatch_cam_hellos(
                         &edge_front,
                         &edge_nadir,
+                        &mav_udp,
                         cam1_port,
                         cam2_port,
                         &rpi_discovery_host,
@@ -1317,20 +1298,12 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                     });
                 }
 
-                // Rising-edge hardware kill switch hook: Safe Land (mode=9) -> Wait Touchdown -> Disarm
+                // Rising-edge hardware kill switch hook: command active FC link only if LoRa RF / USB reported KILL
                 let kill_now = lora_usb_live && lora.state == gcs_protocol::KillSwitchState::Triggered;
                 if kill_now && !prev_lora_kill_triggered {
                     prev_lora_kill_triggered = true;
-                    let peer = edge_front
-                        .last_peer
-                        .lock()
-                        .ok()
-                        .and_then(|g| *g)
-                        .map(|a| a.ip().to_string())
-                        .or_else(|| mdns_ip_slot.lock().ok().and_then(|g| g.clone()));
-                    dispatch_udp_kill_notice(peer.as_deref(), "TRIGGERED");
                     mav_udp.trigger_safe_land_kill();
-                } else if lora_usb_live && lora.state == gcs_protocol::KillSwitchState::ArmedOk {
+                } else if !lora_usb_live || lora.state == gcs_protocol::KillSwitchState::ArmedOk {
                     prev_lora_kill_triggered = false;
                 }
 

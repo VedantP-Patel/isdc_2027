@@ -170,6 +170,112 @@ class TestRpiCameraStack(unittest.TestCase):
         self.assertEqual(bytes(bridge.rx_buf), hb_pkt[:5])
         _ = build_cmd_long(176, 1.0, 9.0, 0, 1)
 
+    def test_spotter_link_loss_clears_triggered_and_resyncs(self):
+        import socket
+        import time as _t
+        from isdc_lora_kill import RpiKillMonitor
+        mon = RpiKillMonitor.__new__(RpiKillMonitor)
+        mon._lock = __import__("threading").Lock()
+        mon.radio = None
+        mon.last_radio_probe_at = _t.monotonic()
+        mon.last_radio_check_at = _t.monotonic()
+        mon._radio_probing = False
+        mon._resync_candidate = None
+        mon.gpio_kill = type("G", (), {"poll_triggered": lambda s: False, "set_relay_killed": lambda s, k: None})()
+        mon.fc_uart = RpiPixhawkUartBridge(exclude_port="")
+        mon.bme_logger = type("L", (), {"update": lambda s, b, extra_atmo=None: None})()
+        mon.udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        mon.udp_sock.setblocking(False)
+        try:
+            mon.last_epoch = 200
+            mon.last_nonce = 10
+            mon.state = "TRIGGERED"
+            mon.rssi_dbm = -45
+            mon.snr_db = 9.0
+            mon.freq_mhz = 433.2
+            now = _t.monotonic()
+            mon.last_rx_at = now
+            mon.fc_uart.trigger_safe_land_kill()
+            self.assertEqual(mon.fc_uart.kill_stage, "HOVER_WAIT")
+            # Active link rejects lower/stale epoch
+            self.assertFalse(mon._is_fresh(1, 5, now))
+            # Simulated link loss (>2.5s): must clear TRIGGERED -> UNKNOWN and reset kill FSM
+            mon.last_rx_at = now - 3.0
+            gs = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                killed, _ = mon.poll(gs, [], 14550)
+            finally:
+                gs.close()
+            self.assertFalse(killed)
+            self.assertEqual(mon.state, "UNKNOWN")
+            self.assertEqual(mon.fc_uart.kill_stage, "IDLE")
+            # Rebooted/new Spotter with lower epoch (1, nonce=1..2) re-syncs cleanly
+            t_re = _t.monotonic()
+            self.assertFalse(mon._is_fresh(1, 1, t_re))
+            self.assertTrue(mon._is_fresh(1, 2, t_re))
+
+            # UDP :14555 cannot spoof a KILL or override ARMED/UNKNOWN state (LoRa RF only)
+            mon.udp_sock.bind(("127.0.0.1", 0))
+            port = mon.udp_sock.getsockname()[1]
+            sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sender.settimeout(1.0)
+            try:
+                sender.sendto(b'{"kill_switch_state":"KILL_TRIGGERED"}', ("127.0.0.1", port))
+                killed_udp, _ = mon.poll(gs, [], 14550)
+                self.assertFalse(killed_udp)
+                self.assertEqual(mon.state, "UNKNOWN")
+                reply = sender.recv(1024).decode("utf-8")
+                self.assertIn("LORA_RF_ONLY", reply)
+            finally:
+                sender.close()
+        finally:
+            mon.udp_sock.close()
+
+    def test_probe_rpi5_lora_prioritizes_ce0_rst24_and_avoids_no_cs(self):
+        from unittest import mock
+        import isdc_lora_kill as kl
+
+        opened = []
+
+        class FakeSpi:
+            def open(self, bus, dev_cs):
+                opened.append((bus, dev_cs))
+
+            def xfer2(self, data):
+                if data[0] == 0x42:
+                    return [0x00, 0x12]
+                if data[0] == 0x01:
+                    return [0x00, 0x85]
+                return [0x00, 0x00]
+
+            def __setattr__(self, k, v):
+                if k == "no_cs":
+                    raise OSError(22, "Invalid argument")
+                super().__setattr__(k, v)
+
+            def close(self):
+                pass
+
+        fake_spidev = type("M", (), {"SpiDev": FakeSpi})()
+        fake_lgpio = type("L", (), {
+            "SET_PULL_DOWN": 0,
+            "SET_PULL_NONE": 0,
+            "gpiochip_open": staticmethod(lambda idx: 1),
+            "gpiochip_close": staticmethod(lambda h: None),
+            "gpio_claim_output": staticmethod(lambda h, p, v: None),
+            "gpio_claim_input": staticmethod(lambda h, p, fl=0: None),
+            "gpio_write": staticmethod(lambda h, p, v: None),
+            "gpio_free": staticmethod(lambda h, p: None),
+        })()
+        with mock.patch.object(kl, "spidev", fake_spidev), mock.patch.object(kl, "lgpio", fake_lgpio), \
+                mock.patch.object(kl, "_load_companion_env", return_value={}), \
+                mock.patch("os.path.exists", side_effect=lambda p: p == "/dev/spidev0.0"):
+            drv = kl.probe_rpi5_lora()
+            self.assertIsNotNone(drv)
+            self.assertEqual(drv.rst_pin, 24)
+            self.assertEqual(opened[0], (0, 0))
+            drv.close()
+
     def test_local_ipv4_bcasts_returns_valid_non_loopback_ips(self):
         import socket
         bcasts = _local_ipv4_bcasts()

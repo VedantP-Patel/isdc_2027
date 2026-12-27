@@ -225,7 +225,7 @@ impl EdgeRpiLink {
         }
         let ctrl_sock = sock.as_ref().and_then(|s| s.try_clone().ok());
 
-        if let Some(s) = sock {
+        if bind_port > 0 {
             let pending_jpeg: Arc<(Mutex<Option<Vec<u8>>>, Condvar)> =
                 Arc::new((Mutex::new(None), Condvar::new()));
             let f_dec = Arc::clone(&latest_frame);
@@ -272,8 +272,21 @@ impl EdgeRpiLink {
                 .spawn(move || {
                     let mut buf = vec![0u8; 65536];
                     let mut assembler = ChunkAssembler::default();
+                    let mut active_sock = sock;
                     let seq = 1u64;
                     loop {
+                        if active_sock.is_none() {
+                            if let Ok(s) = UdpSocket::bind(("0.0.0.0", bind_port)) {
+                                configure_udp_rx_buf(&s, 4 * 1024 * 1024);
+                                let _ = s.set_nonblocking(true);
+                                let _ = s.set_broadcast(true);
+                                active_sock = Some(s);
+                            } else {
+                                std::thread::sleep(std::time::Duration::from_millis(1500));
+                                continue;
+                            }
+                        }
+                        let Some(ref s) = active_sock else { continue };
                         match s.recv_from(&mut buf) {
                             Ok((len, peer)) => {
                                 c_ref.fetch_add(1, Ordering::Relaxed);

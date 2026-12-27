@@ -162,10 +162,26 @@ class _Sx127xDriver:
         self.rst_pin = rst_pin
         self.dio0_pin = dio0_pin
         self.freq_mhz = freq_mhz
+        self._spi_miss_streak = 0
         cs_lbl = f"GPIO{cs_pin}" if cs_pin is not None else f"CE{hw_cs}"
         rst_lbl = f"GPIO{rst_pin}" if rst_pin is not None else "none"
         self.name = f"SX1278@{freq_mhz:.1f}({cs_lbl}/RST={rst_lbl})"
         self._init_radio()
+
+    def close(self) -> None:
+        try:
+            self.spi.close()
+        except Exception:
+            pass
+        if self.chip_h is not None and lgpio is not None:
+            for g in (self.cs_pin, self.rst_pin, self.dio0_pin):
+                if g is not None:
+                    _release_gpio(self.chip_h, g)
+            try:
+                lgpio.gpiochip_close(self.chip_h)
+            except Exception:
+                pass
+            self.chip_h = None
 
     def _xfer(self, data: List[int]) -> List[int]:
         if self.chip_h is not None and self.cs_pin is not None and lgpio is not None:
@@ -200,7 +216,7 @@ class _Sx127xDriver:
         self._wreg(0x0E, 0x00)
         self._wreg(0x0F, 0x00)
         self._wreg(0x12, 0xFF)
-        self._wreg(0x01, 0x85)  # RX continuous
+        self._wreg(0x01, 0x85)
 
     def poll_rx(self) -> Optional[Tuple[bytes, int, float]]:
         irq = self._rreg(0x12)
@@ -234,6 +250,21 @@ class _Sx127xDriver:
             time.sleep(0.002)
         self._wreg(0x12, 0xFF)
         self._wreg(0x01, 0x85)
+
+    def ensure_rx_healthy(self) -> bool:
+        """Verify SX127x still responds over SPI (2-miss tolerance) and stays in RX continuous (0x85)."""
+        ver = self._rreg(0x42)
+        if ver not in (0x12, 0x11, 0x13, 0x22):
+            self._spi_miss_streak += 1
+            if self._spi_miss_streak < 2:
+                return True
+            print(f"[ISDC-CAM] LoRa SPI watchdog failed on {self.name}: reg42=0x{ver:02x}", flush=True)
+            return False
+        self._spi_miss_streak = 0
+        op = self._rreg(0x01)
+        if (op & 0x87) != 0x85:
+            self._init_radio()
+        return True
 
 
 def _load_companion_env() -> Dict[str, str]:
@@ -277,8 +308,12 @@ def _release_gpio(chip_h: Optional[int], pin: int) -> None:
         pass
 
 
+_last_probe_diag_at = 0.0
+
+
 def probe_rpi5_lora() -> Optional[Any]:
-    """Scan RPi 5 SPI0 + configured/common GPIO CS & RST pins cleanly, restoring unused GPIOs."""
+    """Scan RPi 5 SPI0 hardware CE0/CE1 + configured/common RST pins cleanly without SPI_NO_CS."""
+    global _last_probe_diag_at
     if spidev is None:
         return None
     env_map = _load_companion_env()
@@ -309,17 +344,16 @@ def probe_rpi5_lora() -> Optional[Any]:
     candidates: List[Tuple[int, int, Optional[int], Optional[int]]] = []
     if cfg_man_cs is not None or cfg_rst is not None or cfg_bus is not None or cfg_dev_cs is not None:
         candidates.append((cfg_bus if cfg_bus is not None else 0, cfg_dev_cs if cfg_dev_cs is not None else 0, cfg_man_cs, cfg_rst))
-    # Hardware CS first (spidev0.0 / spidev0.1) with common RST GPIOs
-    for dev_cs in (0, 1):
-        for rst in (25, 22, 17, 27, 24, 23, 5, 6, None):
-            candidates.append((0, dev_cs, None, rst))
-    # Expanded manual GPIO CS scan across common header pins
-    for man_cs in (5, 7, 17, 18, 21, 22, 23, 24, 25, 26, 27):
-        for rst in (25, 22, 17, 27, 24, 23, 5, 6, None):
+    # Confirmed RPi 5 wiring first: CE0 (GPIO 8 / Pin 24) + RST=GPIO 24 (Pin 18), then fallbacks + GPIO5/7 CS
+    for rst in (24, 25, 22, 17, 27, None):
+        candidates.append((0, 0, None, rst))
+    for man_cs in (5, 7):
+        for rst in (24, 25, 22, None):
             if rst != man_cs:
                 candidates.append((0, 0, man_cs, rst))
 
     seen = set()
+    diag_samples: List[str] = []
     for bus, dev_cs, man_cs, rst in candidates:
         if (bus, dev_cs, man_cs, rst) in seen:
             continue
@@ -334,11 +368,6 @@ def probe_rpi5_lora() -> Optional[Any]:
             spi.open(bus, dev_cs)
             spi.max_speed_hz = spi_hz
             spi.mode = 0
-            if man_cs is not None:
-                try:
-                    spi.no_cs = True
-                except Exception:
-                    pass
             if chip_h is not None and lgpio is not None:
                 if man_cs is not None:
                     lgpio.gpio_claim_output(chip_h, man_cs, 1)
@@ -360,7 +389,10 @@ def probe_rpi5_lora() -> Optional[Any]:
                 else:
                     v = spi.xfer2([0x42, 0x00])[1]
                 vers.append(v)
-            if vers[0] in (0x12, 0x22) and vers[0] == vers[1]:
+            if (man_cs is None and dev_cs == 0 and rst in (24, 25, 22, None)) or (man_cs == 5 and rst in (24, 25)):
+                lbl = f"GPIO{man_cs}" if man_cs is not None else "CE0"
+                diag_samples.append(f"{lbl}/RST={rst}:0x{vers[0]:02x}/0x{vers[1]:02x}")
+            if vers[0] in (0x12, 0x11, 0x13, 0x22) and vers[0] == vers[1]:
                 if cfg_dio0 is not None and chip_h is not None and cfg_dio0 not in claimed:
                     try:
                         lgpio.gpio_claim_input(chip_h, cfg_dio0, getattr(lgpio, "SET_PULL_DOWN", 0))
@@ -383,6 +415,10 @@ def probe_rpi5_lora() -> Optional[Any]:
                 pass
         for g in claimed:
             _release_gpio(chip_h, g)
+    now_m = time.monotonic()
+    if diag_samples and (now_m - _last_probe_diag_at) >= 20.0:
+        _last_probe_diag_at = now_m
+        print(f"[ISDC-CAM] LoRa SPI0 probe found no SX1278 ({', '.join(diag_samples)})", flush=True)
     if chip_h is not None and lgpio is not None:
         try:
             lgpio.gpiochip_close(chip_h)
@@ -721,8 +757,11 @@ class RpiPixhawkUartBridge:
             self.kill_started_at = time.monotonic()
             self.land_started_at = 0.0
             self.last_stage_tx = 0.0
+            print(f"[ISDC-KILL-FSM] STAGE=HOVER_WAIT (mode={int(self.hover_mode_id)}, gps_sats={self.gps_sats})", flush=True)
 
     def reset_kill_fsm(self) -> None:
+        if self.kill_stage != "IDLE":
+            print(f"[ISDC-KILL-FSM] RESET {self.kill_stage} -> IDLE", flush=True)
         self.kill_stage = "IDLE"
         self.land_started_at = 0.0
 
@@ -735,6 +774,7 @@ class RpiPixhawkUartBridge:
                 self.kill_stage = "LAND_SENT"
                 self.land_started_at = now
                 self.last_stage_tx = 0.0
+                print("[ISDC-KILL-FSM] STAGE=LAND_SENT (mode=9)", flush=True)
                 self.write_bytes(build_cmd_long(176, 1.0, 9.0, self.tx_seq, self.fc_sys_id))  # LAND(9)
                 self.tx_seq = (self.tx_seq + 1) & 0xFF
                 self.last_stage_tx = now
@@ -752,6 +792,7 @@ class RpiPixhawkUartBridge:
             ):
                 self.kill_stage = "DISARM_SENT"
                 self.last_stage_tx = 0.0
+                print("[ISDC-KILL-FSM] STAGE=DISARM_SENT (cmd=400)", flush=True)
             elif (now - self.last_stage_tx) >= 0.4:
                 self.last_stage_tx = now
                 self.write_bytes(build_cmd_long(176, 1.0, 9.0, self.tx_seq, self.fc_sys_id))  # MAV_CMD_DO_SET_MODE -> LAND(9)
@@ -1032,6 +1073,9 @@ class RpiKillMonitor:
         self._lock = threading.Lock()
         self.radio = probe_rpi5_lora()
         self.last_radio_probe_at = time.monotonic()
+        self.last_radio_check_at = time.monotonic()
+        self._radio_probing = False
+        self._resync_candidate: Optional[Tuple[int, int]] = None
         self.gpio_kill = _DirectGpioKill()
         self.fc_uart = RpiPixhawkUartBridge(exclude_port=exclude_uart_port)
         self.bme_logger = RpiBmeRcCsvLogger(out_dir=evidence_dir, rc_channel=rc_log_channel, hz=2.0)
@@ -1080,10 +1124,22 @@ class RpiKillMonitor:
         self.bme_logger.close()
         self.fc_uart.close()
 
-    def _is_fresh(self, epoch: int, nonce: int) -> bool:
+    def _is_fresh(self, epoch: int, nonce: int, now: Optional[float] = None) -> bool:
         if epoch > self.last_epoch:
+            self._resync_candidate = None
             return True
-        return epoch == self.last_epoch and nonce > self.last_nonce
+        if epoch == self.last_epoch and nonce > self.last_nonce:
+            self._resync_candidate = None
+            return True
+        # When link was lost (>2.5s) or reset to UNKNOWN, re-sync automatically to a rebooted/new Spotter
+        ts = time.monotonic() if now is None else now
+        link_lost = (self.last_rx_at <= 0.0) or ((ts - self.last_rx_at) > 2.5) or (self.state == "UNKNOWN")
+        if link_lost and epoch > 0:
+            if self._resync_candidate is not None and self._resync_candidate[0] == epoch and nonce > self._resync_candidate[1]:
+                self._resync_candidate = None
+                return True
+            self._resync_candidate = (epoch, nonce)
+        return False
 
     def poll(
         self,
@@ -1097,16 +1153,45 @@ class RpiKillMonitor:
             killed_edge = False
             alert: Optional[str] = None
 
-            # Auto re-probe LoRa SPI0 every 5s if not attached at boot
-            if self.radio is None and (now - self.last_radio_probe_at) >= 5.0:
+            # Auto re-probe LoRa SPI0 in a background thread every 4s without holding self._lock
+            if self.radio is None and not self._radio_probing and (now - self.last_radio_probe_at) >= 4.0:
                 self.last_radio_probe_at = now
-                self.radio = probe_rpi5_lora()
-                if self.radio is not None:
-                    self.freq_mhz = self.radio.freq_mhz
-                    print(f"[ISDC-CAM] LoRa RF locked live: {self.radio.name}", flush=True)
+                self._radio_probing = True
+
+                def _bg_probe() -> None:
+                    try:
+                        r = probe_rpi5_lora()
+                        if r is not None:
+                            with self._lock:
+                                if self.radio is None:
+                                    self.radio = r
+                                    self.freq_mhz = r.freq_mhz
+                                    self.last_radio_check_at = time.monotonic()
+                                    print(f"[ISDC-CAM] LoRa RF locked live: {r.name}", flush=True)
+                                else:
+                                    try:
+                                        r.spi.close()
+                                    except Exception:
+                                        pass
+                    finally:
+                        self._radio_probing = False
+
+                threading.Thread(target=_bg_probe, name="isdc-lora-probe", daemon=True).start()
+            elif self.radio is not None and (now - self.last_radio_check_at) >= 3.0 and (
+                self.last_rx_at <= 0.0 or (now - self.last_rx_at) > 2.5
+            ):
+                self.last_radio_check_at = now
+                if not self.radio.ensure_rx_healthy():
+                    print("[ISDC-CAM] LoRa SPI watchdog lost chip; scheduling re-probe", flush=True)
+                    try:
+                        self.radio.close()
+                    except Exception:
+                        pass
+                    self.radio = None
 
             # 0. Optional Direct Physical GPIO Kill Switch
-            if self.gpio_kill.poll_triggered():
+            direct_gpio_killed = self.gpio_kill.poll_triggered()
+            if direct_gpio_killed:
                 prev = self.state
                 self.state = "TRIGGERED"
                 self.last_rx_at = now
@@ -1122,7 +1207,7 @@ class RpiKillMonitor:
                     self.rssi_dbm = rssi
                     self.snr_db = snr
                     decoded = decode_kill_frame(raw)
-                    if decoded and self._is_fresh(decoded[0], decoded[1]):
+                    if decoded and self._is_fresh(decoded[0], decoded[1], now):
                         epoch, nonce, cmd, _ = decoded
                         self.last_epoch, self.last_nonce = epoch, nonce
                         self.last_rx_at = now
@@ -1140,65 +1225,34 @@ class RpiKillMonitor:
                             killed_edge = True
                             alert = f"RPi5 LoRa KILL -> 2s HOVER+LAND+DISARM (RSSI {rssi}dBm)"
 
-            # 2. Hotspot UDP :14555 from Spotter ESP32 / GCS
+            # 2. Hotspot UDP :14555 — READ-ONLY status & diagnostic queries only (LoRa RF solely controls kill state)
             while True:
                 try:
                     data, addr = self.udp_sock.recvfrom(1024)
                 except (BlockingIOError, OSError):
                     break
-                if len(data) == 16:
-                    decoded = decode_kill_frame(data)
-                    if decoded and self._is_fresh(decoded[0], decoded[1]):
-                        epoch, nonce, cmd, _ = decoded
-                        self.last_epoch, self.last_nonce = epoch, nonce
-                        self.last_rx_at = now
-                        self.rssi_dbm = -45
-                        self.snr_db = 9.0
-                        prev = self.state
-                        if cmd == 0x02:
-                            self.state = "TRIGGERED"
-                        elif cmd == 0x03:
-                            self.state = "ARMED_OK"
-                            self.fc_uart.reset_kill_fsm()
-                        elif prev != "TRIGGERED":
-                            self.state = "ARMED_OK"
-                        ack = encode_kill_ack(epoch, nonce, cmd, self.rssi_dbm, self.snr_db, 0 if self.state == "TRIGGERED" else 1)
-                        try:
-                            self.udp_sock.sendto(ack, addr)
-                        except OSError:
-                            pass
-                        if self.state == "TRIGGERED" and prev != "TRIGGERED":
-                            killed_edge = True
-                            alert = f"Spotter UDP KILL ({addr[0]}) -> 2s HOVER+LAND+DISARM"
-                elif data.startswith(b"{"):
+                if data.startswith(b"{"):
                     try:
-                        obj = json.loads(data.decode("utf-8", errors="ignore"))
-                        st = str(obj.get("kill_switch_state", "")).upper()
-                        prev = self.state
-                        self.last_rx_at = now
-                        if "rssi" in obj or "lora_rssi" in obj:
-                            self.rssi_dbm = int(obj.get("lora_rssi", obj.get("rssi", -45)))
-                        if "KILL" in st or "TRIGGER" in st:
-                            self.state = "TRIGGERED"
-                            if prev != "TRIGGERED":
-                                killed_edge = True
-                                alert = f"Spotter KILL ({addr[0]}) -> 2s HOVER+LAND+DISARM"
-                        elif "ARMED" in st:
-                            self.state = "ARMED_OK"
-                            self.fc_uart.reset_kill_fsm()
                         ack_js = json.dumps({
                             "ack": True,
+                            "transport": "LORA_RF_ONLY",
+                            "rf_chip": self.radio.name if self.radio is not None else "NO_LORA_SPI",
                             "kill_switch_state": self.state,
                             "fc_uart": self.fc_uart.port_label or "none",
                             "kill_stage": self.fc_uart.kill_stage,
                         }).encode("utf-8")
                         self.udp_sock.sendto(ack_js, addr)
-                    except ValueError:
+                    except OSError:
                         pass
 
-            # Dead-man check when radio or UDP was paired
-            if self.last_rx_at > 0 and (now - self.last_rx_at) > 2.5 and self.state == "ARMED_OK":
-                self.state = "UNKNOWN"
+            # Link-loss reset: when Spotter goes silent (>2.5s), forget its last state (ARMED_OK or TRIGGERED)
+            # and reset the kill FSM so a lost/restarting Spotter never leaves the drone stuck in KILL.
+            if not direct_gpio_killed and self.last_rx_at > 0 and (now - self.last_rx_at) > 2.5:
+                if self.state != "UNKNOWN":
+                    print(f"[ISDC-KILL-FSM] Spotter link lost (>2.5s) -> clearing {self.state} to UNKNOWN", flush=True)
+                    self.state = "UNKNOWN"
+                    self._resync_candidate = None
+                    self.fc_uart.reset_kill_fsm()
 
             self.gpio_kill.set_relay_killed(self.state == "TRIGGERED")
             if killed_edge or self.state == "TRIGGERED":
@@ -1215,3 +1269,35 @@ class RpiKillMonitor:
         with self._lock:
             k_val = 1.0 if self.state == "TRIGGERED" else (0.5 if self.state == "ARMED_OK" else 0.0)
             return float(self.rssi_dbm), float(self.snr_db), float(self.freq_mhz), k_val
+
+
+def diag_rpi5_lora_cli() -> int:
+    """Run one clean RPi 5 SPI0 + GPIO pull diagnostic and report hardware detection."""
+    if lgpio is not None:
+        try:
+            h = lgpio.gpiochip_open(0)
+            states = {}
+            for pin in (4, 5, 7, 17, 22, 24, 25, 27):
+                try:
+                    lgpio.gpio_claim_input(h, pin, getattr(lgpio, "SET_PULL_NONE", 0))
+                    states[pin] = lgpio.gpio_read(h, pin)
+                    _release_gpio(h, pin)
+                except Exception as exc:
+                    states[pin] = f"BUSY({exc})"
+            lgpio.gpiochip_close(h)
+            print("[LORA-DIAG] RPi5 idle levels:", ", ".join(f"GPIO{p}={v}" for p, v in states.items()))
+        except Exception as exc:
+            print(f"[LORA-DIAG] GPIO chip error: {exc}")
+    r = probe_rpi5_lora()
+    if r is not None:
+        print(f"[LORA-DIAG] PASS: locked {r.name} (reg42=0x{r._rreg(0x42):02x}, op01=0x{r._rreg(0x01):02x})")
+        r.close()
+        return 0
+    print("[LORA-DIAG] FAIL: no SX1278 answered 0x12/0x22 on SPI0 (check 3.3V/GND/MOSI/MISO/SCLK/CE0/RST24)")
+    return 1
+
+
+if __name__ == "__main__":
+    import sys as _sys
+    if "--diag-lora" in _sys.argv:
+        raise SystemExit(diag_rpi5_lora_cli())
