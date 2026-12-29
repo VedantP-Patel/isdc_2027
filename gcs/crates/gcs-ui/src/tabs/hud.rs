@@ -3,7 +3,7 @@ use crate::map_tiles::{draw_slippy_map_ex, meters_per_pixel};
 use crate::mission_geo::haversine_m;
 use crate::widgets::{
     draw_arc, draw_chevron, draw_floating_capsule_dock, draw_micro_icon, draw_pill_label,
-    draw_quadrotor_icon, wind_cardinal, MicroIcon,
+    draw_pill_label_centered, draw_quadrotor_icon, wind_cardinal, MicroIcon,
 };
 use crate::{
     collect_active_errors, default_cam_modes, theme, BenchCommand, CameraLayoutMode, GcsApp, HudFrameInputs,
@@ -107,13 +107,14 @@ impl GcsApp {
                 let dock_h = if compact_hud { 114.0_f32 } else { 130.0_f32 };
                 let pane_w = if show_cam2_dock { (dock_w - 16.0) * 0.5 } else { dock_w - 12.0 };
                 let pane_h = dock_h - 12.0;
-                let dials_left_x = vid_rect.right() - 242.0;
+                let _dials_left_x = vid_rect.right() - 242.0;
                 let cap_w = if compact_hud { 276.0_f32 } else { 316.0_f32 };
-                let dock_y = if (vid_rect.left() + 16.0 + dock_w + 12.0 + cap_w + 12.0) > dials_left_x {
-                    vid_rect.bottom() - dock_h - 64.0
-                } else {
-                    vid_rect.bottom() - dock_h - 16.0
-                };
+                let dock_y =
+                    if (vid_rect.left() + 16.0 + dock_w + 12.0) > (vid_rect.center().x - cap_w * 0.5 - 8.0) {
+                        vid_rect.bottom() - dock_h - 64.0
+                    } else {
+                        vid_rect.bottom() - dock_h - 16.0
+                    };
                 let dual_dock = egui::Rect::from_min_size(
                     egui::pos2(vid_rect.left() + 16.0, dock_y),
                     egui::vec2(dock_w, dock_h),
@@ -212,7 +213,7 @@ impl GcsApp {
                     pitch_rad: pitch,
                     reticle_dx_norm: rx_norm,
                     reticle_dy_norm: ry_norm,
-                    _pad0: 0.0,
+                    fit_to_screen: if self.fit_to_screen { 1.0 } else { 0.0 },
                     loupe_roi,
                     pip_rect: pip_rect_norm,
                     show_loupe: if self.show_loupe && snap.cam1_frame.is_some() { 1.0 } else { 0.0 },
@@ -223,6 +224,10 @@ impl GcsApp {
                     vision_lut_mode: self.vision_lut.as_f32(),
                     wb_r_gain: if self.auto_wb_enabled { self.wb_gains.0 } else { 1.0 },
                     wb_b_gain: if self.auto_wb_enabled { self.wb_gains.1 } else { 1.0 },
+                    cam1_rot180: if self.cam1_rot180 { 1.0 } else { 0.0 },
+                    cam2_rot180: if self.cam2_rot180 { 1.0 } else { 0.0 },
+                    _pad1: 0.0,
+                    _pad2: 0.0,
                 };
                 let p = ui.painter();
                 p.add(egui_wgpu::Callback::new_paint_callback(
@@ -550,15 +555,16 @@ impl GcsApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.is_fullscreen));
                 }
 
-                // Top-Center Compass Heading Tape + Clickable N-MODE/HDG badge (fitted inside gap)
+                // Top-Center Compass Heading Tape centered directly over crosshair + N-MODE/HDG badge beside it
                 let hdg_deg = snap.telemetry.yaw_rad.to_degrees().rem_euclid(360.0);
-                let top_gap_left = top_left.right() + 10.0;
-                let top_gap_right = top_right.left() - 10.0;
+                let top_gap_left = top_left.right() + 8.0;
+                let top_gap_right = top_right.left() - 8.0;
                 let nmode_w = 72.0_f32;
                 let tape_w = ((top_gap_right - top_gap_left) - nmode_w - 7.0).clamp(150.0, 264.0);
-                let group_left = (top_gap_left + top_gap_right - (tape_w + 7.0 + nmode_w)) * 0.5;
+                let max_tape_left = (top_gap_right - tape_w - nmode_w - 7.0).max(top_gap_left);
+                let tape_left = (vid_rect.center().x - tape_w * 0.5).clamp(top_gap_left, max_tape_left);
                 let tape_rect = egui::Rect::from_min_size(
-                    egui::pos2(group_left, vid_rect.top() + 14.0),
+                    egui::pos2(tape_left, vid_rect.top() + 14.0),
                     egui::vec2(tape_w, 30.0),
                 );
                 theme::paint_glass_card(p, tape_rect, 11.0);
@@ -949,6 +955,10 @@ impl GcsApp {
                                         egui::Slider::new(&mut self.cam_req_quality, 25..=90).text("Qual"),
                                     );
                                     ui.horizontal(|ui| {
+                                        ui.checkbox(&mut self.fit_to_screen, "Fit Screen");
+                                        ui.checkbox(&mut self.cam1_rot180, "Flip 180°");
+                                    });
+                                    ui.horizontal(|ui| {
                                         if ui.button("Apply Live").clicked() {
                                             let _ = self.bench_tx.send(BenchCommand::SetCamConfig {
                                                 cam_id: if self.swapped_cams { 1 } else { 0 },
@@ -1114,6 +1124,64 @@ impl GcsApp {
                             0 => *trigger_poi = true,
                             1 => *trigger_snap = true,
                             _ => *trigger_rec = true,
+                        }
+                    }
+                }
+
+                // Quick Video Controls Capsule: FIT/ASP | 180° | VRX/RPI source toggle
+                let vid_ctrl_bar = egui::Rect::from_min_size(
+                    egui::pos2(outer_left, act_bar.bottom() + 6.0),
+                    egui::vec2(outer_w, 26.0),
+                );
+                theme::paint_glass_card(p, vid_ctrl_bar, 8.0);
+                let vw = (vid_ctrl_bar.width() - 8.0) / 3.0;
+                let src_short = match self.video_source_mode {
+                    gcs_vision::VideoSourceMode::AutoVrxPrimary => "AUTO: VRX",
+                    gcs_vision::VideoSourceMode::AutoRpiPrimary => "AUTO: RPi",
+                    gcs_vision::VideoSourceMode::UsbVrxOnly => "VRX ONLY",
+                    gcs_vision::VideoSourceMode::RpiUdpOnly => "RPi ONLY",
+                };
+                for (v_idx, (v_lbl, v_on)) in [
+                    (if self.fit_to_screen { "FIT SCRN" } else { "ASPECT" }, self.fit_to_screen),
+                    (if self.cam1_rot180 { "ROT 180°" } else { "ROT 0°" }, self.cam1_rot180),
+                    (src_short, true),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let vr = egui::Rect::from_min_size(
+                        egui::pos2(vid_ctrl_bar.left() + 4.0 + v_idx as f32 * vw + 2.0, vid_ctrl_bar.top() + 3.0),
+                        egui::vec2(vw - 4.0, vid_ctrl_bar.height() - 6.0),
+                    );
+                    let vresp = ui
+                        .interact(vr, ui.id().with(("hud_vid_ctrl", v_idx)), egui::Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    p.rect_filled(
+                        vr,
+                        5.0,
+                        if v_on {
+                            egui::Color32::from_rgba_unmultiplied(14, 116, 144, 115)
+                        } else if vresp.hovered() {
+                            egui::Color32::from_rgb(44, 52, 66)
+                        } else {
+                            theme::BG_ELEVATED
+                        },
+                    );
+                    p.text(
+                        vr.center(),
+                        egui::Align2::CENTER_CENTER,
+                        v_lbl,
+                        egui::FontId::monospace(9.0),
+                        if v_on { theme::ACCENT_CYAN } else { theme::TEXT_MUTED },
+                    );
+                    if vresp.clicked() {
+                        match v_idx {
+                            0 => self.fit_to_screen = !self.fit_to_screen,
+                            1 => self.cam1_rot180 = !self.cam1_rot180,
+                            _ => {
+                                self.video_source_mode = self.video_source_mode.next();
+                                let _ = self.bench_tx.send(BenchCommand::SetVideoSourceMode(self.video_source_mode));
+                            }
                         }
                     }
                 }
@@ -1462,7 +1530,7 @@ impl GcsApp {
                     p.text(
                         standby_pill.center(),
                         egui::Align2::CENTER_CENTER,
-                        "CAM 1 STANDBY  •  UDP :5600",
+                        "CAM 1 STANDBY  •  VRX / UDP :5600",
                         egui::FontId::monospace(9.5),
                         theme::TEXT_MUTED,
                     );
@@ -1478,9 +1546,9 @@ impl GcsApp {
                             .clone()
                             .unwrap_or_else(|| "FC Emergency E-Stop".to_string())
                     };
-                    draw_pill_label(
+                    draw_pill_label_centered(
                         p,
-                        egui::pos2(vid_rect.center().x - 165.0, vid_rect.top() + 86.0),
+                        egui::pos2(vid_rect.center().x, vid_rect.top() + 86.0),
                         &format!("KILL SWITCH ACTIVATED — {reason}"),
                         theme::SEMANTIC_CRIT,
                     );
@@ -1489,9 +1557,9 @@ impl GcsApp {
                     distance_to_fence_m(snap.telemetry.gps_lat, snap.telemetry.gps_lon, &self.fence_points)
                 {
                     if d_fence < 15.0 {
-                        draw_pill_label(
+                        draw_pill_label_centered(
                             p,
-                            egui::pos2(vid_rect.center().x - 85.0, vid_rect.top() + 58.0),
+                            egui::pos2(vid_rect.center().x, vid_rect.top() + 58.0),
                             &format!("FENCE PROXIMITY: {d_fence:.1} m"),
                             theme::SEMANTIC_CRIT,
                         );
@@ -1500,9 +1568,9 @@ impl GcsApp {
                 for ad in &snap.adsb_targets {
                     let d_m = haversine_m(snap.telemetry.gps_lat, snap.telemetry.gps_lon, ad.lat, ad.lon);
                     if d_m < 2000.0 {
-                        draw_pill_label(
+                        draw_pill_label_centered(
                             p,
-                            egui::pos2(vid_rect.center().x - 95.0, vid_rect.top() + 80.0),
+                            egui::pos2(vid_rect.center().x, vid_rect.top() + 80.0),
                             &format!("ADS-B {} {:.0}m ALT {:.0}m", ad.callsign, d_m, ad.alt_m),
                             theme::SEMANTIC_WARN,
                         );
@@ -1511,9 +1579,9 @@ impl GcsApp {
                 }
                 if let Some((ref msg, ts)) = self.snap_toast {
                     if ts.elapsed().as_secs_f32() < 2.5 {
-                        draw_pill_label(
+                        draw_pill_label_centered(
                             p,
-                            egui::pos2(vid_rect.center().x - 75.0, vid_rect.top() + 80.0),
+                            egui::pos2(vid_rect.center().x, vid_rect.top() + 80.0),
                             msg,
                             theme::ACCENT_LIME,
                         );
@@ -1543,15 +1611,20 @@ impl GcsApp {
                     } else {
                         let box_aspect = cam1_pane.width() / cam1_pane.height().max(1.0);
                         let tex_aspect = f.width.max(1) as f32 / f.height.max(1) as f32;
-                        if box_aspect > tex_aspect {
+                        let fit_wider = if self.fit_to_screen {
+                            box_aspect > tex_aspect
+                        } else {
+                            box_aspect < tex_aspect
+                        };
+                        if fit_wider {
+                            let h = cam1_pane.width() / tex_aspect;
+                            egui::Rect::from_center_size(cam1_pane.center(), egui::vec2(cam1_pane.width(), h))
+                        } else {
                             let w = cam1_pane.height() * tex_aspect;
                             egui::Rect::from_center_size(
                                 cam1_pane.center(),
                                 egui::vec2(w, cam1_pane.height()),
                             )
-                        } else {
-                            let h = cam1_pane.width() / tex_aspect;
-                            egui::Rect::from_center_size(cam1_pane.center(), egui::vec2(cam1_pane.width(), h))
                         }
                     }
                 } else {
@@ -1570,10 +1643,15 @@ impl GcsApp {
                     let scan_t = (self.start_time.elapsed().as_secs_f32() * 1.4).fract();
 
                     for b in &snap.detections.boxes {
-                        let x0 = cam1_draw_rect.left() + b.bbox_norm[0] * cam1_draw_rect.width();
-                        let y0 = cam1_draw_rect.top() + b.bbox_norm[1] * cam1_draw_rect.height();
-                        let x1 = cam1_draw_rect.left() + b.bbox_norm[2] * cam1_draw_rect.width();
-                        let y1 = cam1_draw_rect.top() + b.bbox_norm[3] * cam1_draw_rect.height();
+                        let (bn0, bn1, bn2, bn3) = if self.cam1_rot180 {
+                            (1.0 - b.bbox_norm[2], 1.0 - b.bbox_norm[3], 1.0 - b.bbox_norm[0], 1.0 - b.bbox_norm[1])
+                        } else {
+                            (b.bbox_norm[0], b.bbox_norm[1], b.bbox_norm[2], b.bbox_norm[3])
+                        };
+                        let x0 = cam1_draw_rect.left() + bn0 * cam1_draw_rect.width();
+                        let y0 = cam1_draw_rect.top() + bn1 * cam1_draw_rect.height();
+                        let x1 = cam1_draw_rect.left() + bn2 * cam1_draw_rect.width();
+                        let y1 = cam1_draw_rect.top() + bn3 * cam1_draw_rect.height();
                         let c_len = ((x1 - x0).min(y1 - y0) * 0.25).clamp(8.0, 20.0);
                         let is_pinned = self.pinned_target_id == Some(b.id);
                         let box_col = if is_pinned { theme::ACCENT_CYAN } else { theme::ACCENT_LIME };
@@ -1623,12 +1701,8 @@ impl GcsApp {
                     }
                 }
 
-                // 7. CENTERED FLOATING COMMAND CAPSULE (centered in bottom gap so it never overlaps dual_dock or dials)
-                let cap_cx = if compact_hud && (dual_dock.right() + 12.0 + cap_w + 12.0) <= dials_left_x {
-                    (dual_dock.right() + dials_left_x) * 0.5
-                } else {
-                    vid_rect.center().x
-                };
+                // 7. CENTERED FLOATING COMMAND CAPSULE (centered strictly at vid_rect.center().x)
+                let cap_cx = vid_rect.center().x;
                 let capsule = egui::Rect::from_center_size(
                     egui::pos2(cap_cx, vid_rect.bottom() - 34.0),
                     egui::vec2(cap_w, 40.0),

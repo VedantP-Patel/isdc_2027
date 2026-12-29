@@ -307,7 +307,7 @@ impl GcsApp {
                             }
                             CalSubTab::RadioCal => {
                                 if self.cal_3d.rc_cal_active {
-                                    for (i, &pwm) in snap.rc_channels.iter().enumerate() {
+                                    for (i, &pwm) in snap.rc_channels[..8].iter().enumerate() {
                                         self.cal_3d.rc_min[i] = self.cal_3d.rc_min[i].min(pwm);
                                         self.cal_3d.rc_max[i] = self.cal_3d.rc_max[i].max(pwm);
                                     }
@@ -315,7 +315,7 @@ impl GcsApp {
                                 ui.columns(2, |cols| {
                                     bento_card().show(&mut cols[0], |ui| {
                                         ui.horizontal(|ui| {
-                                            ui.heading("RC Radio Calibration (CH1–CH8)");
+                                            ui.heading("RC Radio Calibration (CH1–CH9)");
                                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                                 if ui.add_enabled(bench_unlocked && fc_connected, egui::Button::new("Write RC Min/Max to FC")).clicked() {
                                                     for ch in 0..8 {
@@ -332,20 +332,32 @@ impl GcsApp {
                                                 if ui.button(if self.cal_3d.rc_cal_active { "Done Capturing" } else { "Calibrate Radio" }).clicked() {
                                                     self.cal_3d.rc_cal_active = !self.cal_3d.rc_cal_active;
                                                     if self.cal_3d.rc_cal_active {
-                                                        self.cal_3d.rc_min = snap.rc_channels;
-                                                        self.cal_3d.rc_max = snap.rc_channels;
+                                                        self.cal_3d.rc_min.copy_from_slice(&snap.rc_channels[..8]);
+                                                        self.cal_3d.rc_max.copy_from_slice(&snap.rc_channels[..8]);
                                                     }
                                                 }
                                             });
                                         });
                                         ui.add_space(6.0);
-                                        for (i, &pwm) in snap.rc_channels.iter().enumerate() {
+                                        for (i, &pwm) in snap.rc_channels[..8].iter().enumerate() {
                                             let frac = ((pwm as f32 - 1000.0) / 1000.0).clamp(0.0, 1.0);
                                             ui.horizontal(|ui| {
                                                 ui.monospace(format!("CH{}: {pwm:4} [{:4}..{:4}]", i + 1, self.cal_3d.rc_min[i], self.cal_3d.rc_max[i]));
                                                 ui.add(egui::ProgressBar::new(frac).desired_width(170.0));
                                             });
                                         }
+                                        let ch9 = snap.rc_channels[8];
+                                        let ch9_tag = if ch9 <= 1300 {
+                                            "PHOTO (<=1300)"
+                                        } else if ch9 >= 1700 {
+                                            "BME CSV (>=1700)"
+                                        } else {
+                                            "REST"
+                                        };
+                                        ui.horizontal(|ui| {
+                                            ui.monospace(format!("CH9: {ch9:4} [{ch9_tag}]"));
+                                            ui.add(egui::ProgressBar::new(((ch9 as f32 - 1000.0) / 1000.0).clamp(0.0, 1.0)).desired_width(170.0));
+                                        });
                                     });
                                     bento_card().show(&mut cols[1], |ui| {
                                         ui.heading("Mode-2 Dual-Stick Gimbal Visualizer");
@@ -949,30 +961,32 @@ impl GcsApp {
                                             .map(|(p, t)| format!("{p:.2} hPa / {t:.1}°C"))
                                             .unwrap_or_else(|| {
                                                 if snap.bme_chip_id == Some(0x60) || snap.bme_chip_id == Some(0x58) {
-                                                    "Handled by Lua bme280_atmo".to_string()
+                                                    "RPi I2C1".to_string()
                                                 } else {
-                                                    "Not probed (check BARO_PROBE_EXT=2)".to_string()
+                                                    "Not probed (check RPi I2C1)".to_string()
                                                 }
                                             });
                                         let chip_str = match snap.bme_chip_id {
                                             Some(0x60) => "BME280 (0x60) T+P+RH",
                                             Some(0x58) => "BMP280 (0x58) No RH Hardware",
-                                            Some(0) => "Not found on I2C 0..4",
+                                            Some(0x38) => "AHT20 (0x38) T+RH",
+                                            Some(0) => "Not found on RPi I2C1",
                                             Some(_) => "Unknown ID",
-                                            None => "Lua idle",
+                                            None => "Waiting RPi I2C1",
                                         };
                                         let rh = match (snap.telemetry.esp_humidity_pct, snap.bme_chip_id) {
                                             (Some(h), Some(0x60)) => format!("{h:.1}% RH"),
+                                            (Some(h), Some(0x38)) => format!("{h:.1}% RH"),
                                             (Some(h), Some(0x58)) => format!("{h:.0}% (BMP280 has no RH)"),
                                             (Some(h), _) if (h - 100.0).abs() < 0.05 => {
-                                                "100% (No RH sensor / deploy Lua below)".to_string()
+                                                "100% (No RH sensor)".to_string()
                                             }
                                             (Some(h), _) => format!("{h:.1}% RH"),
                                             (None, _) => "Waiting".to_string(),
                                         };
                                         let probe_ext = snap.fc_params.get("BARO_PROBE_EXT").copied().unwrap_or(0.0);
                                         let scr_en = snap.fc_params.get("SCR_ENABLE").copied().unwrap_or(0.0);
-                                        let atmo_col = if snap.bme_chip_id == Some(0x60) {
+                                        let atmo_col = if snap.bme_chip_id == Some(0x60) || snap.bme_chip_id == Some(0x38) {
                                             theme::SEMANTIC_SAFE
                                         } else if snap.bme_chip_id == Some(0x58) {
                                             theme::SEMANTIC_WARN
@@ -987,19 +1001,9 @@ impl GcsApp {
                                         );
                                     });
                                     ui.horizontal_wrapped(|ui| {
-                                        let can_deploy = fc_connected && bench_unlocked && !snap.telemetry.armed && !snap.mavftp_status.active;
-                                        if ui.add_enabled(can_deploy, egui::Button::new("1-Click Deploy BME280 Humidity Lua -> Pixhawk SD (MAVFTP)")).clicked() {
-                                            let _ = self.bench_tx.send(BenchCommand::DeployBme280Lua(self.output_dir.clone()));
-                                            self.bench_status = Some("Starting atomic param backup + MAVFTP upload...".to_string());
-                                        }
                                         if ui.add_enabled(fc_connected && bench_unlocked && !snap.telemetry.armed, egui::Button::new("Reboot FC")).clicked() {
                                             let _ = self.bench_tx.send(BenchCommand::RebootFc);
                                             self.bench_status = Some("Sent MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN".to_string());
-                                        }
-                                        if ui.add_enabled(fc_connected && bench_unlocked && !snap.telemetry.armed, egui::Button::new("Native Baro2 Only (No Lua)")).clicked() {
-                                            let _ = self.bench_tx.send(BenchCommand::SetParam("BARO_PROBE_EXT".to_string(), 2.0));
-                                            let _ = self.bench_tx.send(BenchCommand::SetParam("SCR_ENABLE".to_string(), 0.0));
-                                            self.bench_status = Some("Set BARO_PROBE_EXT=2, SCR_ENABLE=0 (Reboot FC to apply)".to_string());
                                         }
                                         if snap.mavftp_status.active && snap.mavftp_status.total_bytes > 0 {
                                             let frac = snap.mavftp_status.bytes_written as f32 / snap.mavftp_status.total_bytes as f32;

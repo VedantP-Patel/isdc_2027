@@ -3,8 +3,54 @@
 pub mod edge_rx;
 pub mod postprocess;
 pub mod recorder;
+pub mod vrx_rx;
 
 use gcs_protocol::DetectionBoxSet;
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum VideoSourceMode {
+    /// USB VRX primary when live, auto-fallback to RPi UDP :5600; uses RPi as Cam2 when both live.
+    AutoVrxPrimary,
+    /// RPi UDP :5600 primary when live, auto-fallback to USB VRX if UDP offline.
+    AutoRpiPrimary,
+    /// Force USB VRX feed only.
+    UsbVrxOnly,
+    /// Force RPi UDP :5600 feed only.
+    RpiUdpOnly,
+}
+
+impl VideoSourceMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AutoVrxPrimary => "AUTO (USB VRX -> RPi UDP)",
+            Self::AutoRpiPrimary => "AUTO (RPi UDP -> USB VRX)",
+            Self::UsbVrxOnly => "USB VRX Only",
+            Self::RpiUdpOnly => "RPi UDP Only",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::AutoVrxPrimary => Self::AutoRpiPrimary,
+            Self::AutoRpiPrimary => Self::UsbVrxOnly,
+            Self::UsbVrxOnly => Self::RpiUdpOnly,
+            Self::RpiUdpOnly => Self::AutoVrxPrimary,
+        }
+    }
+}
+
+/// Rotate an RGBA LiveFrame by 180 degrees cleanly (reverses 4-byte pixels in sequence).
+pub fn rotate_live_frame_180(frame: &LiveFrame) -> LiveFrame {
+    let expected = (frame.width as usize).saturating_mul(frame.height as usize).saturating_mul(4);
+    if frame.width == 0 || frame.height == 0 || frame.rgba.len() < expected {
+        return frame.clone();
+    }
+    let mut out = Vec::with_capacity(expected);
+    for px in frame.rgba[..expected].chunks_exact(4).rev() {
+        out.extend_from_slice(px);
+    }
+    LiveFrame { width: frame.width, height: frame.height, rgba: out, seq: frame.seq }
+}
 
 #[derive(Clone, Debug)]
 pub struct LiveFrame {
@@ -75,5 +121,27 @@ mod tests {
         let roi = compute_loupe_roi(&set, 4.0).unwrap();
         assert!((roi[2] - roi[0] - 0.25).abs() < 1e-4);
         assert!(roi[0] >= 0.0 && roi[2] <= 1.0);
+    }
+
+    #[test]
+    fn rotate_live_frame_180_flips_corners_exact() {
+        let f = LiveFrame {
+            width: 2,
+            height: 2,
+            rgba: vec![
+                1, 0, 0, 255, 2, 0, 0, 255,
+                3, 0, 0, 255, 4, 0, 0, 255,
+            ],
+            seq: 9,
+        };
+        let r = rotate_live_frame_180(&f);
+        assert_eq!(
+            r.rgba,
+            vec![
+                4, 0, 0, 255, 3, 0, 0, 255,
+                2, 0, 0, 255, 1, 0, 0, 255,
+            ]
+        );
+        assert_eq!(r.seq, 9);
     }
 }

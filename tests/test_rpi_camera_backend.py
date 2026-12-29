@@ -5,8 +5,7 @@ import os
 import sys
 import unittest
 
-_REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
-sys.path.insert(0, os.path.join(_REPO, "ros2_ws", "src", "mars_autonomy", "scripts"))
+_REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(_REPO, "scripts"))
 
 from rpi_camera_backend import (  # noqa: E402
@@ -152,9 +151,9 @@ class TestRpiCameraStack(unittest.TestCase):
             self.assertEqual(evt, "RPI_BME_LOG_ON_S1")
             self.assertTrue(logger.logging_active)
             logger.close()
-            csv_files = [f for f in os.listdir(td) if f.endswith(".csv")]
+            csv_files = [f for f in os.listdir(os.path.join(td, "Telemetry")) if f.endswith(".csv")]
             self.assertEqual(len(csv_files), 1)
-            with open(os.path.join(td, csv_files[0]), encoding="utf-8") as fh:
+            with open(os.path.join(td, "Telemetry", csv_files[0]), encoding="utf-8") as fh:
                 txt = fh.read()
             self.assertIn("26.50,912.30,48.0", txt)
 
@@ -183,7 +182,7 @@ class TestRpiCameraStack(unittest.TestCase):
         mon._resync_candidate = None
         mon.gpio_kill = type("G", (), {"poll_triggered": lambda s: False, "set_relay_killed": lambda s, k: None})()
         mon.fc_uart = RpiPixhawkUartBridge(exclude_port="")
-        mon.bme_logger = type("L", (), {"update": lambda s, b, extra_atmo=None: None})()
+        mon.bme_logger = type("L", (), {"update": lambda *a, **kw: None})()
         mon.udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         mon.udp_sock.setblocking(False)
         try:
@@ -275,6 +274,245 @@ class TestRpiCameraStack(unittest.TestCase):
             self.assertEqual(drv.rst_pin, 24)
             self.assertEqual(opened[0], (0, 0))
             drv.close()
+
+    def test_bitbang_read_reg42_and_diag_cli_guard(self):
+        from unittest import mock
+        import isdc_lora_kill as kl
+
+        tx_bits = []
+        # Shift out 0x12 (0b00010010) on second byte of first read (0x42) and 0x85 on second read (0x01)
+        miso_bytes = [0x00, 0x12, 0x00, 0x85]
+        bit_cursor = {"i": 0, "cs": 1}
+
+        def fake_write(h, pin, val):
+            if pin == 8:
+                bit_cursor["cs"] = val
+            elif pin == 10 and bit_cursor["cs"] == 0:
+                tx_bits.append(val)
+
+        def fake_read(h, pin):
+            if pin != 9:
+                return 0
+            idx = bit_cursor["i"]
+            byte_idx = idx // 8
+            bit_idx = 7 - (idx % 8)
+            bit_cursor["i"] += 1
+            return (miso_bytes[byte_idx] >> bit_idx) & 1
+
+        fake_lgpio = type("L", (), {
+            "SET_PULL_NONE": 0,
+            "gpio_claim_output": staticmethod(lambda h, p, v: None),
+            "gpio_claim_input": staticmethod(lambda h, p, fl=0: None),
+            "gpio_write": staticmethod(fake_write),
+            "gpio_read": staticmethod(fake_read),
+            "gpio_free": staticmethod(lambda h, p: None),
+        })()
+        with mock.patch.object(kl, "lgpio", fake_lgpio):
+            v42, op01 = kl._bitbang_read_reg42(1, sclk=11, mosi=10, miso=9, cs=8, rst=24)
+            self.assertEqual(v42, 0x12)
+            self.assertEqual(op01, 0x85)
+        with mock.patch.object(kl, "_companion_pids_running", return_value=[999]):
+            self.assertEqual(kl.diag_rpi5_lora_cli(wiring=True), 2)
+
+    def test_usb_esp_kill_rx_reader_parses_states_and_excludes_port(self):
+        import socket
+        import time as _t
+        import isdc_lora_kill as kl
+
+        self.assertIsNone(kl._UsbEspKillRxReader.parse_rx_json('{"kill_switch_state":"ARMED_OK"}'))
+        parsed = kl._UsbEspKillRxReader.parse_rx_json(
+            '{"role":"ISDC_LORA_RX","rf_chip":"SX1278","freq_mhz":433.20,"lora_rssi":-54,"lora_snr":8.5,"kill_switch_state":"TRIGGERED"}'
+        )
+        self.assertEqual(parsed["state"], "TRIGGERED")
+        self.assertEqual(parsed["rssi"], -54)
+        self.assertAlmostEqual(parsed["freq_mhz"], 433.2, places=1)
+
+        mon = kl.RpiKillMonitor.__new__(kl.RpiKillMonitor)
+        mon._lock = __import__("threading").Lock()
+        mon._t0 = _t.monotonic()
+        mon._spi_disabled = True
+        mon.radio = None
+        mon.last_radio_probe_at = _t.monotonic()
+        mon.last_radio_check_at = _t.monotonic()
+        mon._radio_probing = False
+        mon._resync_candidate = None
+        mon.gpio_kill = type("G", (), {"poll_triggered": lambda s: False, "set_relay_killed": lambda s, k: None})()
+        fc = RpiPixhawkUartBridge(exclude_port="")
+        uart_written = []
+        fc.write_bytes = lambda data: uart_written.append(data)
+        mon.fc_uart = fc
+        mon.bme_logger = type("L", (), {"update": lambda *a, **kw: None})()
+        mon.i2c_bme = type("I", (), {"poll": lambda s, now: None})()
+        mon.udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        mon.udp_sock.setblocking(False)
+        mon.last_epoch = 0
+        mon.last_nonce = 0
+        mon.state = "UNKNOWN"
+        mon.rssi_dbm = -120
+        mon.snr_db = -20.0
+        mon.freq_mhz = 433.2
+        mon.last_rx_at = 0.0
+        mon._mav_seq = 0
+        mon._last_comp_hb_at = 0.0
+        mon._last_telem_push_at = 0.0
+        mon._last_pushed_state = "UNKNOWN"
+        scripted = [[{"state": "TRIGGERED", "rssi": -50, "snr": 9.0, "freq_mhz": 433.2, "rf_chip": "SX1278"}],
+                    [{"state": "UNKNOWN", "rssi": -127, "snr": -20.0, "freq_mhz": 433.2, "rf_chip": "SX1278"}]]
+        mon.usb_rx = type("U", (), {
+            "claimed_port": "/dev/ttyUSB0",
+            "rf_label": "SX1278@433.2(USB:ttyUSB0)",
+            "poll_updates": lambda s, now=None: scripted.pop(0) if scripted else [],
+        })()
+        try:
+            gs = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                killed, _ = mon.poll(gs, [], 14550)
+                self.assertTrue(killed)
+                self.assertEqual(mon.fc_uart.kill_stage, "HOVER_WAIT")
+                self.assertEqual(mon.fc_uart.exclude_port, "/dev/ttyUSB0")
+                self.assertTrue(any(b"lora_kill" in p for p in uart_written))
+                self.assertTrue(any(b"ISDC KILL SWITCH ON" in p for p in uart_written))
+                killed2, _ = mon.poll(gs, [], 14550)
+                self.assertFalse(killed2)
+                self.assertEqual(mon.state, "UNKNOWN")
+                self.assertEqual(mon.fc_uart.kill_stage, "IDLE")
+            finally:
+                gs.close()
+        finally:
+            mon.udp_sock.close()
+
+    def test_ch9_hysteresis_gps24_and_auto_video_fallback(self):
+        import struct as _st
+        import tempfile as _tf
+        from unittest import mock
+        import isdc_lora_kill as kl
+        import rpi5_cam_stream as cam
+
+        # 1. GPS_RAW_INT (#24) unpacks true lat/lon instead of shifting lon into lat
+        bridge = RpiPixhawkUartBridge()
+        lat_i = int(round(21.16139 * 1e7))
+        lon_i = int(round(72.78568 * 1e7))
+        gp24_pay = _st.pack("<QiiiHHHHBB", 123456, lat_i, lon_i, 15000, 120, 180, 10, 90, 3, 12)
+        pkt24 = kl.pack_mav2(24, gp24_pay, 1, sys_id=1, comp_id=1)
+        bridge.rx_buf.extend(pkt24)
+        bridge._inspect_mav_frames()
+        self.assertAlmostEqual(bridge.lat_deg, 21.16139, places=5)
+        self.assertAlmostEqual(bridge.lon_deg, 72.78568, places=5)
+        self.assertEqual(bridge.gps_sats, 12)
+
+        # 2. RC_CHANNELS (#65) propagates CH9 (>=1700 BME CSV with hysteresis, <=1300 photo snap)
+        chans = [1500] * 18
+        chans[8] = 1820
+        rc65_pay = _st.pack("<I18HB", 0, *chans, 95)
+        bridge.rx_buf.extend(kl.pack_mav2(65, rc65_pay, 2, sys_id=1, comp_id=1))
+        bridge._inspect_mav_frames()
+        self.assertEqual(bridge.rc_channels[8], 1820)
+
+        with _tf.TemporaryDirectory() as td:
+            logger = kl.RpiBmeRcCsvLogger(out_dir=td, rc_channel=9, hz=2.0)
+            # 1600 bump around 1500 rest stays off
+            bridge.rc_channels[8] = 1600
+            self.assertIsNone(logger.update(bridge, now=1.0))
+            self.assertFalse(logger.logging_active)
+            # >=1700 sustained >=200ms starts logging without needing max 2000
+            bridge.rc_channels[8] = 1820
+            self.assertIsNone(logger.update(bridge, now=2.0))
+            evt = logger.update(bridge, kill_state="ARMED_OK", lora_rssi_dbm=-88, now=2.25)
+            self.assertEqual(evt, "RPI_BME_LOG_ON_S1")
+            self.assertTrue(logger.logging_active)
+            # Check clean 24h IST time, 0.5s-aligned elapsed timing, readable key columns first, & summary file
+            with open(logger.csv_path, "r", encoding="utf-8") as cf:
+                csv_body = cf.read()
+            self.assertIn("ist_time,elapsed_s,flight_mode,armed,agl_m,agl_ft,temp_c,pressure_hpa,humidity_pct", csv_body)
+            self.assertIn(",0.0,STABILIZE,DISARMED,", csv_body)
+            self.assertIn(",1,1820", csv_body)
+            # Hysteresis holds through 1650 and pauses after 1.5s debounce below 1625
+            bridge.rc_channels[8] = 1650
+            logger.update(bridge, now=2.8)
+            self.assertTrue(logger.logging_active)
+            bridge.rc_channels[8] = 1500
+            self.assertIsNone(logger.update(bridge, now=3.0))
+            self.assertTrue(logger.logging_active)
+            self.assertEqual(logger.update(bridge, now=4.55), "RPI_BME_LOG_OFF_S1")
+            self.assertFalse(logger.logging_active)
+            self.assertTrue(os.path.exists(logger.summary_path))
+            logger.close()
+
+            # CH9<=1300 photo trigger: 150ms hold fires once until re-armed >=1375
+            trig = cam._Ch9PhotoTrigger()
+            self.assertFalse(trig.poll(1500, 1.0))
+            self.assertFalse(trig.poll(1200, 1.10))
+            self.assertTrue(trig.poll(1200, 1.30))
+            self.assertFalse(trig.poll(1200, 1.50))
+            self.assertFalse(trig.poll(1450, 1.60))
+            self.assertFalse(trig.poll(1200, 1.70))
+            self.assertTrue(trig.poll(1200, 1.90))
+
+            # Auto video recorder creates valid RIFF MJPEG .avi fallback when ffmpeg is absent
+            with mock.patch("shutil.which", return_value=None):
+                rec = cam._RpiAutoVideoRecorder(out_dir=td, fps=15.0)
+                rec.write_frame(b"\xff\xd8\xff\xe0TESTJPEG\xff\xd9", 640, 480, 15.0, 10.0)
+                rec.close()
+                self.assertIsNotNone(rec.current_path)
+                self.assertIn("Videos", rec.current_path)
+                self.assertIn("_IST.avi", rec.current_path)
+                with open(rec.current_path, "rb") as rf:
+                    raw_avi = rf.read()
+                self.assertTrue(raw_avi.startswith(b"RIFF"))
+                self.assertIn(b"MJPG", raw_avi)
+                self.assertIn(b"idx1", raw_avi)
+
+    def test_rpi_i2c_bme_fallback_reads_bme280_and_aht20(self):
+        import struct as _st
+        from unittest import mock
+        import isdc_lora_kill as kl
+
+        # Fake BME280 (0x60) at 0x76
+        cal_88 = _st.pack("<HhhHhhhhhhhh", 27504, 26435, -1000, 36477, -10685, 3024, 2855, 140, -7, 15500, -14600, 6000)
+        e_bytes = _st.pack("<hBbbbb", 350, 0, 20, 0, 30, 30)
+        raw_f7 = bytes([0x65, 0x5A, 0xC0, 0x7E, 0xED, 0x00, 0x67, 0x20])
+        state = {"reg": None, "addr": None}
+
+        def fake_open(p, flags):
+            return 99
+
+        def fake_ioctl(fd, req, addr):
+            state["addr"] = addr
+
+        def fake_write(fd, data):
+            if len(data) == 1:
+                state["reg"] = data[0]
+
+        def fake_read(fd, n):
+            if state["addr"] != 0x76:
+                raise OSError(121, "Remote I/O")
+            r = state["reg"]
+            if r == 0xD0:
+                return bytes([0x60])
+            if r == 0x88:
+                return cal_88
+            if r == 0xA1:
+                return bytes([75])
+            if r == 0xE1:
+                return e_bytes
+            if r == 0xF7:
+                return raw_f7
+            return bytes(n)
+
+        with mock.patch("os.path.exists", return_value=True), \
+                mock.patch("os.open", side_effect=fake_open), \
+                mock.patch("os.close"), \
+                mock.patch("fcntl.ioctl", side_effect=fake_ioctl), \
+                mock.patch("os.write", side_effect=fake_write), \
+                mock.patch("os.read", side_effect=fake_read):
+            fb = kl._RpiI2cBmeFallback(bus=1)
+            res = fb.poll(100.0)
+            self.assertIsNotNone(res)
+            cid, tc, phpa, hpct = res
+            self.assertEqual(cid, 0x60)
+            self.assertTrue(15.0 < tc < 40.0)
+            self.assertTrue(800.0 < phpa < 1100.0)
+            self.assertTrue(0.0 <= hpct <= 99.9)
 
     def test_local_ipv4_bcasts_returns_valid_non_loopback_ips(self):
         import socket

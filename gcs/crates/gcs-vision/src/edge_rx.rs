@@ -195,6 +195,7 @@ fn configure_udp_rx_buf(sock: &UdpSocket, bytes: i32) {
 
 pub struct EdgeRpiLink {
     pub latest_frame: Arc<Mutex<Option<Arc<LiveFrame>>>>,
+    pub last_rx_at: Arc<Mutex<Option<Instant>>>,
     pub latest_boxes: Arc<Mutex<Option<(DetectionBoxSet, Instant)>>>,
     pub latest_caps: Arc<Mutex<Option<RemoteCamCaps>>>,
     pub last_peer: Arc<Mutex<Option<SocketAddr>>>,
@@ -207,6 +208,7 @@ pub struct EdgeRpiLink {
 impl EdgeRpiLink {
     pub fn spawn(bind_port: u16, cam_id: u8) -> Self {
         let latest_frame = Arc::new(Mutex::new(None));
+        let last_rx_at = Arc::new(Mutex::new(None));
         let latest_boxes = Arc::new(Mutex::new(None));
         let latest_caps = Arc::new(Mutex::new(None));
         let last_peer = Arc::new(Mutex::new(None));
@@ -229,6 +231,7 @@ impl EdgeRpiLink {
             let pending_jpeg: Arc<(Mutex<Option<Vec<u8>>>, Condvar)> =
                 Arc::new((Mutex::new(None), Condvar::new()));
             let f_dec = Arc::clone(&latest_frame);
+            let r_dec = Arc::clone(&last_rx_at);
             let mail_dec = Arc::clone(&pending_jpeg);
             std::thread::Builder::new()
                 .name(format!("isdc-edge-dec{cam_id}"))
@@ -259,6 +262,9 @@ impl EdgeRpiLink {
                                         rgba: rgba.into_raw(),
                                         seq,
                                     }));
+                                }
+                                if let Ok(mut rg) = r_dec.lock() {
+                                    *rg = Some(Instant::now());
                                 }
                             }
                         }
@@ -352,6 +358,7 @@ impl EdgeRpiLink {
 
         Self {
             latest_frame,
+            last_rx_at,
             latest_boxes,
             latest_caps,
             last_peer,
@@ -360,6 +367,20 @@ impl EdgeRpiLink {
             cam_id,
             ctrl_sock,
         }
+    }
+
+    pub fn fresh_frame(&self, max_age: std::time::Duration) -> Option<Arc<LiveFrame>> {
+        let fresh = self
+            .last_rx_at
+            .lock()
+            .ok()
+            .and_then(|g| *g)
+            .map(|t| t.elapsed() <= max_age)
+            .unwrap_or(false);
+        if !fresh {
+            return None;
+        }
+        self.latest_frame.lock().ok().and_then(|g| g.clone())
     }
 
     pub fn send_hello(&self, host_or_broadcast: &str, target_port: u16) {

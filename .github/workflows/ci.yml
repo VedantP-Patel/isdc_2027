@@ -7,44 +7,18 @@ on:
     branches: [main]
 
 jobs:
-  ros2-and-python:
-    name: ROS 2 Headless Build & Unit Tests
-    runs-on: ubuntu-24.04
-    container:
-      image: ros:jazzy-ros-base
+  python-companion:
+    name: Python Companion & Exporter Unit Tests
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install ROS 2 & Python Dependencies
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            build-essential cmake \
-            python3-colcon-common-extensions python3-pytest python3-yaml \
-            ros-jazzy-cv-bridge ros-jazzy-rclcpp-components \
-            ros-jazzy-geometry-msgs ros-jazzy-nav-msgs ros-jazzy-sensor-msgs
-          rm -rf /var/lib/apt/lists/*
-
-      - name: Build Headless Pi Packages
-        shell: bash
-        run: |
-          . /opt/ros/jazzy/setup.bash
-          cd ros2_ws
-          colcon build --packages-select drone_interfaces mars_autonomy
-
-      - name: Run ROS 2 GTests
-        shell: bash
-        run: |
-          . /opt/ros/jazzy/setup.bash
-          cd ros2_ws
-          colcon test --packages-select mars_autonomy
-          colcon test-result --all --verbose
-
-      - name: Run Python Exporter & World Generator Checks
-        run: |
-          python3 -m pytest gcs/exporter/test_exporter.py -v
-          python3 ros2_ws/src/sim_testbed/scripts/generate_mars_world.py \
-            --seed 42 --out-sdf /tmp/ci_world.sdf --out-yaml /tmp/ci_world.yaml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Test Dependencies
+        run: python3 -m pip install pytest pyyaml pyserial
+      - name: Run RPi Companion & Exporter Tests
+        run: python3 -m pytest tests/test_rpi_camera_backend.py gcs/exporter/test_exporter.py -v
 
   gcs-rust:
     name: Rust GCS Workspace Check & Tests

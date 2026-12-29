@@ -14,6 +14,8 @@ use gcs_protocol::{
 use gcs_scheduler::{compute_assignments, query_display_refresh_hz, query_system_power};
 use gcs_ui::{BenchCommand, GcsApp, HudSnapshot};
 use gcs_vision::edge_rx::EdgeRpiLink;
+use gcs_vision::vrx_rx::UsbVrxLink;
+use gcs_vision::{LiveFrame, VideoSourceMode};
 #[cfg(not(target_os = "android"))]
 use mimalloc::MiMalloc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -348,10 +350,6 @@ pub struct Cli {
     #[arg(long, default_value = "auto")]
     pub stream_rate: String,
     #[arg(long)]
-    pub deploy_bme280: bool,
-    #[arg(long)]
-    pub reboot: bool,
-    #[arg(long)]
     pub verify_cam: bool,
     #[arg(long)]
     pub verify_kill: bool,
@@ -373,8 +371,6 @@ impl Cli {
             cam1_port: 5600,
             cam2_port: 5601,
             stream_rate: "auto".to_string(),
-            deploy_bme280: false,
-            reboot: false,
             verify_cam: false,
             verify_kill: false,
             set_cam: None,
@@ -383,7 +379,7 @@ impl Cli {
 }
 
 fn build_cli_mav_reader(cli: &Cli) -> MavlinkUdpReader {
-    let mut mav_udp = MavlinkUdpReader::bind(if cli.deploy_bme280 { 0 } else { cli.udp_port });
+    let mut mav_udp = MavlinkUdpReader::bind(cli.udp_port);
     mav_udp.set_rate_profile(StreamRateProfile::from_str_arg(&cli.stream_rate));
     if !cli.remote_host.eq_ignore_ascii_case("auto") && !cli.remote_host.trim().is_empty() {
         mav_udp.set_udp_config(cli.udp_port, Some(cli.remote_host.clone()));
@@ -401,114 +397,6 @@ fn build_cli_mav_reader(cli: &Cli) -> MavlinkUdpReader {
         }
     }
     mav_udp
-}
-
-fn run_headless_bme280_deploy(cli: &Cli) -> i32 {
-    println!("=== ISDC Safe BME280 Lua Deployer (MAVFTP + Param Backup) ===");
-    let mut mav_udp = build_cli_mav_reader(cli);
-    let mut telem = NormalizedTelemetry::default();
-    let hb_wait = Instant::now();
-    while mav_udp.packets_rx == 0 && hb_wait.elapsed() < Duration::from_secs(10) {
-        mav_udp.poll_into(&mut telem);
-        std::thread::sleep(Duration::from_millis(15));
-    }
-    if mav_udp.packets_rx == 0 {
-        eprintln!("[ERR] No MAVLink connection detected ({})", mav_udp.active_link_label);
-        return 2;
-    }
-    println!(
-        "[LINK] Connected via {} ({} pkts, armed={})",
-        mav_udp.active_link_label, mav_udp.packets_rx, telem.armed
-    );
-    if telem.armed {
-        eprintln!("[ERR] Vehicle is ARMED! Refusing FC write/deploy.");
-        return 3;
-    }
-    mav_udp.send_param_request_read(&[
-        "SCR_ENABLE",
-        "SCR_HEAP_SIZE",
-        "BARO_PROBE_EXT",
-        "BARO_EXT_BUS",
-        "BARO_PRIMARY",
-    ]);
-    let p_wait = Instant::now();
-    while p_wait.elapsed() < Duration::from_millis(900) {
-        mav_udp.poll_into(&mut telem);
-        std::thread::sleep(Duration::from_millis(15));
-    }
-    println!(
-        "[PRE] SCR_ENABLE={:?} BARO_PROBE_EXT={:?} BARO_EXT_BUS={:?}",
-        mav_udp.params.get("SCR_ENABLE"),
-        mav_udp.params.get("BARO_PROBE_EXT"),
-        mav_udp.params.get("BARO_EXT_BUS")
-    );
-    if let Err(e) =
-        mav_udp.start_bme280_lua_deploy(OperatingMode::BenchAndPitStop, telem.armed, "./isdc_recordings")
-    {
-        eprintln!("[ERR] {e}");
-        return 4;
-    }
-    if let Some(ref bkp) = mav_udp.ftp_status.backup_path {
-        println!("[BACKUP] Saved FC parameter snapshot -> {bkp}");
-    }
-    let tx_wait = Instant::now();
-    while mav_udp.ftp_status.active && tx_wait.elapsed() < Duration::from_secs(20) {
-        mav_udp.poll_into(&mut telem);
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    if !mav_udp.ftp_status.completed {
-        eprintln!(
-            "[ERR] MAVFTP failed: {}",
-            mav_udp.ftp_status.error.as_deref().unwrap_or(&mav_udp.ftp_status.stage)
-        );
-        return 5;
-    }
-    println!("[OK] {}", mav_udp.ftp_status.stage);
-    std::thread::sleep(Duration::from_millis(350));
-    mav_udp.poll_into(&mut telem);
-
-    if cli.reboot {
-        println!("[REBOOT] Rebooting Pixhawk cleanly so Lua starts...");
-        let _ = mav_udp.send_reboot_fc(OperatingMode::BenchAndPitStop);
-        std::thread::sleep(Duration::from_secs(3));
-        // Close & reopen after USB CDC re-enumerates
-        drop(mav_udp);
-        std::thread::sleep(Duration::from_secs(6));
-        let mut mav2 = build_cli_mav_reader(cli);
-        let mut t2 = NormalizedTelemetry::default();
-        let listen = Instant::now();
-        let mut last_msg = String::new();
-        while listen.elapsed() < Duration::from_secs(14) {
-            mav2.poll_into(&mut t2);
-            if let Some(ref st) = mav2.last_statustext {
-                if *st != last_msg {
-                    println!("[FC] {st}");
-                    last_msg = st.clone();
-                }
-            }
-            if mav2.bme_chip_id.is_some()
-                && mav2.baro1_press_temp.is_some()
-                && mav2.baro2_press_temp.is_some()
-                && mav2.hygrometer_rx_count > 0
-                && t2.esp_humidity_pct.is_some()
-                && listen.elapsed() > Duration::from_secs(3)
-            {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        println!(
-        "[LIVE] bme_chip=0x{:02X} hygro_pkts={} baro1={:?} baro2={:?} temp_c={:?} press_hpa={:?} hum_pct={:?}",
-        mav2.bme_chip_id.unwrap_or(0),
-        mav2.hygrometer_rx_count,
-        mav2.baro1_press_temp,
-        mav2.baro2_press_temp,
-        t2.esp_temp_c,
-        t2.esp_pressure_hpa,
-        t2.esp_humidity_pct
-    );
-    }
-    0
 }
 
 fn parse_set_cam_spec(spec: &str) -> Option<(u32, u32, f32)> {
@@ -605,18 +493,28 @@ fn run_headless_verify_cam(cli: &Cli) -> i32 {
     2
 }
 
-fn dispatch_udp_kill_notice(rpi_ip: Option<&str>, state_str: &str) {
-    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
-        let _ = sock.set_broadcast(true);
-        let payload = format!("{{\"kill_switch_state\":\"{state_str}\",\"source\":\"ISDC_GCS\"}}");
-        if let Some(ip) = rpi_ip {
-            let _ = sock.send_to(payload.as_bytes(), format!("{ip}:14555"));
-        }
-        let (bcasts, _) = local_ipv4_subnets_and_bcasts();
-        for b in bcasts {
-            let _ = sock.send_to(payload.as_bytes(), format!("{b}:14555"));
-        }
+fn extract_json_str_field<'a>(raw: &'a str, key: &str) -> Option<&'a str> {
+    let needle = format!("\"{key}\"");
+    let pos = raw.find(&needle)?;
+    let rest = raw[pos + needle.len()..].trim_start().strip_prefix(':')?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let end = rest.find('"')?;
+    Some(&rest[..end])
+}
+
+fn parse_rpi_14555_state(raw: &str) -> Option<(gcs_protocol::KillSwitchState, String)> {
+    let trimmed = raw.trim();
+    if !trimmed.contains("\"ack\":true") && !trimmed.contains("\"ack\": true") {
+        return None;
     }
+    let ks_str = extract_json_str_field(trimmed, "kill_switch_state")?;
+    let rf_chip = extract_json_str_field(trimmed, "rf_chip").unwrap_or("RPi5").to_string();
+    let ks = match ks_str.trim().to_ascii_uppercase().as_str() {
+        "TRIGGERED" | "KILL" => gcs_protocol::KillSwitchState::Triggered,
+        "ARMED_OK" => gcs_protocol::KillSwitchState::ArmedOk,
+        _ => gcs_protocol::KillSwitchState::Unknown,
+    };
+    Some((ks, rf_chip))
 }
 
 fn run_headless_verify_kill(cli: &Cli) -> i32 {
@@ -653,10 +551,6 @@ fn run_headless_verify_kill(cli: &Cli) -> i32 {
             if spotter_ok {
                 let _ = lora_mgr.send_command(None, "KILL");
             }
-            dispatch_udp_kill_notice(
-                (!cli.remote_host.eq_ignore_ascii_case("auto")).then_some(cli.remote_host.as_str()),
-                "TRIGGERED",
-            );
             mav_udp.trigger_safe_land_kill();
             break;
         }
@@ -700,10 +594,6 @@ fn run_headless_verify_kill(cli: &Cli) -> i32 {
     if spotter_ok {
         let _ = lora_mgr.send_command(None, "ARM");
     }
-    dispatch_udp_kill_notice(
-        (!cli.remote_host.eq_ignore_ascii_case("auto")).then_some(cli.remote_host.as_str()),
-        "ARMED_OK",
-    );
     mav_udp.cancel_safe_kill();
 
     println!(
@@ -741,12 +631,59 @@ fn run_headless_verify_kill(cli: &Cli) -> i32 {
     }
 }
 
+fn select_cam_feeds(
+    source_mode: VideoSourceMode,
+    swapped: bool,
+    vrx_frame: Option<Arc<LiveFrame>>,
+    vrx_name: Option<&str>,
+    front_frame: Option<Arc<LiveFrame>>,
+    nadir_frame: Option<Arc<LiveFrame>>,
+) -> (String, Option<Arc<LiveFrame>>, String, Option<Arc<LiveFrame>>) {
+    let vrx_lbl = vrx_name
+        .map(|n| format!("USB VRX ({n})"))
+        .unwrap_or_else(|| "USB VRX".to_string());
+    let (primary, secondary) = match source_mode {
+        VideoSourceMode::AutoVrxPrimary => match (vrx_frame, front_frame, nadir_frame) {
+            (Some(vf), Some(ff), _) => ((vrx_lbl, Some(vf)), ("RPi CAM (:5600)".to_string(), Some(ff))),
+            (Some(vf), None, Some(nf)) => ((vrx_lbl, Some(vf)), ("NADIR CAM (:5601)".to_string(), Some(nf))),
+            (Some(vf), None, None) => ((vrx_lbl, Some(vf)), ("RPi OFFLINE".to_string(), None)),
+            (None, Some(ff), Some(nf)) => (("RPi FPV (:5600)".to_string(), Some(ff)), ("NADIR CAM (:5601)".to_string(), Some(nf))),
+            (None, Some(ff), None) => (("RPi FPV (:5600)".to_string(), Some(ff)), ("VRX / CAM 2 OFFLINE".to_string(), None)),
+            (None, None, Some(nf)) => (("NADIR CAM (:5601)".to_string(), Some(nf)), ("FRONT OFFLINE".to_string(), None)),
+            (None, None, None) => (("CAM 1 OFFLINE (VRX/:5600)".to_string(), None), ("CAM 2 OFFLINE".to_string(), None)),
+        },
+        VideoSourceMode::AutoRpiPrimary => match (front_frame, vrx_frame, nadir_frame) {
+            (Some(ff), _, Some(nf)) => (("RPi FPV (:5600)".to_string(), Some(ff)), ("NADIR CAM (:5601)".to_string(), Some(nf))),
+            (Some(ff), Some(vf), None) => (("RPi FPV (:5600)".to_string(), Some(ff)), (vrx_lbl, Some(vf))),
+            (Some(ff), None, None) => (("RPi FPV (:5600)".to_string(), Some(ff)), ("CAM 2 OFFLINE".to_string(), None)),
+            (None, Some(vf), Some(nf)) => ((vrx_lbl, Some(vf)), ("NADIR CAM (:5601)".to_string(), Some(nf))),
+            (None, Some(vf), None) => ((vrx_lbl, Some(vf)), ("RPi OFFLINE".to_string(), None)),
+            (None, None, Some(nf)) => (("NADIR CAM (:5601)".to_string(), Some(nf)), ("FRONT OFFLINE".to_string(), None)),
+            (None, None, None) => (("CAM 1 OFFLINE (:5600/VRX)".to_string(), None), ("CAM 2 OFFLINE".to_string(), None)),
+        },
+        VideoSourceMode::UsbVrxOnly => match (vrx_frame, nadir_frame) {
+            (Some(vf), Some(nf)) => ((vrx_lbl, Some(vf)), ("NADIR CAM (:5601)".to_string(), Some(nf))),
+            (Some(vf), None) => ((vrx_lbl, Some(vf)), ("CAM 2 OFFLINE".to_string(), None)),
+            (None, Some(nf)) => (("USB VRX OFFLINE".to_string(), None), ("NADIR CAM (:5601)".to_string(), Some(nf))),
+            (None, None) => (("USB VRX OFFLINE".to_string(), None), ("CAM 2 OFFLINE".to_string(), None)),
+        },
+        VideoSourceMode::RpiUdpOnly => match (front_frame, nadir_frame) {
+            (Some(ff), Some(nf)) => (("RPi FPV (:5600)".to_string(), Some(ff)), ("NADIR CAM (:5601)".to_string(), Some(nf))),
+            (Some(ff), None) => (("RPi FPV (:5600)".to_string(), Some(ff)), ("NADIR OFFLINE".to_string(), None)),
+            (None, Some(nf)) => (("NADIR CAM (:5601)".to_string(), Some(nf)), ("FRONT OFFLINE".to_string(), None)),
+            (None, None) => (("FRONT OFFLINE (:5600)".to_string(), None), ("NADIR OFFLINE (:5601)".to_string(), None)),
+        },
+    };
+    if swapped && secondary.1.is_some() {
+        (secondary.0, secondary.1, primary.0, primary.1)
+    } else {
+        (primary.0, primary.1, secondary.0, secondary.1)
+    }
+}
+
 pub fn desktop_main() -> eframe::Result<()> {
     tracing_subscriber::fmt().init();
     let cli = Cli::parse();
-    if cli.deploy_bme280 {
-        std::process::exit(run_headless_bme280_deploy(&cli));
-    }
     if cli.verify_cam {
         std::process::exit(run_headless_verify_cam(&cli));
     }
@@ -756,7 +693,10 @@ pub fn desktop_main() -> eframe::Result<()> {
 
     let title = format!("ISDC 2027 Tactical GCS v{}", env!("CARGO_PKG_VERSION"));
     let native_options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1366.0, 768.0]).with_title(&title),
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1240.0, 680.0])
+            .with_maximized(true)
+            .with_title(&title),
         renderer: eframe::Renderer::Wgpu,
         wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
             present_mode: wgpu::PresentMode::AutoNoVsync,
@@ -817,7 +757,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
             cam2_label: "OFFLINE".to_string(),
             cam1_frame: None,
             cam2_frame: None,
-            rc_channels: [1500; 8],
+            rc_channels: [1500; 18],
             mavlink_packets: 0,
             fc_params: Arc::new(std::collections::HashMap::new()),
             fc_statustext: None,
@@ -865,6 +805,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
             rpi_peer_ip: read_cached_rpi_ip(),
             cam1_caps: None,
             cam2_caps: None,
+            vrx_device_name: None,
             lan_candidates: Arc::new(Vec::new()),
             lan_scan_status: None,
         }
@@ -879,6 +820,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
     let cam2_port = cli.cam2_port;
     let mut edge_front = EdgeRpiLink::spawn(cam1_port, 0);
     let mut edge_nadir = EdgeRpiLink::spawn(cam2_port, 1);
+    let usb_vrx = UsbVrxLink::spawn();
 
     let hud_active = Arc::new(AtomicBool::new(true));
     let gpu_info_slot: Arc<Mutex<(String, GpuTier)>> =
@@ -1020,6 +962,13 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
             let mut prev_lora_kill_triggered = false;
             let mut sys_pwr = query_system_power();
             let mut panel_hz = query_display_refresh_hz();
+            let rpi_14555_sock = std::net::UdpSocket::bind("0.0.0.0:0").ok().and_then(|s| {
+                s.set_nonblocking(true).ok()?;
+                Some(s)
+            });
+            let mut last_14555_tx = Instant::now() - Duration::from_secs(5);
+            let mut last_rpi_14555: Option<(gcs_protocol::KillSwitchState, String, Instant)> = None;
+            let mut source_mode = VideoSourceMode::AutoVrxPrimary;
 
             loop {
                 while let Ok(p) = pwr_rx.try_recv() {
@@ -1125,12 +1074,6 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                             let refs: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
                             mav_udp.send_param_request_read(&refs);
                         }
-                        BenchCommand::DeployBme280Lua(out_dir) => {
-                            if let Err(e) = mav_udp.start_bme280_lua_deploy(mode, telem.armed, &out_dir) {
-                                mav_udp.ftp_status.failed = true;
-                                mav_udp.ftp_status.error = Some(e);
-                            }
-                        }
                         BenchCommand::PingLora => {
                             let _ = lora_cmd_tx.send(LoraThreadCmd::Ping);
                         }
@@ -1145,6 +1088,9 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                         }
                         BenchCommand::HardKillFc => {
                             mav_udp.send_hard_kill_fc();
+                        }
+                        BenchCommand::SetVideoSourceMode(sm) => {
+                            source_mode = sm;
                         }
                     }
                 }
@@ -1221,7 +1167,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                         );
                     }
                 }
-                if mav_udp.active_serial_port.is_none() && !matches!(mav_udp.link_mode, LinkMode::Tcp { .. })
+                if !matches!(mav_udp.link_mode, LinkMode::Tcp { .. })
                 {
                     let peer_ip = edge_front
                         .last_peer
@@ -1258,29 +1204,61 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                     panel_hz = query_display_refresh_hz();
                 }
 
+                // Redundant non-blocking RPi :14555 status poll (~2 Hz) alongside actual FC telemetry
+                if let Some(ref rsock) = rpi_14555_sock {
+                    let mut rx_buf = [0u8; 1024];
+                    while let Ok((n, _peer)) = rsock.recv_from(&mut rx_buf) {
+                        if let Ok(txt) = std::str::from_utf8(&rx_buf[..n]) {
+                            if let Some((ks, rf_chip)) = parse_rpi_14555_state(txt) {
+                                last_rpi_14555 = Some((ks, rf_chip, Instant::now()));
+                            }
+                        }
+                    }
+                    if last_14555_tx.elapsed() >= Duration::from_millis(480) {
+                        last_14555_tx = Instant::now();
+                        let target_ip = edge_front
+                            .last_peer
+                            .lock()
+                            .ok()
+                            .and_then(|g| *g)
+                            .map(|a| a.ip().to_string())
+                            .or_else(|| mdns_ip_slot.lock().ok().and_then(|g| g.clone()))
+                            .or_else(|| last_persisted_ip.clone())
+                            .or_else(|| {
+                                (!cli_ref.remote_host.eq_ignore_ascii_case("auto"))
+                                    .then_some(cli_ref.remote_host.clone())
+                            })
+                            .unwrap_or_else(|| "10.55.0.1".to_string());
+                        let _ = rsock.send_to(br#"{"cmd":"STATUS"}"#, format!("{target_ip}:14555"));
+                    }
+                }
+
                 let (mut lora, mut lora_usb_live, mut lora_devices, rf_hits) =
                     if let Ok(g) = latest_lora.lock() {
                         (g.interlock.clone(), g.usb_connected, g.devices.clone(), g.rf_hits.clone())
                     } else {
                         (LoraInterlockFrame::default(), false, Vec::new(), Vec::new())
                     };
+                let mut kill_source_tag = if lora_usb_live { "USB" } else { "NONE" };
                 if let Some(bridged) = mav_udp.fresh_mavlink_lora() {
                     let (band_lbl, wpc_ok) = gcs_lora_bridge::classify_band(bridged.freq_mhz);
                     if !lora_usb_live {
                         lora = bridged.clone();
                         lora_usb_live = true;
+                        kill_source_tag = "MAVLink Telemetry";
                     } else {
                         if bridged.state == gcs_protocol::KillSwitchState::Triggered {
                             lora.state = gcs_protocol::KillSwitchState::Triggered;
                             lora.link_healthy = false;
+                            kill_source_tag = "MAVLink Telemetry";
                         }
                         if (bridged.freq_mhz - 433.2).abs() < 2.0 && (lora.freq_mhz - 2412.0).abs() < 50.0 {
                             lora.freq_mhz = bridged.freq_mhz;
                         }
                     }
                     lora_devices.push(LoraDeviceSummary {
-                        port_name: "RPi5 SPI0 LoRa".to_string(),
-                        adapter_label: "MAVLink comp_id=191".to_string(),
+                        port_name: "Drone RX (Telemetry)".to_string(),
+                        adapter_label: "MAVLink comp_id=191 (SiK/USB/UDP)".to_string(),
                         vid: None,
                         pid: None,
                         baud: 0,
@@ -1297,14 +1275,52 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                         last_rx_age_ms: 0,
                     });
                 }
+                if let Some((r_state, ref r_chip, r_at)) = last_rpi_14555 {
+                    if r_at.elapsed() < Duration::from_secs(3) {
+                        if !lora_usb_live {
+                            lora.state = r_state;
+                            lora.freq_mhz = 433.2;
+                            lora.link_healthy = r_state == gcs_protocol::KillSwitchState::ArmedOk;
+                            lora_usb_live = true;
+                            kill_source_tag = "RPi :14555 Redundancy";
+                        } else if r_state == gcs_protocol::KillSwitchState::Triggered {
+                            lora.state = gcs_protocol::KillSwitchState::Triggered;
+                            lora.link_healthy = false;
+                            kill_source_tag = "RPi :14555 Redundancy";
+                        }
+                        if !lora_devices.iter().any(|d| d.port_name.contains("RPi")) {
+                            let (band_lbl, wpc_ok) = gcs_lora_bridge::classify_band(433.2);
+                            lora_devices.push(LoraDeviceSummary {
+                                port_name: "RPi :14555 Redundancy".to_string(),
+                                adapter_label: r_chip.clone(),
+                                vid: None,
+                                pid: None,
+                                baud: 0,
+                                module_type: gcs_protocol::LoraModuleType::IsdcEsp32Kill,
+                                freq_mhz: 433.2,
+                                band_label: band_lbl.to_string(),
+                                wpc_compliant: wpc_ok,
+                                rssi_dbm: lora.rssi_dbm,
+                                snr_db: lora.snr_db,
+                                state: r_state,
+                                rx_frames: 1,
+                                tx_frames: 0,
+                                connected: true,
+                                last_rx_age_ms: r_at.elapsed().as_millis() as u64,
+                            });
+                        }
+                    }
+                }
 
-                // Rising-edge hardware kill switch hook: command active FC link only if LoRa RF / USB reported KILL
-                let kill_now = lora_usb_live && lora.state == gcs_protocol::KillSwitchState::Triggered;
+                // Trigger safe-kill banner + FC Safe Land fallback from telemetry / RPi redundancy / RF kill (zero laptop Spotter requirement)
+                let kill_now = (lora_usb_live && lora.state == gcs_protocol::KillSwitchState::Triggered)
+                    || telem.fc_kill_active;
                 if kill_now && !prev_lora_kill_triggered {
                     prev_lora_kill_triggered = true;
                     mav_udp.trigger_safe_land_kill();
-                } else if !lora_usb_live || lora.state == gcs_protocol::KillSwitchState::ArmedOk {
+                } else if !kill_now && prev_lora_kill_triggered {
                     prev_lora_kill_triggered = false;
+                    mav_udp.cancel_safe_kill();
                 }
 
                 let (gpu_name, gpu_tier) = gpu_slot_worker
@@ -1329,7 +1345,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                     active_links.push("Nadir Cam :5601".to_string());
                 }
                 if lora_usb_live {
-                    active_links.push("LoRa USB IN865".to_string());
+                    active_links.push(format!("Kill {:.1}MHz ({})", lora.freq_mhz, kill_source_tag));
                 }
 
                 let local_node = NodeCapabilityBeacon {
@@ -1353,36 +1369,20 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
 
                 mav_udp.poll_into(&mut telem);
 
-                let front_frame = edge_front.latest_frame.lock().ok().and_then(|g| g.clone());
-                let nadir_frame = edge_nadir.latest_frame.lock().ok().and_then(|g| g.clone());
+                let fresh_window = Duration::from_millis(2200);
+                let vrx_frame = usb_vrx.fresh_frame(fresh_window);
+                let vrx_dev_name = usb_vrx.active_device_label();
+                let front_frame = edge_front.fresh_frame(fresh_window);
+                let nadir_frame = edge_nadir.fresh_frame(fresh_window);
 
-                let (cam1_label, cam1_frame, cam2_label, cam2_frame) =
-                    match (swapped, front_frame, nadir_frame) {
-                        (false, Some(ff), Some(nf)) => {
-                            ("FRONT FPV".to_string(), Some(ff), "NADIR CAM".to_string(), Some(nf))
-                        }
-                        (false, Some(ff), None) => {
-                            ("FRONT FPV".to_string(), Some(ff), "NADIR OFFLINE".to_string(), None)
-                        }
-                        (false, None, Some(nf)) => {
-                            ("NADIR CAM".to_string(), Some(nf), "FRONT OFFLINE".to_string(), None)
-                        }
-                        (true, Some(ff), Some(nf)) => {
-                            ("NADIR CAM".to_string(), Some(nf), "FRONT FPV".to_string(), Some(ff))
-                        }
-                        (true, None, Some(nf)) => {
-                            ("NADIR CAM".to_string(), Some(nf), "FRONT OFFLINE".to_string(), None)
-                        }
-                        (true, Some(ff), None) => {
-                            ("FRONT FPV".to_string(), Some(ff), "NADIR OFFLINE".to_string(), None)
-                        }
-                        (_, None, None) => (
-                            "FRONT OFFLINE (:5600)".to_string(),
-                            None,
-                            "NADIR OFFLINE (:5601)".to_string(),
-                            None,
-                        ),
-                    };
+                let (cam1_label, cam1_frame, cam2_label, cam2_frame) = select_cam_feeds(
+                    source_mode,
+                    swapped,
+                    vrx_frame,
+                    vrx_dev_name.as_deref(),
+                    front_frame,
+                    nadir_frame,
+                );
 
                 if let Some(ref f) = cam1_frame {
                     if f.seq != c1_last_seq {
@@ -1549,6 +1549,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                     },
                     cam1_caps: edge_front.latest_caps.lock().ok().and_then(|g| g.clone()),
                     cam2_caps: edge_nadir.latest_caps.lock().ok().and_then(|g| g.clone()),
+                    vrx_device_name: vrx_dev_name,
                     lan_candidates,
                     lan_scan_status,
                 });
@@ -1578,4 +1579,43 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
             Ok(Box::new(GcsApp::new(cc, buf_rx, pwr_tx, swap_tx, bench_tx, hud_active)))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_frame(seq: u64) -> Arc<LiveFrame> {
+        Arc::new(LiveFrame { width: 640, height: 480, rgba: vec![0; 640 * 480 * 4], seq })
+    }
+
+    #[test]
+    fn select_cam_feeds_prefers_usb_vrx_and_falls_back_to_rpi() {
+        let vrx = mk_frame(1);
+        let rpi = mk_frame(2);
+        let (l1, f1, l2, f2) = select_cam_feeds(
+            VideoSourceMode::AutoVrxPrimary,
+            false,
+            Some(Arc::clone(&vrx)),
+            Some("USB2.0 PC CAMERA"),
+            Some(Arc::clone(&rpi)),
+            None,
+        );
+        assert!(l1.contains("USB2.0 PC CAMERA"));
+        assert_eq!(f1.unwrap().seq, 1);
+        assert!(l2.contains("RPi CAM"));
+        assert_eq!(f2.unwrap().seq, 2);
+
+        let (fl1, ff1, _, ff2) = select_cam_feeds(
+            VideoSourceMode::AutoVrxPrimary,
+            false,
+            None,
+            None,
+            Some(Arc::clone(&rpi)),
+            None,
+        );
+        assert!(fl1.contains("RPi FPV"));
+        assert_eq!(ff1.unwrap().seq, 2);
+        assert!(ff2.is_none());
+    }
 }

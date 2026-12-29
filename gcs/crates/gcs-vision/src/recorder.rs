@@ -84,6 +84,7 @@ impl CaptureCamTarget {
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum AtmoLogMode {
+    RcCh9,
     RcCh7,
     RcCh5,
     RcCh6,
@@ -95,6 +96,7 @@ pub enum AtmoLogMode {
 impl AtmoLogMode {
     pub fn rc_channel_1based(self) -> Option<usize> {
         match self {
+            Self::RcCh9 => Some(9),
             Self::RcCh5 => Some(5),
             Self::RcCh6 => Some(6),
             Self::RcCh7 => Some(7),
@@ -105,6 +107,7 @@ impl AtmoLogMode {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::RcCh9 => "RC CH9 (>=1700)",
             Self::RcCh7 => "RC CH7 (>1500)",
             Self::RcCh5 => "RC CH5 (>1500)",
             Self::RcCh6 => "RC CH6 (>1500)",
@@ -128,12 +131,16 @@ pub struct AtmoCsvSample {
     pub baro1_press_temp: Option<(f32, f32)>,
     pub baro2_press_temp: Option<(f32, f32)>,
     pub bme_chip_id: Option<u8>,
+    pub kill_state: String,
+    pub lora_rssi_dbm: Option<i16>,
 }
 
-/// 2 Hz (500 ms) filter-friendly BMP/BME280 CSV logger toggled by RC channel (default CH7 > 1500) or Always On.
+/// 2 Hz (500 ms) spreadsheet-friendly BMP/BME280 CSV logger (local date/time + 0.00-based elapsed timing).
 pub struct AtmoCsvLogger {
-    started_at: Instant,
+    file_started_at: Option<Instant>,
+    session_started_at: Option<Instant>,
     last_write_at: Option<Instant>,
+    ch9_hold_since: Option<Instant>,
     pub active: bool,
     pub session_id: u32,
     pub rows_written: u64,
@@ -150,8 +157,10 @@ impl Default for AtmoCsvLogger {
 impl AtmoCsvLogger {
     pub fn new() -> Self {
         Self {
-            started_at: Instant::now(),
+            file_started_at: None,
+            session_started_at: None,
             last_write_at: None,
+            ch9_hold_since: None,
             active: false,
             session_id: 0,
             rows_written: 0,
@@ -166,20 +175,26 @@ impl AtmoCsvLogger {
         }
         self.writer = None;
         self.current_csv_path = None;
+        self.file_started_at = None;
+        self.session_started_at = None;
     }
 
     /// Evaluate toggle & log at 2 Hz (`>= 480 ms` interval). Returns `Some(true)` on transition ON, `Some(false)` on OFF.
     pub fn step(
         &mut self,
         mode: AtmoLogMode,
-        rc_channels: &[u16; 8],
+        rc_channels: &[u16],
         telemetry_live: bool,
         out_dir: &Path,
         sample: &AtmoCsvSample,
     ) -> Option<bool> {
         let (want_active, rc_pwm) = match mode {
-            AtmoLogMode::Off => (false, 0u16),
+            AtmoLogMode::Off => {
+                self.ch9_hold_since = None;
+                (false, 0u16)
+            }
             AtmoLogMode::AlwaysOn => {
+                self.ch9_hold_since = None;
                 let has_data = telemetry_live
                     || sample.temp_c.is_some()
                     || sample.pressure_hpa.is_some()
@@ -187,9 +202,24 @@ impl AtmoCsvLogger {
                     || sample.baro2_press_temp.is_some();
                 (has_data, 0u16)
             }
+            AtmoLogMode::RcCh9 => {
+                let pwm = rc_channels.get(8).copied().unwrap_or(1500);
+                if !telemetry_live || pwm == 0 || pwm > 2500 {
+                    self.ch9_hold_since = None;
+                    (false, pwm)
+                } else if self.active {
+                    (pwm >= 1625, pwm)
+                } else if pwm >= 1700 {
+                    let hold = self.ch9_hold_since.get_or_insert_with(Instant::now);
+                    (hold.elapsed() >= std::time::Duration::from_millis(200), pwm)
+                } else {
+                    self.ch9_hold_since = None;
+                    (false, pwm)
+                }
+            }
             _ => {
                 let ch = mode.rc_channel_1based().unwrap_or(7);
-                let pwm = rc_channels[ch - 1];
+                let pwm = rc_channels.get(ch.saturating_sub(1)).copied().unwrap_or(1500);
                 (telemetry_live && pwm > 1500, pwm)
             }
         };
@@ -198,6 +228,7 @@ impl AtmoCsvLogger {
         if want_active && !self.active {
             self.active = true;
             self.session_id += 1;
+            self.session_started_at = Some(Instant::now());
             self.last_write_at = None;
             transition = Some(true);
         } else if !want_active && self.active {
@@ -216,19 +247,21 @@ impl AtmoCsvLogger {
                 return transition;
             }
         }
-        self.last_write_at = Some(Instant::now());
+        let now = Instant::now();
+        self.last_write_at = Some(now);
 
         if self.writer.is_none() {
-            let tel_dir = out_dir.join("telemetry");
+            let tel_dir = out_dir.join("Telemetry");
             if std::fs::create_dir_all(&tel_dir).is_ok() {
-                let path = tel_dir.join(format!("bme_atmo_{}.csv", utc_timestamp_tag()));
+                let path = tel_dir.join(format!("Flight_Log_{}.csv", ist_timestamp_tag()));
                 if let Ok(file) = File::create(&path) {
                     let mut bw = BufWriter::new(file);
                     let _ = writeln!(
                         bw,
-                        "utc_time,elapsed_s,session_id,rc_ch_pwm,flight_mode,armed,gps_lat,gps_lon,agl_ft,agl_m,bme_temp_c,bme_pressure_hpa,bme_humidity_pct,air_density_kg_m3,dew_point_c,baro1_pressure_hpa,baro1_temp_c,baro2_pressure_hpa,baro2_temp_c,bme_sensor"
+                        "ist_time,elapsed_s,flight_mode,armed,agl_m,agl_ft,temp_c,pressure_hpa,humidity_pct,dew_point_c,air_density_kg_m3,baro1_hpa,baro1_temp_c,baro2_hpa,baro2_temp_c,gps_lat,gps_lon,kill_state,lora_rssi_dbm,sensor_source,ist_date,session_id,rc_ch_pwm"
                     );
                     let _ = bw.flush();
+                    self.file_started_at = Some(now);
                     self.current_csv_path = Some(path);
                     self.writer = Some(bw);
                 }
@@ -236,9 +269,12 @@ impl AtmoCsvLogger {
         }
 
         if let Some(ref mut w) = self.writer {
-            let (yr, mo, d, hh, mm, ss, ms) = utc_ymdhms_ms();
-            let utc_str = format!("{yr:04}-{mo:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}.{ms:03}Z");
-            let elapsed_s = self.started_at.elapsed().as_secs_f32();
+            let (iyr, imo, id, ihh, imm, iss) = ist_ymdhms();
+            let ist_date = format!("{iyr:04}-{imo:02}-{id:02}");
+            let ist_time = format!("{ihh:02}:{imm:02}:{iss:02}");
+            let elapsed_raw =
+                self.file_started_at.map(|t| now.saturating_duration_since(t).as_secs_f32()).unwrap_or(0.0);
+            let elapsed_s = (elapsed_raw * 2.0).round() * 0.5;
             let agl_m = sample.agl_ft * 0.3048;
 
             let opt_f = |v: Option<f32>, prec: usize| -> String {
@@ -271,10 +307,14 @@ impl AtmoCsvLogger {
                 Some(0x60) => "BME280_0x60",
                 Some(0x58) => "BMP280_0x58",
                 _ if sample.baro2_press_temp.is_some() => "BARO2_EXT",
-                _ if sample.baro1_press_temp.is_some() => "BARO1_FC",
+                _ if sample.baro1_press_temp.is_some() => "BARO1_FC_FALLBACK",
                 _ => "NONE",
             };
             let safe_mode = sample.flight_mode.replace(',', "_");
+            let armed_str = if sample.armed { "ARMED" } else { "DISARMED" };
+            let kill_clean =
+                if sample.kill_state.is_empty() { "UNKNOWN" } else { sample.kill_state.as_str() };
+            let rssi_str = sample.lora_rssi_dbm.map(|r| r.to_string()).unwrap_or_default();
             let lat_s =
                 if sample.gps_lat.abs() > 0.05 { format!("{:.7}", sample.gps_lat) } else { String::new() };
             let lon_s =
@@ -282,19 +322,39 @@ impl AtmoCsvLogger {
 
             let _ = writeln!(
                 w,
-                "{utc_str},{elapsed_s:.2},{},{rc_pwm},{safe_mode},{},{lat_s},{lon_s},{:.2},{agl_m:.2},{},{},{},{air_density},{dew_point},{b1p},{b1t},{b2p},{b2t},{sensor_lbl}",
-                self.session_id,
-                u8::from(sample.armed),
+                "{ist_time},{elapsed_s:.1},{safe_mode},{armed_str},{agl_m:.2},{:.2},{},{},{},{dew_point},{air_density},{b1p},{b1t},{b2p},{b2t},{lat_s},{lon_s},{kill_clean},{rssi_str},{sensor_lbl},{ist_date},{},{rc_pwm}",
                 sample.agl_ft,
                 opt_f(sample.temp_c, 2),
                 opt_f(sample.pressure_hpa, 2),
                 opt_f(sample.humidity_pct, 1),
+                self.session_id,
             );
             let _ = w.flush();
             self.rows_written += 1;
         }
         transition
     }
+}
+
+/// India Standard Time (`YYYY-MM-DD_HH-MM-SS_IST`) tag for organized logs and media.
+pub fn ist_timestamp_tag() -> String {
+    let (yr, m, d, hh, mm, ss) = ist_ymdhms();
+    format!("{yr:04}-{m:02}-{d:02}_{hh:02}-{mm:02}-{ss:02}_IST")
+}
+
+/// India Standard Time (`YYYY-MM-DD_HH-MM-SS_mmm_IST`) tag with milliseconds for unique snaps.
+pub fn ist_timestamp_ms_tag() -> String {
+    let dur = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let secs = dur.as_secs() as i64 + 19_800;
+    let ms = dur.subsec_millis();
+    let (yr, m, d, hh, mm, ss, _ms) = unix_secs_to_ymdhms_ms(secs, 0);
+    format!("{yr:04}-{m:02}-{d:02}_{hh:02}-{mm:02}-{ss:02}_{ms:03}_IST")
+}
+
+/// Pure-Rust local wall-clock tag (`YYYY-MM-DD_HH-MM-SS`) matching OS desktop file dates.
+pub fn local_timestamp_tag() -> String {
+    let (yr, m, d, hh, mm, ss, _ms) = local_ymdhms_ms();
+    format!("{yr:04}-{m:02}-{d:02}_{hh:02}-{mm:02}-{ss:02}")
 }
 
 /// Pure-Rust UTC timestamp tag (`YYYYMMDD_HHMMSS`) without external date crates.
@@ -309,10 +369,81 @@ pub fn utc_timestamp_ms_tag() -> String {
     format!("{yr:04}{m:02}{d:02}_{hh:02}{mm:02}{ss:02}_{ms:03}")
 }
 
+fn local_ymdhms_ms() -> (i64, i64, i64, i64, i64, i64, u32) {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetLocalTime(lp_system_time: *mut [u16; 8]);
+        }
+        let mut st = [0u16; 8];
+        // SAFETY: `st` is an 8-u16 stack array matching Win32 `SYSTEMTIME`.
+        unsafe { GetLocalTime(&mut st) };
+        return (
+            st[0] as i64,
+            st[1] as i64,
+            st[3] as i64,
+            st[4] as i64,
+            st[5] as i64,
+            st[6] as i64,
+            st[7] as u32,
+        );
+    }
+    #[cfg(unix)]
+    {
+        #[repr(C)]
+        struct PosixTm {
+            tm_sec: i32,
+            tm_min: i32,
+            tm_hour: i32,
+            tm_mday: i32,
+            tm_mon: i32,
+            tm_year: i32,
+            _pad: [isize; 6],
+        }
+        extern "C" {
+            fn localtime_r(timep: *const i64, result: *mut PosixTm) -> *mut PosixTm;
+        }
+        let dur = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        let secs = dur.as_secs() as i64;
+        let ms = dur.subsec_millis();
+        let mut tm =
+            PosixTm { tm_sec: 0, tm_min: 0, tm_hour: 0, tm_mday: 1, tm_mon: 0, tm_year: 70, _pad: [0; 6] };
+        // SAFETY: `secs` and `tm` are valid stack pointers passed to POSIX `localtime_r`.
+        let ptr = unsafe { localtime_r(&secs, &mut tm) };
+        if !ptr.is_null() {
+            return (
+                tm.tm_year as i64 + 1900,
+                tm.tm_mon as i64 + 1,
+                tm.tm_mday as i64,
+                tm.tm_hour as i64,
+                tm.tm_min as i64,
+                tm.tm_sec as i64,
+                ms,
+            );
+        }
+        return utc_ymdhms_ms();
+    }
+    #[allow(unreachable_code)]
+    utc_ymdhms_ms()
+}
+
 fn utc_ymdhms_ms() -> (i64, i64, i64, i64, i64, i64, u32) {
     let dur = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     let secs = dur.as_secs() as i64;
     let ms = dur.subsec_millis();
+    unix_secs_to_ymdhms_ms(secs, ms)
+}
+
+/// India Standard Time (`UTC+05:30`) 24-hour wall clock.
+fn ist_ymdhms() -> (i64, i64, i64, i64, i64, i64) {
+    let dur = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let secs = dur.as_secs() as i64 + 19_800;
+    let (yr, m, d, hh, mm, ss, _ms) = unix_secs_to_ymdhms_ms(secs, 0);
+    (yr, m, d, hh, mm, ss)
+}
+
+fn unix_secs_to_ymdhms_ms(secs: i64, ms: u32) -> (i64, i64, i64, i64, i64, i64, u32) {
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
     let z = days + 719_468;
@@ -578,7 +709,8 @@ impl ActiveStreamSink {
         }
         if format == VideoFormat::Mp4Ffmpeg {
             let mp4_path = path_without_ext.with_extension("mp4");
-            let spawn_res = Command::new("ffmpeg")
+            let ffmpeg_bin = resolve_ffmpeg_executable();
+            let spawn_res = Command::new(&ffmpeg_bin)
                 .args([
                     "-y",
                     "-loglevel",
@@ -594,9 +726,17 @@ impl ActiveStreamSink {
                     "-c:v",
                     "libx264",
                     "-preset",
-                    "ultrafast",
+                    "veryfast",
+                    "-crf",
+                    "23",
+                    "-tune",
+                    "zerolatency",
+                    "-g",
+                    "30",
                     "-pix_fmt",
                     "yuv420p",
+                    "-movflags",
+                    "+frag_keyframe+empty_moov+default_base_moof",
                 ])
                 .arg(&mp4_path)
                 .stdin(Stdio::piped())
@@ -1122,6 +1262,8 @@ mod tests {
             baro1_press_temp: Some((912.1, 33.0)),
             baro2_press_temp: Some((912.4, 26.5)),
             bme_chip_id: Some(0x60),
+            kill_state: "ARMED_OK".to_string(),
+            lora_rssi_dbm: Some(-88),
         };
 
         // CH7 <= 1500 -> stays off
@@ -1130,7 +1272,7 @@ mod tests {
         assert!(!logger.active);
         assert_eq!(logger.rows_written, 0);
 
-        // CH7 > 1500 -> transitions ON (session 1) and writes row
+        // CH7 > 1500 -> transitions ON (session 1) and writes row starting at log_elapsed_s=0.00
         rc[6] = 1950;
         assert_eq!(logger.step(AtmoLogMode::RcCh7, &rc, true, &tmp, &sample), Some(true));
         assert!(logger.active);
@@ -1153,12 +1295,84 @@ mod tests {
 
         let csv_path = logger.current_csv_path.clone().unwrap();
         let body = std::fs::read_to_string(&csv_path).unwrap();
-        assert!(body.contains("utc_time,elapsed_s,session_id,rc_ch_pwm"));
-        assert!(body.contains(",1,1950,GUIDED,1,"));
+        assert!(body.contains("ist_time,elapsed_s,flight_mode,armed,agl_m,agl_ft,temp_c,pressure_hpa,humidity_pct"));
+        assert!(body.contains(",0.0,GUIDED,ARMED,"));
         assert!(body.contains("26.50,912.40,48.2"));
-        assert!(body.contains("BME280_0x60"));
+        assert!(body.contains("BME280_0x60,"));
+        assert!(body.contains(",1,1950"));
 
         logger.reset_file();
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn logs_2hz_atmo_csv_on_rc_ch9_safe_hysteresis() {
+        let tmp = std::env::temp_dir().join(format!("isdc_atmo_ch9_{}", utc_timestamp_ms_tag()));
+        let mut logger = AtmoCsvLogger::new();
+        let mut rc = [1500u16; 18];
+        let sample = AtmoCsvSample {
+            flight_mode: "LOITER".to_string(),
+            armed: true,
+            gps_lat: 21.1614,
+            gps_lon: 72.7856,
+            agl_ft: 8.0,
+            temp_c: Some(27.2),
+            pressure_hpa: Some(1015.1),
+            humidity_pct: Some(45.5),
+            baro1_press_temp: Some((1015.0, 31.0)),
+            baro2_press_temp: Some((1015.1, 27.2)),
+            bme_chip_id: Some(0x60),
+            kill_state: "ARMED_OK".to_string(),
+            lora_rssi_dbm: Some(-90),
+        };
+
+        // 1500 rest & 1600 bump stay idle
+        assert_eq!(logger.step(AtmoLogMode::RcCh9, &rc, true, &tmp, &sample), None);
+        rc[8] = 1600;
+        assert_eq!(logger.step(AtmoLogMode::RcCh9, &rc, true, &tmp, &sample), None);
+        assert!(!logger.active);
+
+        // CH9 >= 1700 (does not require max 2000) needs 200 ms hold
+        rc[8] = 1800;
+        assert_eq!(logger.step(AtmoLogMode::RcCh9, &rc, true, &tmp, &sample), None);
+        logger.ch9_hold_since = Some(Instant::now() - std::time::Duration::from_millis(250));
+        assert_eq!(logger.step(AtmoLogMode::RcCh9, &rc, true, &tmp, &sample), Some(true));
+        assert!(logger.active);
+        assert_eq!(logger.rows_written, 1);
+
+        // Hysteresis holds through 1650 and pauses below 1625
+        rc[8] = 1650;
+        assert_eq!(logger.step(AtmoLogMode::RcCh9, &rc, true, &tmp, &sample), None);
+        assert!(logger.active);
+        rc[8] = 1500;
+        assert_eq!(logger.step(AtmoLogMode::RcCh9, &rc, true, &tmp, &sample), Some(false));
+        assert!(!logger.active);
+
+        logger.reset_file();
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}
+
+fn resolve_ffmpeg_executable() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Ok(local_app) = std::env::var("LOCALAPPDATA") {
+            let pkg_root = PathBuf::from(local_app).join("Microsoft").join("WinGet").join("Packages");
+            if let Ok(entries) = std::fs::read_dir(&pkg_root) {
+                for ent in entries.flatten() {
+                    if ent.file_name().to_string_lossy().to_ascii_lowercase().contains("ffmpeg") {
+                        if let Ok(sub) = std::fs::read_dir(ent.path()) {
+                            for child in sub.flatten() {
+                                let bin = child.path().join("bin").join("ffmpeg.exe");
+                                if bin.is_file() {
+                                    return bin;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    PathBuf::from("ffmpeg")
 }

@@ -527,7 +527,10 @@ pub fn draw_3d_compass_sphere(
 }
 
 /// Animated Mode-2 Dual-Stick Gimbal Visualizer for RC Radio Calibration.
-pub fn draw_dual_stick_gimbals(p: &egui::Painter, rect: egui::Rect, ch: &[u16; 8]) {
+pub fn draw_dual_stick_gimbals(p: &egui::Painter, rect: egui::Rect, ch: &[u16]) {
+    if ch.len() < 8 {
+        return;
+    }
     p.rect_filled(rect, 10.0, theme::BG_CANVAS);
     p.rect_stroke(rect, 10.0, egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE));
 

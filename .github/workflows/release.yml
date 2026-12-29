@@ -321,17 +321,13 @@ jobs:
           TAG="${{ needs.verify-gcs.outputs.tag }}"
           VER="${{ needs.verify-gcs.outputs.version }}"
           ROOT="dist/isdc-2027-${TAG}-rpi-companion"
-          mkdir -p "$ROOT/ros2_ws/src" "$ROOT/scripts" "$ROOT/gcs/exporter" "$ROOT/wheels" release_out
+          mkdir -p "$ROOT/scripts" "$ROOT/configs/ardupilot_scripts" "$ROOT/wheels" release_out
 
-          cp VERSION CHANGELOG.md requirements.txt requirements-rpi.txt Makefile README.md "$ROOT/"
-          cp -r configs "$ROOT/"
-          cp -r scripts/*.py scripts/*.sh "$ROOT/scripts/" 2>/dev/null || true
-          cp -r gcs/exporter/* "$ROOT/gcs/exporter/"
+          cp VERSION requirements-rpi.txt "$ROOT/"
+          cp configs/ardupilot_6c_mini.param "$ROOT/configs/"
+          cp configs/ardupilot_scripts/rpi_atmo_bridge.lua "$ROOT/configs/ardupilot_scripts/" 2>/dev/null || true
+          cp scripts/isdc_companion_entry.sh scripts/rpi5_cam_stream.py scripts/isdc_lora_kill.py scripts/rpi_camera_backend.py scripts/install_rpi5_autostart.sh "$ROOT/scripts/"
           cp scripts/release/setup_companion.sh "$ROOT/"
-          cp scripts/release/check_for_updates.sh "$ROOT/"
-          cp scripts/release/flash_esp32.sh "$ROOT/"
-          cp scripts/release/deploy_to_rpi.sh "$ROOT/"
-          cp -r ros2_ws/src/drone_interfaces ros2_ws/src/mars_autonomy "$ROOT/ros2_ws/src/"
           chmod +x "$ROOT"/*.sh "$ROOT"/scripts/*.sh 2>/dev/null || true
 
           python3 -m pip install --upgrade pip wheel

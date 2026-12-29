@@ -13,6 +13,22 @@ pub(crate) fn draw_pill_label(painter: &egui::Painter, pos: egui::Pos2, text: &s
     painter.galley(pos + egui::vec2(5.0, 2.5), galley, text_col);
 }
 
+pub(crate) fn draw_pill_label_centered(
+    painter: &egui::Painter,
+    center_top: egui::Pos2,
+    text: &str,
+    text_col: egui::Color32,
+) {
+    let font = egui::FontId::monospace(10.5);
+    let galley = painter.layout_no_wrap(text.to_string(), font, text_col);
+    let w = galley.size().x + 10.0;
+    let pos = egui::pos2(center_top.x - w * 0.5, center_top.y);
+    let rect = egui::Rect::from_min_size(pos, galley.size() + egui::vec2(10.0, 5.0));
+    painter.rect_filled(rect, 4.0, egui::Color32::from_rgba_unmultiplied(13, 14, 16, 210));
+    painter.rect_stroke(rect, 4.0, egui::Stroke::new(1.0_f32, theme::BORDER_HAIRLINE));
+    painter.galley(pos + egui::vec2(5.0, 2.5), galley, text_col);
+}
+
 pub(crate) fn draw_chevron(
     painter: &egui::Painter,
     center: egui::Pos2,

@@ -8,7 +8,7 @@ struct HudUniforms {
     pitch_rad: f32,
     reticle_dx_norm: f32,
     reticle_dy_norm: f32,
-    _pad0: f32,
+    fit_to_screen: f32,
     loupe_roi: vec4<f32>, // [x0, y0, x1, y1]
     pip_rect: vec4<f32>,  // [x0, y0, x1, y1]
     show_loupe: f32,
@@ -19,6 +19,10 @@ struct HudUniforms {
     vision_lut_mode: f32, // 0=TrueColor, 1=CamoEdgeBoost, 2=Ironbow, 3=NightAmp
     wb_r_gain: f32,
     wb_b_gain: f32,
+    cam1_rot180: f32,
+    cam2_rot180: f32,
+    _pad1: f32,
+    _pad2: f32,
 };
 
 @group(0) @binding(0) var<uniform> u: HudUniforms;
@@ -53,17 +57,30 @@ fn mars_fallback(uv: vec2<f32>, _t: f32) -> vec3<f32> {
     return base + vec3<f32>(0.016, 0.024, 0.036) * grid * radial;
 }
 
-fn contain_sample(tex: texture_2d<f32>, uv: vec2<f32>, box_aspect: f32) -> vec3<f32> {
+fn sample_cam_tex(tex: texture_2d<f32>, uv: vec2<f32>, box_aspect: f32, rot180: f32) -> vec3<f32> {
     let dims = textureDimensions(tex);
     let tex_aspect = f32(max(dims.x, 1u)) / f32(max(dims.y, 1u));
     var out_uv = uv;
-    if (box_aspect > tex_aspect) {
-        out_uv.x = (uv.x - 0.5) * (box_aspect / tex_aspect) + 0.5;
+    if (u.fit_to_screen > 0.5) {
+        // Cover (Fit-to-Screen): fill pane cleanly with zero side bars while keeping aspect ratio
+        if (box_aspect > tex_aspect) {
+            out_uv.y = (uv.y - 0.5) * (tex_aspect / box_aspect) + 0.5;
+        } else {
+            out_uv.x = (uv.x - 0.5) * (box_aspect / tex_aspect) + 0.5;
+        }
     } else {
-        out_uv.y = (uv.y - 0.5) * (tex_aspect / box_aspect) + 0.5;
+        // Contain (Original Aspect)
+        if (box_aspect > tex_aspect) {
+            out_uv.x = (uv.x - 0.5) * (box_aspect / tex_aspect) + 0.5;
+        } else {
+            out_uv.y = (uv.y - 0.5) * (tex_aspect / box_aspect) + 0.5;
+        }
     }
     if (out_uv.x < 0.0 || out_uv.x > 1.0 || out_uv.y < 0.0 || out_uv.y > 1.0) {
         return vec3<f32>(0.03, 0.04, 0.06);
+    }
+    if (rot180 > 0.5) {
+        out_uv = vec2<f32>(1.0, 1.0) - out_uv;
     }
     let tuv = clamp(out_uv, vec2<f32>(0.001), vec2<f32>(0.999));
     let rgb = textureSampleLevel(tex, cam_samp, tuv, 0.0).rgb;
@@ -74,14 +91,14 @@ fn sample_cam1(uv: vec2<f32>, box_aspect: f32) -> vec3<f32> {
     if (u.has_cam1 < 0.5) {
         return mars_fallback(uv, u.time_sec);
     }
-    return contain_sample(cam1_tex, uv, box_aspect);
+    return sample_cam_tex(cam1_tex, uv, box_aspect, u.cam1_rot180);
 }
 
 fn sample_cam2(uv: vec2<f32>, box_aspect: f32) -> vec3<f32> {
     if (u.has_cam2 < 0.5) {
         return vec3<f32>(0.06, 0.08, 0.11);
     }
-    return contain_sample(cam2_tex, uv, box_aspect);
+    return sample_cam_tex(cam2_tex, uv, box_aspect, u.cam2_rot180);
 }
 
 fn sd_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
@@ -110,7 +127,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
                 col = vec3<f32>(0.21, 0.25, 0.31);
             } else {
                 let local_uv = (uv - l_min) / (l_max - l_min);
-                let roi_uv = clamp(mix(u.loupe_roi.xy, u.loupe_roi.zw, local_uv), vec2<f32>(0.001), vec2<f32>(0.999));
+                var roi_uv = clamp(mix(u.loupe_roi.xy, u.loupe_roi.zw, local_uv), vec2<f32>(0.001), vec2<f32>(0.999));
+                if (u.cam1_rot180 > 0.5) {
+                    roi_uv = vec2<f32>(1.0, 1.0) - roi_uv;
+                }
                 let rgb = textureSampleLevel(cam1_tex, cam_samp, roi_uv, 0.0).rgb;
                 col = clamp(rgb * vec3<f32>(u.wb_r_gain, 1.0, u.wb_b_gain), vec3<f32>(0.0), vec3<f32>(1.0));
             }

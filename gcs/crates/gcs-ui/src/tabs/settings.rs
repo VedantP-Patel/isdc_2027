@@ -247,19 +247,44 @@ impl GcsApp {
                                 });
 
                                 ui.separator();
-                                ui.heading("Vision & Edge RPi Link");
+                                ui.heading("Vision, VRX & Edge RPi Link");
                                 ui.add_space(4.0);
                                 let (src_w, src_h) = snap.cam1_frame.as_ref().map(|f| (f.width, f.height)).unwrap_or((640, 480));
+                                let vrx_txt = snap
+                                    .vrx_device_name
+                                    .as_deref()
+                                    .map(|d| format!(" • VRX: {d}"))
+                                    .unwrap_or_default();
                                 ui.colored_label(
                                     theme::ACCENT_LIME,
                                     format!(
-                                        "LIVE 1:1: {}×{} @ {:.0}fps{}",
+                                        "{}: {}×{} @ {:.0}fps{}{}",
+                                        snap.cam1_label,
                                         src_w,
                                         src_h,
                                         snap.cam1_fps,
+                                        vrx_txt,
                                         snap.cam1_caps.as_ref().map(|c| format!(" ({})", c.name)).unwrap_or_default()
                                     ),
                                 );
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label("Feed Source:");
+                                    for sm in [
+                                        gcs_vision::VideoSourceMode::AutoVrxPrimary,
+                                        gcs_vision::VideoSourceMode::AutoRpiPrimary,
+                                        gcs_vision::VideoSourceMode::UsbVrxOnly,
+                                        gcs_vision::VideoSourceMode::RpiUdpOnly,
+                                    ] {
+                                        if ui.selectable_value(&mut self.video_source_mode, sm, sm.label()).clicked() {
+                                            let _ = self.bench_tx.send(BenchCommand::SetVideoSourceMode(sm));
+                                        }
+                                    }
+                                });
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.checkbox(&mut self.fit_to_screen, "Fit to Screen (Fill Viewport)");
+                                    ui.checkbox(&mut self.cam1_rot180, "Flip Cam 1 (180°)");
+                                    ui.checkbox(&mut self.cam2_rot180, "Flip Cam 2 (180°)");
+                                });
                                 ui.horizontal_wrapped(|ui| {
                                     ui.label("Cam Layout:");
                                     for (vm, lbl) in [
@@ -335,6 +360,7 @@ impl GcsApp {
                                 ui.horizontal(|ui| {
                                     ui.checkbox(&mut self.auto_wb_enabled, "Neutral Auto WB");
                                     ui.checkbox(&mut self.reflex_enabled, "Immediate Pacing (0ms)");
+                                    ui.checkbox(&mut self.auto_record_video, "Auto-Record Video (H.264 MP4)");
                                 });
                                 ui.horizontal(|ui| {
                                     ui.checkbox(&mut self.invert_hud_roll, "Invert HUD Roll");
@@ -427,6 +453,7 @@ impl GcsApp {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.label("BME280 CSV Log (2 Hz):");
                                     for lm in [
+                                        AtmoLogMode::RcCh9,
                                         AtmoLogMode::RcCh7,
                                         AtmoLogMode::RcCh5,
                                         AtmoLogMode::RcCh6,
@@ -457,11 +484,13 @@ impl GcsApp {
                                         theme::SEMANTIC_SAFE,
                                     )
                                 } else if let Some(ch) = self.atmo_log_mode.rc_channel_1based() {
+                                    let rule = if ch == 9 { ">=1700 log • <=1300 photo • 1500 rest" } else { ">1500 to log" };
                                     (
                                         format!(
-                                            "STANDBY (CH{}={}us • flip >1500 to log • {} rows)",
+                                            "STANDBY (CH{}={}us • {} • {} rows)",
                                             ch,
                                             snap.rc_channels[ch - 1],
+                                            rule,
                                             self.atmo_logger.rows_written
                                         ),
                                         theme::TEXT_MUTED,

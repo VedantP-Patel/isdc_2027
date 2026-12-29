@@ -25,8 +25,8 @@ if command -v apt-get >/dev/null 2>&1; then
     DPKG_OPTS=(-o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold")
     sudo apt-get "${APT_OPTS[@]}" update || echo "[WARN] apt update failed (offline?); continuing with cached packages/wheels..."
     sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get "${APT_OPTS[@]}" "${DPKG_OPTS[@]}" install -y --no-install-recommends \
-        python3 python3-pip python3-venv python3-opencv python3-numpy python3-yaml \
-        v4l-utils i2c-tools \
+        python3 python3-pip python3-venv python3-opencv python3-numpy python3-yaml python3-smbus \
+        v4l-utils i2c-tools ffmpeg gnumeric mousepad ristretto mpv xdg-utils \
         gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
         gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav \
         avahi-daemon network-manager || true
@@ -81,6 +81,18 @@ if [ -f "$HERE/scripts/install_rpi5_autostart.sh" ]; then
     bash "$HERE/scripts/install_rpi5_autostart.sh"
 else
     echo "[WARN] install_rpi5_autostart.sh not found in $HERE/scripts"
+fi
+
+# Register lightweight Debian 13 desktop defaults for CSV, logs, photos, and videos
+mkdir -p "$HOME/.config" "$HERE/evidence_out/photos" "$HERE/evidence_out/videos"
+if command -v xdg-mime >/dev/null 2>&1; then
+    [ -f /usr/share/applications/gnumeric.desktop ] && xdg-mime default gnumeric.desktop text/csv application/csv text/comma-separated-values || true
+    [ -f /usr/share/applications/mousepad.desktop ] && xdg-mime default mousepad.desktop text/plain || true
+    [ -f /usr/share/applications/ristretto.desktop ] && xdg-mime default ristretto.desktop image/jpeg image/png || true
+    [ -f /usr/share/applications/mpv.desktop ] && xdg-mime default mpv.desktop video/mp4 video/x-msvideo || true
+fi
+if [ -d "$HOME/Desktop" ] && [ ! -e "$HOME/Desktop/ISDC_Evidence" ]; then
+    ln -s "$HERE/evidence_out" "$HOME/Desktop/ISDC_Evidence" || true
 fi
 
 echo "[OK] Raspberry Pi Companion Setup complete."

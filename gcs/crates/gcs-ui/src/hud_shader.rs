@@ -58,7 +58,7 @@ pub(crate) struct HudShaderUniforms {
     pub(crate) pitch_rad: f32,
     pub(crate) reticle_dx_norm: f32,
     pub(crate) reticle_dy_norm: f32,
-    pub(crate) _pad0: f32,
+    pub(crate) fit_to_screen: f32,
     pub(crate) loupe_roi: [f32; 4],
     pub(crate) pip_rect: [f32; 4],
     pub(crate) show_loupe: f32,
@@ -69,6 +69,10 @@ pub(crate) struct HudShaderUniforms {
     pub(crate) vision_lut_mode: f32,
     pub(crate) wb_r_gain: f32,
     pub(crate) wb_b_gain: f32,
+    pub(crate) cam1_rot180: f32,
+    pub(crate) cam2_rot180: f32,
+    pub(crate) _pad1: f32,
+    pub(crate) _pad2: f32,
 }
 
 pub(crate) struct HudShaderResources {

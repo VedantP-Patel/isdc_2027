@@ -2,18 +2,23 @@
 """Raspberry Pi 5 Airborne LoRa (SX1278/SX1262 SPI0 + UDP :14555) & Pixhawk UART Kill Bridge."""
 
 import csv
+import fcntl
 import glob
 import json
 import math
 import os
 import select
+import shutil
 import socket
 import struct
+import subprocess
 import termios
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
+
+_IST_TZ = timezone(timedelta(hours=5, minutes=30))
 
 try:
     import spidev  # type: ignore
@@ -317,6 +322,8 @@ def probe_rpi5_lora() -> Optional[Any]:
     if spidev is None:
         return None
     env_map = _load_companion_env()
+    if env_map.get("LORA_DISABLE_SPI", "").strip().lower() in ("1", "true", "yes"):
+        return None
     try:
         freq_mhz = float(env_map.get("LORA_FREQ_MHZ", "433.2") or "433.2")
     except ValueError:
@@ -378,7 +385,7 @@ def probe_rpi5_lora() -> Optional[Any]:
                     lgpio.gpio_write(chip_h, rst, 0)
                     time.sleep(0.01)
                     lgpio.gpio_write(chip_h, rst, 1)
-                    time.sleep(0.02)
+                    time.sleep(0.035)
 
             vers: List[int] = []
             for _ in range(2):
@@ -392,6 +399,13 @@ def probe_rpi5_lora() -> Optional[Any]:
             if (man_cs is None and dev_cs == 0 and rst in (24, 25, 22, None)) or (man_cs == 5 and rst in (24, 25)):
                 lbl = f"GPIO{man_cs}" if man_cs is not None else "CE0"
                 diag_samples.append(f"{lbl}/RST={rst}:0x{vers[0]:02x}/0x{vers[1]:02x}")
+            if vers[0] in (0x12, 0x11, 0x13, 0x22) and vers[1] != vers[0]:
+                lbl = f"GPIO{man_cs}" if man_cs is not None else "CE0"
+                print(
+                    f"[ISDC-CAM] WARN: SX1278 reg42 read 0x{vers[0]:02x} once then 0x{vers[1]:02x} "
+                    f"on {lbl}/RST={rst} (check NSS/Pin 24 continuity / GND short)",
+                    flush=True,
+                )
             if vers[0] in (0x12, 0x11, 0x13, 0x22) and vers[0] == vers[1]:
                 if cfg_dio0 is not None and chip_h is not None and cfg_dio0 not in claimed:
                     try:
@@ -604,6 +618,7 @@ class RpiPixhawkUartBridge:
         self.probe_buf = bytearray()
         self.probe_queue: List[Tuple[str, int, int]] = []
         self.probe_idx: int = 0
+        self.non_fc_until: Dict[str, float] = {}
         self.tx_seq = 0
         self.fc_sys_id = 1
         self.fc_armed = False
@@ -611,9 +626,11 @@ class RpiPixhawkUartBridge:
         self.landed_state = 0  # MAV_LANDED_STATE_ON_GROUND = 1
         self.rel_alt_m = 0.0
         self.gps_sats = 0
+        self.gps_fix_type = 0
+        self.time_offset_s: Optional[float] = None
         self.lat_deg = 0.0
         self.lon_deg = 0.0
-        self.rc_channels = [1500] * 8
+        self.rc_channels = [1500] * 18
         self.baro1_press_temp: Optional[Tuple[float, float]] = None
         self.baro2_press_temp: Optional[Tuple[float, float]] = None
         self.bme_temp_c: Optional[float] = None
@@ -675,6 +692,12 @@ class RpiPixhawkUartBridge:
                 self._close_probe()
                 return
 
+            if b"ISDC_LORA_RX" in self.probe_buf or (b'{"role":' in self.probe_buf):
+                if self.probe_dev:
+                    self.non_fc_until[self.probe_dev] = now + 20.0
+                self._close_probe()
+                return
+
             if has_valid_mavlink_packet(bytes(self.probe_buf)):
                 self.fd = self.probe_fd
                 self.port_label = self.probe_dev
@@ -707,6 +730,7 @@ class RpiPixhawkUartBridge:
             self.probe_queue = [
                 (dev, b_val, b_const)
                 for dev in self.candidate_uart_ports(self.exclude_port)
+                if self.non_fc_until.get(dev, 0.0) <= now
                 for (b_val, b_const) in baud_map
             ]
             self.probe_idx = 0
@@ -719,7 +743,8 @@ class RpiPixhawkUartBridge:
                 fd = os.open(dev, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
                 attrs = termios.tcgetattr(fd)
                 attrs[0] = attrs[1] = attrs[3] = 0
-                attrs[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+                cbaud_mask = getattr(termios, "CBAUD", 0o10017) | getattr(termios, "CRTSCTS", 0)
+                attrs[2] = ((attrs[2] & ~cbaud_mask) | termios.CS8 | termios.CREAD | termios.CLOCAL | b_const) & ~getattr(termios, "HUPCL", 0)
                 attrs[4] = attrs[5] = b_const
                 termios.tcsetattr(fd, termios.TCSANOW, attrs)
                 termios.tcflush(fd, termios.TCIFLUSH)
@@ -884,12 +909,18 @@ class RpiPixhawkUartBridge:
                 custom_mode, _t, _ap, base_mode = struct.unpack("<IBBB", p[:7])
                 self.fc_custom_mode = custom_mode
                 self.fc_armed = bool(base_mode & 128)
+            elif msg_id == 2:
+                p = payload.ljust(12, b"\x00")
+                t_unix_us, = struct.unpack("<Q", p[:8])
+                if t_unix_us > 1_600_000_000_000_000:
+                    self.time_offset_s = (t_unix_us / 1_000_000.0) - time.time()
             elif msg_id == 24:
                 p = payload.ljust(30, b"\x00")
-                _t, _ft, lat_i, lon_i = struct.unpack("<Qiii", p[:20])
+                _t, lat_i, lon_i, _alt_i = struct.unpack("<Qiii", p[:20])
+                self.gps_fix_type = int(p[28])
                 sats = p[29]
                 self.gps_sats = int(sats)
-                if abs(lat_i) > 1000:
+                if self.gps_fix_type >= 2 and abs(lat_i) > 1000:
                     self.lat_deg = lat_i / 1e7
                     self.lon_deg = lon_i / 1e7
             elif msg_id == 29:
@@ -902,17 +933,17 @@ class RpiPixhawkUartBridge:
                 p = payload.ljust(28, b"\x00")
                 _t, lat_i, lon_i, _alt, rel_mm = struct.unpack("<Iiiii", p[:20])
                 self.rel_alt_m = rel_mm / 1000.0
-                if abs(lat_i) > 1000:
+                if self.gps_fix_type >= 2 and abs(lat_i) > 1000:
                     self.lat_deg = lat_i / 1e7
                     self.lon_deg = lon_i / 1e7
             elif msg_id == 35:
                 p = payload.ljust(22, b"\x00")
                 chans = struct.unpack("<8H", p[4:20])
-                self.rc_channels = list(chans)
+                self.rc_channels[:8] = list(chans)
             elif msg_id == 65:
                 p = payload.ljust(42, b"\x00")
-                chans = struct.unpack("<8H", p[4:20])
-                self.rc_channels = list(chans)
+                chans = struct.unpack("<18H", p[4:40])
+                self.rc_channels[:] = list(chans)
             elif msg_id == 137:
                 p = payload.ljust(14, b"\x00")
                 _t, p_abs, _pd, t_cdeg = struct.unpack("<Iffh", p[:14])
@@ -962,56 +993,149 @@ def _default_evidence_dir() -> str:
     return os.path.join(repo, "evidence_out")
 
 
-class RpiBmeRcCsvLogger:
-    """2 Hz RC-toggled (default CH7 > 1500) BME280 CSV logger stored locally on RPi 5."""
+_COPTER_MODES = {
+    0: "STABILIZE", 1: "ACRO", 2: "ALT_HOLD", 3: "AUTO", 4: "GUIDED", 5: "LOITER",
+    6: "RTL", 7: "CIRCLE", 9: "LAND", 11: "DRIFT", 13: "SPORT", 16: "POSHOLD", 17: "BRAKE",
+}
 
-    def __init__(self, out_dir: Optional[str] = None, rc_channel: int = 7, hz: float = 2.0) -> None:
+
+class RpiBmeRcCsvLogger:
+    """2 Hz spreadsheet-friendly BMP/BME280 CSV logger (local date/time + 0.00-based elapsed timing)."""
+
+    def __init__(self, out_dir: Optional[str] = None, rc_channel: int = 9, hz: float = 2.0) -> None:
         self.out_dir = out_dir or _default_evidence_dir()
-        self.rc_channel = max(1, min(8, int(rc_channel)))
+        self.rc_channel = max(1, min(18, int(rc_channel)))
         self.period_s = 1.0 / max(0.5, float(hz))
         self.logging_active = False
         self.session_id = 0
         self.last_row_at = 0.0
-        self.t0 = time.monotonic()
+        self._hold_since: Optional[float] = None
+        self._pause_since: Optional[float] = None
+        self.file_t0: Optional[float] = None
+        self.session_t0: Optional[float] = None
         self.csv_path: Optional[str] = None
+        self.summary_path: Optional[str] = None
         self._fp: Optional[Any] = None
         self._writer: Optional[Any] = None
+        self._rows_written = 0
+        self._start_ist_str = ""
+        self._end_ist_str = ""
+        self._max_agl_m = 0.0
+        self._temps: List[float] = []
+        self._press: List[float] = []
+        self._hums: List[float] = []
+        self._kill_hits = 0
 
-    def _ensure_open(self) -> None:
+    @staticmethod
+    def _ist_now(bridge: Optional[RpiPixhawkUartBridge] = None) -> datetime:
+        off = bridge.time_offset_s if (bridge is not None and bridge.time_offset_s is not None) else 0.0
+        return datetime.fromtimestamp(time.time() + off, tz=_IST_TZ)
+
+    def _write_summary(self) -> None:
+        if not self.summary_path or self._rows_written == 0:
+            return
+        dur_s = round((self.last_row_at - (self.file_t0 or self.last_row_at)) * 2.0) / 2.0
+        def _stats(vals: List[float], unit: str, prec: int = 2) -> str:
+            if not vals:
+                return "N/A"
+            return f"min={min(vals):.{prec}f}{unit} avg={sum(vals)/len(vals):.{prec}f}{unit} max={max(vals):.{prec}f}{unit}"
+        lines = [
+            "ISDC 2027 Flight Atmospheric & Telemetry Summary (IST UTC+05:30)",
+            f"CSV File      : {os.path.basename(self.csv_path or '')}",
+            f"Start (IST)   : {self._start_ist_str}",
+            f"End (IST)     : {self._end_ist_str}",
+            f"Duration      : {dur_s:.1f} s ({self._rows_written} rows, {self.session_id} session(s))",
+            f"Max AGL       : {self._max_agl_m:.2f} m ({self._max_agl_m * 3.28084:.2f} ft)",
+            f"Temperature   : {_stats(self._temps, ' C', 2)}",
+            f"Pressure      : {_stats(self._press, ' hPa', 2)}",
+            f"Humidity      : {_stats(self._hums, ' %', 1)}",
+            f"Kill Events   : {self._kill_hits}",
+        ]
+        try:
+            with open(self.summary_path, "w", encoding="utf-8") as sf:
+                sf.write("\n".join(lines) + "\n")
+        except OSError:
+            pass
+
+    def _ensure_open(self, cur_now: float, bridge: Optional[RpiPixhawkUartBridge] = None) -> None:
         if self._fp is not None:
             return
-        os.makedirs(self.out_dir, exist_ok=True)
-        tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        self.csv_path = os.path.join(self.out_dir, f"rpi_bme_rc_{tag}.csv")
+        tel_dir = os.path.join(self.out_dir, "Telemetry")
+        os.makedirs(tel_dir, exist_ok=True)
+        ist_dt = self._ist_now(bridge)
+        tag = ist_dt.strftime("%Y-%m-%d_%H-%M-%S_IST")
+        self.csv_path = os.path.join(tel_dir, f"Flight_Log_{tag}.csv")
+        self.summary_path = os.path.join(tel_dir, f"Flight_Summary_{tag}.txt")
+        self.file_t0 = cur_now
         self._fp = open(self.csv_path, "w", newline="", encoding="utf-8", buffering=1)
         self._writer = csv.writer(self._fp)
         self._writer.writerow([
-            "utc_time", "elapsed_s", "session_id", "rc_ch_pwm", "armed",
-            "gps_lat", "gps_lon", "agl_m", "agl_ft",
-            "bme_temp_c", "bme_pressure_hpa", "bme_humidity_pct",
-            "baro1_pressure_hpa", "baro1_temp_c", "baro2_pressure_hpa", "baro2_temp_c", "bme_chip_id",
+            "ist_time", "elapsed_s", "flight_mode", "armed", "agl_m", "agl_ft",
+            "temp_c", "pressure_hpa", "humidity_pct", "dew_point_c", "air_density_kg_m3",
+            "baro1_hpa", "baro1_temp_c", "baro2_hpa", "baro2_temp_c",
+            "gps_lat", "gps_lon", "kill_state", "kill_stage", "lora_rssi_dbm",
+            "sensor_source", "ist_date", "session_id", "rc_ch_pwm",
         ])
 
-    def update(self, bridge: RpiPixhawkUartBridge, extra_atmo: Optional[Tuple[Optional[float], Optional[float], Optional[float]]] = None) -> Optional[str]:
-        pwm = bridge.rc_channels[self.rc_channel - 1]
-        active_now = pwm > 1500
+    def _want_logging(self, pwm: int, now: float) -> bool:
+        if pwm <= 0 or pwm > 2500:
+            self._hold_since = None
+            self._pause_since = None
+            return self.logging_active
+        if self.rc_channel != 9:
+            return pwm > 1500
+        # CH9 rests at ~1500: >=1700 held 200ms starts; <1625 held 1.5s pauses (avoids RC glitch fragmentation)
+        if self.logging_active:
+            if pwm >= 1625:
+                self._pause_since = None
+                return True
+            if self._pause_since is None:
+                self._pause_since = now
+            return (now - self._pause_since) < 1.50
+        self._pause_since = None
+        if pwm >= 1700:
+            if self._hold_since is None:
+                self._hold_since = now
+            return (now - self._hold_since) >= 0.20
+        self._hold_since = None
+        return False
+
+    def update(
+        self,
+        bridge: RpiPixhawkUartBridge,
+        extra_atmo: Optional[Tuple[Optional[float], Optional[float], Optional[float]]] = None,
+        kill_state: str = "UNKNOWN",
+        lora_rssi_dbm: Optional[int] = None,
+        now: Optional[float] = None,
+        bme_chip_override: Optional[int] = None,
+    ) -> Optional[str]:
+        idx = self.rc_channel - 1
+        pwm = bridge.rc_channels[idx] if 0 <= idx < len(bridge.rc_channels) else 1500
+        cur_now = time.monotonic() if now is None else now
+        active_now = self._want_logging(pwm, cur_now)
         event: Optional[str] = None
         if active_now and not self.logging_active:
             self.logging_active = True
             self.session_id += 1
+            self.session_t0 = cur_now
             self.last_row_at = 0.0
             event = f"RPI_BME_LOG_ON_S{self.session_id}"
         elif not active_now and self.logging_active:
             self.logging_active = False
+            if self._fp is not None:
+                try:
+                    self._fp.flush()
+                except OSError:
+                    pass
+            self._write_summary()
             event = f"RPI_BME_LOG_OFF_S{self.session_id}"
 
         if not self.logging_active:
             return event
 
-        now = time.monotonic()
-        if (now - self.last_row_at) < (self.period_s - 0.02):
+        if (cur_now - self.last_row_at) < (self.period_s - 0.02):
             return event
-        self.last_row_at = now
+        self.last_row_at = cur_now
 
         temp_c = bridge.bme_temp_c
         press_hpa = bridge.bme_press_hpa
@@ -1024,38 +1148,97 @@ class RpiBmeRcCsvLogger:
                 press_hpa = ep
             if hum_pct is None and eh is not None:
                 hum_pct = eh
+        used_baro1_fallback = False
         if press_hpa is None and bridge.baro1_press_temp is not None:
             press_hpa = bridge.baro1_press_temp[0]
             if temp_c is None:
                 temp_c = bridge.baro1_press_temp[1]
+            used_baro1_fallback = True
 
-        self._ensure_open()
+        self._ensure_open(cur_now, bridge)
         assert self._writer is not None and self._fp is not None
+        ist_dt = self._ist_now(bridge)
+        ist_date = ist_dt.strftime("%Y-%m-%d")
+        ist_time = ist_dt.strftime("%H:%M:%S")
+        log_elapsed_raw = (cur_now - self.file_t0) if self.file_t0 is not None else 0.0
+        log_elapsed = round(log_elapsed_raw * 2.0) / 2.0
         b1p, b1t = bridge.baro1_press_temp if bridge.baro1_press_temp else ("", "")
         b2p, b2t = bridge.baro2_press_temp if bridge.baro2_press_temp else ("", "")
+
+        air_density = ""
+        if temp_c is not None and press_hpa is not None and press_hpa > 10.0:
+            rho = (press_hpa * 100.0) / (287.05 * max(50.0, temp_c + 273.15))
+            air_density = f"{rho:.4f}"
+        dew_point = ""
+        if temp_c is not None and hum_pct is not None and 0.5 <= hum_pct <= 99.8:
+            g = math.log(hum_pct / 100.0) + (17.625 * temp_c) / (243.04 + temp_c)
+            dew_point = f"{(243.04 * g) / (17.625 - g):.2f}"
+
+        chip_eff = bme_chip_override if bme_chip_override in (0x60, 0x58) else bridge.bme_chip_id
+        if bme_chip_override == 0x60:
+            sensor_src = "RPI_I2C_BME280_0x60"
+        elif bme_chip_override == 0x58:
+            sensor_src = "RPI_I2C_BMP280_0x58"
+        elif chip_eff == 0x60:
+            sensor_src = "BME280_0x60"
+        elif chip_eff == 0x58:
+            sensor_src = "BMP280_0x58"
+        elif bridge.baro2_press_temp is not None:
+            sensor_src = "BARO2_EXT"
+        elif used_baro1_fallback or bridge.baro1_press_temp is not None:
+            sensor_src = "BARO1_FC_FALLBACK"
+        else:
+            sensor_src = "NONE"
+
+        has_gps = bridge.gps_fix_type >= 2 and abs(bridge.lat_deg) > 0.05
+        mode_str = _COPTER_MODES.get(bridge.fc_custom_mode, f"MODE_{bridge.fc_custom_mode}")
         self._writer.writerow([
-            datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
-            f"{now - self.t0:.2f}",
-            self.session_id,
-            pwm,
-            int(bridge.fc_armed),
-            f"{bridge.lat_deg:.7f}" if abs(bridge.lat_deg) > 0.05 else "",
-            f"{bridge.lon_deg:.7f}" if abs(bridge.lon_deg) > 0.05 else "",
+            ist_time,
+            f"{log_elapsed:.1f}",
+            mode_str,
+            "ARMED" if bridge.fc_armed else "DISARMED",
             f"{bridge.rel_alt_m:.2f}",
             f"{bridge.rel_alt_m * 3.28084:.2f}",
             f"{temp_c:.2f}" if temp_c is not None else "",
             f"{press_hpa:.2f}" if press_hpa is not None else "",
             f"{hum_pct:.1f}" if hum_pct is not None else "",
+            dew_point,
+            air_density,
             f"{b1p:.2f}" if b1p != "" else "",
             f"{b1t:.2f}" if b1t != "" else "",
             f"{b2p:.2f}" if b2p != "" else "",
             f"{b2t:.2f}" if b2t != "" else "",
-            f"0x{bridge.bme_chip_id:02X}" if bridge.bme_chip_id is not None else "",
+            f"{bridge.lat_deg:.7f}" if has_gps else "",
+            f"{bridge.lon_deg:.7f}" if has_gps else "",
+            kill_state,
+            bridge.kill_stage,
+            str(lora_rssi_dbm) if lora_rssi_dbm is not None else "",
+            sensor_src,
+            ist_date,
+            self.session_id,
+            pwm,
         ])
         self._fp.flush()
+        self._rows_written += 1
+        ist_full = f"{ist_date} {ist_time} IST"
+        if not self._start_ist_str:
+            self._start_ist_str = ist_full
+        self._end_ist_str = ist_full
+        self._max_agl_m = max(self._max_agl_m, bridge.rel_alt_m)
+        if temp_c is not None:
+            self._temps.append(temp_c)
+        if press_hpa is not None:
+            self._press.append(press_hpa)
+        if hum_pct is not None:
+            self._hums.append(hum_pct)
+        if kill_state == "TRIGGERED":
+            self._kill_hits += 1
+        if self._rows_written % 20 == 0:
+            self._write_summary()
         return event
 
     def close(self) -> None:
+        self._write_summary()
         if self._fp is not None:
             try:
                 self._fp.flush()
@@ -1066,19 +1249,351 @@ class RpiBmeRcCsvLogger:
             self._writer = None
 
 
-class RpiKillMonitor:
-    """Combines RPi 5 LoRa RF + Hotspot UDP (:14555) + Pixhawk UART (/dev/ttyAMA0) kill enforcement."""
+class _UsbEspKillRxReader:
+    """Non-blocking USB serial listener for the airborne ESP32+SX1278 LoRa RX (`ISDC_LORA_RX`)."""
 
-    def __init__(self, exclude_uart_port: str = "", evidence_dir: Optional[str] = None, rc_log_channel: int = 7) -> None:
+    def __init__(self, exclude_ports_fn=None) -> None:
+        self._exclude_ports_fn = exclude_ports_fn or (lambda: set())
+        self.fd: Optional[int] = None
+        self.port_label: Optional[str] = None
+        self.claimed_port: Optional[str] = None
+        self.rf_label: str = "none"
+        self.freq_mhz: float = 433.2
+        self.rx_buf = bytearray()
+        self.probe_started_at = 0.0
+        self.last_scan = 0.0
+        self.last_msg_at = 0.0
+        self.probe_queue: List[str] = []
+        self.probe_idx = 0
+        self.rejected_until: Dict[str, float] = {}
+
+    @staticmethod
+    def parse_rx_json(line: str) -> Optional[Dict[str, Any]]:
+        s = line.strip()
+        if not s.startswith("{"):
+            return None
+        try:
+            obj = json.loads(s)
+        except ValueError:
+            return None
+        if not isinstance(obj, dict) or obj.get("role") != "ISDC_LORA_RX":
+            return None
+        st = str(obj.get("kill_switch_state", "UNKNOWN")).upper()
+        if st not in ("ARMED_OK", "TRIGGERED", "UNKNOWN", "NO_LORA"):
+            st = "UNKNOWN"
+        try:
+            rssi = int(round(float(obj.get("lora_rssi", -127))))
+        except (TypeError, ValueError):
+            rssi = -127
+        try:
+            snr = float(obj.get("lora_snr", -20.0))
+        except (TypeError, ValueError):
+            snr = -20.0
+        try:
+            freq = float(obj.get("freq_mhz", 433.2))
+        except (TypeError, ValueError):
+            freq = 433.2
+        return {
+            "state": st,
+            "rssi": rssi,
+            "snr": snr,
+            "freq_mhz": freq,
+            "rf_chip": str(obj.get("rf_chip", "SX1278")),
+        }
+
+    def close(self) -> None:
+        if self.fd is not None:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+            self.fd = None
+        self.port_label = None
+        self.claimed_port = None
+        self.rf_label = "none"
+        self.rx_buf.clear()
+
+    def _ensure_open(self, now: float) -> None:
+        if self.fd is not None:
+            if self.claimed_port is None and (now - self.probe_started_at) >= 3.0:
+                if self.port_label:
+                    self.rejected_until[self.port_label] = now + 6.0
+                self.close()
+            elif self.claimed_port is not None and self.last_msg_at > 0.0 and (now - self.last_msg_at) > 3.5:
+                self.close()
+            return
+
+        if self.probe_idx >= len(self.probe_queue):
+            if (now - self.last_scan) < 1.5:
+                return
+            self.last_scan = now
+            excluded = {os.path.realpath(p) for p in self._exclude_ports_fn() if p}
+            cands: List[str] = []
+            for pat in ("/dev/ttyUSB*", "/dev/ttyACM*"):
+                for p in sorted(glob.glob(pat)):
+                    if os.path.realpath(p) in excluded:
+                        continue
+                    if self.rejected_until.get(p, 0.0) > now:
+                        continue
+                    cands.append(p)
+            self.probe_queue = cands
+            self.probe_idx = 0
+
+        while self.probe_idx < len(self.probe_queue):
+            dev = self.probe_queue[self.probe_idx]
+            self.probe_idx += 1
+            fd = None
+            try:
+                fd = os.open(dev, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+                attrs = termios.tcgetattr(fd)
+                attrs[0] = attrs[1] = attrs[3] = 0
+                cbaud_mask = getattr(termios, "CBAUD", 0o10017) | getattr(termios, "CRTSCTS", 0)
+                attrs[2] = ((attrs[2] & ~cbaud_mask) | termios.CS8 | termios.CREAD | termios.CLOCAL | termios.B115200) & ~getattr(termios, "HUPCL", 0)
+                attrs[4] = attrs[5] = termios.B115200
+                termios.tcsetattr(fd, termios.TCSANOW, attrs)
+                try:
+                    tiocm_bits = getattr(termios, "TIOCM_DTR", 0x002) | getattr(termios, "TIOCM_RTS", 0x004)
+                    fcntl.ioctl(fd, getattr(termios, "TIOCMBIC", 0x5417), struct.pack("I", tiocm_bits))
+                except OSError:
+                    pass
+                termios.tcflush(fd, termios.TCIFLUSH)
+                self.fd = fd
+                self.port_label = dev
+                self.claimed_port = None
+                self.probe_started_at = now
+                self.rx_buf.clear()
+                return
+            except OSError:
+                if fd is not None:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+
+    def poll_updates(self, now: Optional[float] = None) -> List[Dict[str, Any]]:
+        ts = time.monotonic() if now is None else now
+        self._ensure_open(ts)
+        if self.fd is None:
+            return []
+        try:
+            r, _, _ = select.select([self.fd], [], [], 0.0)
+            if self.fd not in r:
+                return []
+            chunk = os.read(self.fd, 2048)
+            if not chunk:
+                return []
+            self.rx_buf.extend(chunk)
+            if len(self.rx_buf) > 4096:
+                del self.rx_buf[:-1024]
+            if self.claimed_port is None and (b"\xfd" in chunk or b"\xfe" in chunk) and b"{" not in self.rx_buf:
+                if self.port_label:
+                    self.rejected_until[self.port_label] = ts + 15.0
+                self.close()
+                return []
+        except OSError:
+            self.close()
+            return []
+
+        updates: List[Dict[str, Any]] = []
+        while b"\n" in self.rx_buf:
+            idx = self.rx_buf.find(b"\n")
+            raw_line = bytes(self.rx_buf[:idx]).decode("utf-8", errors="ignore")
+            del self.rx_buf[:idx + 1]
+            parsed = self.parse_rx_json(raw_line)
+            if parsed is not None:
+                if self.claimed_port is None and self.port_label:
+                    self.claimed_port = self.port_label
+                    print(
+                        f"[ISDC-CAM] Drone ESP32 LoRa RX locked on {self.claimed_port} "
+                        f"({parsed['rf_chip']}@{parsed['freq_mhz']:.1f}MHz)",
+                        flush=True,
+                    )
+                self.rf_label = f"{parsed['rf_chip']}@{parsed['freq_mhz']:.1f}(USB:{os.path.basename(self.port_label or '')})"
+                self.freq_mhz = parsed["freq_mhz"]
+                self.last_msg_at = ts
+                updates.append(parsed)
+        return updates
+
+
+class _RpiI2cBmeFallback:
+    """Zero-dep RPi `/dev/i2c-1` BME280 (0x60) / BMP280 (0x58) / AHT20 (0x38) driver."""
+
+    def __init__(self, bus: int = 1) -> None:
+        self.bus = bus
+        self.addr: Optional[int] = None
+        self.chip_id: int = 0
+        self.cal: Dict[str, int] = {}
+        self.last_probe_at = 0.0
+        self.last_read_at = 0.0
+        self.latest: Optional[Tuple[int, float, Optional[float], Optional[float]]] = None
+        self.announced: bool = False
+
+    @staticmethod
+    def _i2c_read(fd: int, reg: int, n: int) -> bytes:
+        os.write(fd, bytes([reg]))
+        return os.read(fd, n)
+
+    @staticmethod
+    def _i2c_write(fd: int, reg: int, val: int) -> None:
+        os.write(fd, bytes([reg, val]))
+
+    def _probe(self) -> bool:
+        path = f"/dev/i2c-{self.bus}"
+        if not os.path.exists(path):
+            return False
+        for addr in (0x76, 0x77):
+            fd = None
+            try:
+                fd = os.open(path, os.O_RDWR)
+                fcntl.ioctl(fd, 0x0703, addr)
+                cid = self._i2c_read(fd, 0xD0, 1)[0]
+                if cid not in (0x60, 0x58):
+                    continue
+                b1 = self._i2c_read(fd, 0x88, 24)
+                t1, t2, t3, p1, p2, p3, p4, p5, p6, p7, p8, p9 = struct.unpack("<HhhHhhhhhhhh", b1)
+                cal: Dict[str, int] = {
+                    "T1": t1, "T2": t2, "T3": t3,
+                    "P1": p1, "P2": p2, "P3": p3, "P4": p4, "P5": p5, "P6": p6, "P7": p7, "P8": p8, "P9": p9,
+                }
+                if cid == 0x60:
+                    cal["H1"] = self._i2c_read(fd, 0xA1, 1)[0]
+                    e = self._i2c_read(fd, 0xE1, 7)
+                    cal["H2"] = struct.unpack_from("<h", e, 0)[0]
+                    cal["H3"] = e[2]
+                    h4 = (e[3] << 4) | (e[4] & 0x0F)
+                    h5 = (e[5] << 4) | (e[4] >> 4)
+                    cal["H4"] = h4 - 4096 if h4 >= 2048 else h4
+                    cal["H5"] = h5 - 4096 if h5 >= 2048 else h5
+                    cal["H6"] = struct.unpack_from("<b", e, 6)[0]
+                    self._i2c_write(fd, 0xF2, 0x01)
+                self._i2c_write(fd, 0xF5, 0xA0)
+                self._i2c_write(fd, 0xF4, 0x27)
+                self.addr = addr
+                self.chip_id = cid
+                self.cal = cal
+                self.announced = False
+                print(f"[ISDC-I2C] RPi I2C1 detected 0x{cid:02X} on {path}@0x{addr:02X}", flush=True)
+                return True
+            except OSError:
+                continue
+            finally:
+                if fd is not None:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+        # Optional AHT20 (0x38) fallback if no Bosch BME/BMP280 responded
+        fd = None
+        try:
+            fd = os.open(path, os.O_RDWR)
+            fcntl.ioctl(fd, 0x0703, 0x38)
+            os.write(fd, b"\x71")
+            st = os.read(fd, 1)[0]
+            if (st & 0x18) != 0x18:
+                os.write(fd, b"\xBE\x08\x00")
+                time.sleep(0.01)
+            self.addr = 0x38
+            self.chip_id = 0x38
+            self.cal = {}
+            self.announced = False
+            print(f"[ISDC-I2C] RPi I2C1 detected AHT20 on {path}@0x38", flush=True)
+            return True
+        except OSError:
+            pass
+        finally:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        return False
+
+    def poll(self, now: float) -> Optional[Tuple[int, float, Optional[float], Optional[float]]]:
+        if self.addr is None:
+            if (now - self.last_probe_at) < 5.0:
+                return None
+            self.last_probe_at = now
+            if not self._probe():
+                return None
+        if (now - self.last_read_at) < 0.48:
+            return None
+        self.last_read_at = now
+        fd = None
+        try:
+            fd = os.open(f"/dev/i2c-{self.bus}", os.O_RDWR)
+            fcntl.ioctl(fd, 0x0703, self.addr)
+            if self.chip_id == 0x38:
+                os.write(fd, b"\xAC\x33\x00")
+                time.sleep(0.08)
+                raw = os.read(fd, 7)
+                if len(raw) < 6 or (raw[0] & 0x80):
+                    return None
+                raw_h = (raw[1] << 12) | (raw[2] << 4) | (raw[3] >> 4)
+                raw_t = ((raw[3] & 0x0F) << 16) | (raw[4] << 8) | raw[5]
+                hum_pct = max(0.0, min(99.9, (raw_h / 1048576.0) * 100.0))
+                temp_c = (raw_t / 1048576.0) * 200.0 - 50.0
+                self.latest = (0x38, temp_c, None, hum_pct)
+                return self.latest
+            raw = self._i2c_read(fd, 0xF7, 8 if self.chip_id == 0x60 else 6)
+        except OSError:
+            self.addr = None
+            self.chip_id = 0
+            self.announced = False
+            return None
+        finally:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        adc_p = (raw[0] << 12) | (raw[1] << 4) | (raw[2] >> 4)
+        adc_t = (raw[3] << 12) | (raw[4] << 4) | (raw[5] >> 4)
+        c = self.cal
+        v1 = (adc_t / 16384.0 - c["T1"] / 1024.0) * c["T2"]
+        dt = adc_t / 131072.0 - c["T1"] / 8192.0
+        t_fine = v1 + (dt * dt) * c["T3"]
+        temp_c = t_fine / 5120.0
+        pv1 = (t_fine / 2.0) - 64000.0
+        pv2 = pv1 * pv1 * c["P6"] / 32768.0 + pv1 * c["P5"] * 2.0
+        pv2 = (pv2 / 4.0) + (c["P4"] * 65536.0)
+        pv1 = (1.0 + (c["P3"] * pv1 * pv1 / 524288.0 + c["P2"] * pv1) / 524288.0 / 32768.0) * c["P1"]
+        press_hpa: Optional[float] = None
+        if pv1 != 0.0:
+            p = ((1048576.0 - adc_p) - (pv2 / 4096.0)) * 6250.0 / pv1
+            p = p + (c["P9"] * (p / 32768.0) * (p / 65536.0) + p * c["P8"] / 32768.0 + c["P7"]) / 16.0
+            press_hpa = p / 100.0
+        hum_pct: Optional[float] = None
+        if self.chip_id == 0x60 and len(raw) >= 8:
+            adc_h = (raw[6] << 8) | raw[7]
+            h = t_fine - 76800.0
+            h = (adc_h - (c["H4"] * 64.0 + c["H5"] / 16384.0 * h)) * (
+                c["H2"] / 65536.0 * (1.0 + c["H6"] / 67108864.0 * h * (1.0 + c["H3"] / 67108864.0 * h))
+            )
+            h = max(0.0, min(99.9, h * (1.0 - c["H1"] * h / 524288.0)))
+            hum_pct = h
+        self.latest = (self.chip_id, temp_c, press_hpa, hum_pct)
+        return self.latest
+
+
+class RpiKillMonitor:
+    """Combines RPi 5 LoRa RF + Drone USB ESP32 RX + Pixhawk UART (/dev/ttyAMA0) kill enforcement."""
+
+    def __init__(self, exclude_uart_port: str = "", evidence_dir: Optional[str] = None, rc_log_channel: int = 9) -> None:
         self._lock = threading.Lock()
-        self.radio = probe_rpi5_lora()
+        self._t0 = time.monotonic()
+        self._spi_disabled = _load_companion_env().get("LORA_DISABLE_SPI", "").strip().lower() in ("1", "true", "yes")
+        self.radio = None if self._spi_disabled else probe_rpi5_lora()
         self.last_radio_probe_at = time.monotonic()
         self.last_radio_check_at = time.monotonic()
         self._radio_probing = False
         self._resync_candidate: Optional[Tuple[int, int]] = None
         self.gpio_kill = _DirectGpioKill()
         self.fc_uart = RpiPixhawkUartBridge(exclude_port=exclude_uart_port)
+        self.usb_rx = _UsbEspKillRxReader(
+            exclude_ports_fn=lambda: {self.fc_uart.port_label or "", self.fc_uart.probe_dev or ""}
+        )
         self.bme_logger = RpiBmeRcCsvLogger(out_dir=evidence_dir, rc_channel=rc_log_channel, hz=2.0)
+        self.i2c_bme = _RpiI2cBmeFallback()
         self.udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.udp_sock.setblocking(False)
@@ -1094,8 +1609,64 @@ class RpiKillMonitor:
         self.freq_mhz = self.radio.freq_mhz if self.radio is not None else 2412.0
         self.last_rx_at = 0.0
         self.last_warn_at = 0.0
+        self._mav_seq = 0
+        self._last_comp_hb_at = 0.0
+        self._last_telem_push_at = 0.0
+        self._last_pushed_state = "UNKNOWN"
         self._bg_stop = threading.Event()
         self._bg_thread: Optional[threading.Thread] = None
+
+    def _broadcast_mav(self, msg_id: int, payload: bytes, gcs_sock: socket.socket, gcs_targets: List[str], mav_port: int) -> None:
+        sys_id = self.fc_uart.fc_sys_id or 1
+        seq = getattr(self, "_mav_seq", 0)
+        pkt = pack_mav2(msg_id, payload, seq, sys_id=sys_id, comp_id=191)
+        self._mav_seq = (seq + 1) & 0xFF
+        # Route onto Pixhawk UART (/dev/ttyAMA0 -> SiK/USB actual telemetry) + UDP :14550 redundancy
+        self.fc_uart.write_bytes(pkt)
+        for host in gcs_targets:
+            try:
+                gcs_sock.sendto(pkt, (host, mav_port))
+            except OSError:
+                pass
+
+    def emit_statustext(self, severity: int, text: str, gcs_sock: socket.socket, gcs_targets: List[str], mav_port: int) -> None:
+        msg_b = text[:50].encode("ascii", errors="ignore").ljust(50, b"\x00")
+        self._broadcast_mav(253, struct.pack("<B50s", severity, msg_b), gcs_sock, gcs_targets, mav_port)
+
+    def _push_kill_telemetry(self, now: float, gcs_sock: socket.socket, gcs_targets: List[str], mav_port: int) -> None:
+        # Register companion route with ArduPilot MAVLink_routing every 1.0 s
+        if (now - getattr(self, "_last_comp_hb_at", 0.0)) >= 1.0:
+            self._last_comp_hb_at = now
+            self._broadcast_mav(0, struct.pack("<IBBBBB", 0, 18, 8, 0, 4, 3), gcs_sock, gcs_targets, mav_port)
+        usb_rx = getattr(self, "usb_rx", None)
+        link_active = (
+            self.radio is not None
+            or (usb_rx is not None and getattr(usb_rx, "claimed_port", None) is not None)
+            or self.last_rx_at > 0.0
+        )
+        if not link_active:
+            return
+        state_changed = self.state != getattr(self, "_last_pushed_state", "UNKNOWN")
+        if not state_changed and (now - getattr(self, "_last_telem_push_at", 0.0)) < 0.5:
+            return
+        self._last_telem_push_at = now
+        self._last_pushed_state = self.state
+        t_ms = int((now - getattr(self, "_t0", now)) * 1000.0) & 0xFFFFFFFF
+        k_val = 1.0 if self.state == "TRIGGERED" else (0.5 if self.state == "ARMED_OK" else 0.0)
+        for kname, kval in (
+            (b"lora_rssi\x00", float(self.rssi_dbm)),
+            (b"lora_snr\x00\x00", float(self.snr_db)),
+            (b"lora_freq\x00", float(self.freq_mhz)),
+            (b"lora_kill\x00", k_val),
+        ):
+            self._broadcast_mav(251, struct.pack("<If10s", t_ms, kval, kname), gcs_sock, gcs_targets, mav_port)
+        if state_changed:
+            if self.state == "TRIGGERED":
+                self.emit_statustext(1, f"ISDC KILL SWITCH ON (LoRa {self.freq_mhz:.1f}MHz)", gcs_sock, gcs_targets, mav_port)
+            elif self.state == "ARMED_OK":
+                self.emit_statustext(6, "ISDC KILL SWITCH ARMED_OK", gcs_sock, gcs_targets, mav_port)
+            else:
+                self.emit_statustext(4, "ISDC KILL LINK LOST (UNKNOWN)", gcs_sock, gcs_targets, mav_port)
 
     def start_background_loop(self, gcs_sock: socket.socket, get_targets_fn, mav_port: int, hz: float = 50.0) -> None:
         """Poll LoRa RX + UDP :14555 + UART at 50 Hz so camera reads never delay ACKs."""
@@ -1121,6 +1692,8 @@ class RpiKillMonitor:
             self._bg_thread.join(timeout=1.0)
             self._bg_thread = None
         self.gpio_kill.close()
+        if getattr(self, "usb_rx", None) is not None:
+            self.usb_rx.close()
         self.bme_logger.close()
         self.fc_uart.close()
 
@@ -1153,8 +1726,18 @@ class RpiKillMonitor:
             killed_edge = False
             alert: Optional[str] = None
 
-            # Auto re-probe LoRa SPI0 in a background thread every 4s without holding self._lock
-            if self.radio is None and not self._radio_probing and (now - self.last_radio_probe_at) >= 4.0:
+            usb_rx = getattr(self, "usb_rx", None)
+            usb_active = bool(usb_rx is not None and usb_rx.claimed_port is not None)
+            spi_disabled = bool(getattr(self, "_spi_disabled", False))
+
+            # Auto re-probe LoRa SPI0 only when USB Drone RX ESP32 is not connected and SPI0 isn't disabled
+            if (
+                not spi_disabled
+                and not usb_active
+                and self.radio is None
+                and not self._radio_probing
+                and (now - self.last_radio_probe_at) >= 4.0
+            ):
                 self.last_radio_probe_at = now
                 self._radio_probing = True
 
@@ -1163,14 +1746,14 @@ class RpiKillMonitor:
                         r = probe_rpi5_lora()
                         if r is not None:
                             with self._lock:
-                                if self.radio is None:
+                                if self.radio is None and not (getattr(self, "usb_rx", None) and self.usb_rx.claimed_port):
                                     self.radio = r
                                     self.freq_mhz = r.freq_mhz
                                     self.last_radio_check_at = time.monotonic()
                                     print(f"[ISDC-CAM] LoRa RF locked live: {r.name}", flush=True)
                                 else:
                                     try:
-                                        r.spi.close()
+                                        r.close()
                                     except Exception:
                                         pass
                     finally:
@@ -1225,6 +1808,33 @@ class RpiKillMonitor:
                             killed_edge = True
                             alert = f"RPi5 LoRa KILL -> 2s HOVER+LAND+DISARM (RSSI {rssi}dBm)"
 
+            # 1b. Drone ESP32 LoRa RX via USB serial (/dev/ttyUSB* / /dev/ttyACM*)
+            if usb_rx is not None:
+                for umsg in usb_rx.poll_updates(now):
+                    if usb_rx.claimed_port:
+                        self.fc_uart.exclude_port = usb_rx.claimed_port
+                    self.freq_mhz = umsg["freq_mhz"]
+                    self.rssi_dbm = umsg["rssi"]
+                    self.snr_db = umsg["snr"]
+                    ust = umsg["state"]
+                    prev = self.state
+                    if ust == "TRIGGERED":
+                        self.last_rx_at = now
+                        self.state = "TRIGGERED"
+                        if prev != "TRIGGERED":
+                            killed_edge = True
+                            alert = f"Drone ESP32 LoRa KILL -> 2s HOVER+LAND+DISARM (RSSI {self.rssi_dbm}dBm)"
+                    elif ust == "ARMED_OK":
+                        self.last_rx_at = now
+                        if prev == "TRIGGERED":
+                            self.fc_uart.reset_kill_fsm()
+                        self.state = "ARMED_OK"
+                    else:
+                        if prev != "UNKNOWN":
+                            self.state = "UNKNOWN"
+                            self._resync_candidate = None
+                            self.fc_uart.reset_kill_fsm()
+
             # 2. Hotspot UDP :14555 — READ-ONLY status & diagnostic queries only (LoRa RF solely controls kill state)
             while True:
                 try:
@@ -1233,10 +1843,15 @@ class RpiKillMonitor:
                     break
                 if data.startswith(b"{"):
                     try:
+                        rf_lbl = (
+                            self.radio.name
+                            if self.radio is not None
+                            else (usb_rx.rf_label if (usb_rx is not None and usb_rx.claimed_port) else "NO_LORA_SPI")
+                        )
                         ack_js = json.dumps({
                             "ack": True,
                             "transport": "LORA_RF_ONLY",
-                            "rf_chip": self.radio.name if self.radio is not None else "NO_LORA_SPI",
+                            "rf_chip": rf_lbl,
                             "kill_switch_state": self.state,
                             "fc_uart": self.fc_uart.port_label or "none",
                             "kill_stage": self.fc_uart.kill_stage,
@@ -1260,7 +1875,54 @@ class RpiKillMonitor:
 
             # Poll & relay Pixhawk /dev/ttyAMA0 MAVLink <-> GCS
             self.fc_uart.poll_forward_to_gcs(gcs_sock, gcs_targets, mav_port)
-            log_evt = self.bme_logger.update(self.fc_uart, extra_atmo=extra_atmo)
+            self._push_kill_telemetry(now, gcs_sock, gcs_targets, mav_port)
+            i2c_reader = getattr(self, "i2c_bme", None)
+            i2c_sample = i2c_reader.poll(now) if i2c_reader is not None else None
+            i2c_chip_ovr: Optional[int] = None
+            if i2c_sample is not None:
+                cid, it_c, ip_hpa, ih_pct = i2c_sample
+                i2c_chip_ovr = cid
+                self.fc_uart.bme_chip_id = cid
+                self.fc_uart.bme_temp_c = it_c
+                if ip_hpa is not None and 200.0 <= ip_hpa <= 1200.0:
+                    self.fc_uart.bme_press_hpa = ip_hpa
+                    self.fc_uart.baro2_press_temp = (ip_hpa, it_c)
+                if ih_pct is not None:
+                    self.fc_uart.bme_hum_pct = ih_pct
+                if i2c_reader is not None and not getattr(i2c_reader, "announced", True):
+                    i2c_reader.announced = True
+                    if cid == 0x60:
+                        self.emit_statustext(6, f"RPi I2C: BME280 (0x60) P+T+RH @0x{i2c_reader.addr:02X}", gcs_sock, gcs_targets, mav_port)
+                    elif cid == 0x58:
+                        self.emit_statustext(4, f"RPi I2C: BMP280 (0x58) P+T only - NO RH hardware", gcs_sock, gcs_targets, mav_port)
+                    elif cid == 0x38:
+                        self.emit_statustext(6, "RPi I2C: AHT20 (0x38) T+RH active", gcs_sock, gcs_targets, mav_port)
+                if extra_atmo is None:
+                    extra_atmo = (it_c, ip_hpa, ih_pct)
+                t_ms = int((now - getattr(self, "_t0", now)) * 1000.0) & 0xFFFFFFFF
+                t_cdeg = max(-32768, min(32767, int(round(it_c * 100.0))))
+                if ip_hpa is not None and 200.0 <= ip_hpa <= 1200.0:
+                    self._broadcast_mav(137, struct.pack("<Iffh", t_ms, ip_hpa, 0.0, t_cdeg), gcs_sock, gcs_targets, mav_port)
+                    self._broadcast_mav(251, struct.pack("<If10s", t_ms, ip_hpa, b"press_hpa\x00"), gcs_sock, gcs_targets, mav_port)
+                if ih_pct is not None:
+                    h_cper = max(0, min(10000, int(round(ih_pct * 100.0))))
+                    self._broadcast_mav(12920, struct.pack("<hHB", t_cdeg, h_cper, 0), gcs_sock, gcs_targets, mav_port)
+                    self._broadcast_mav(251, struct.pack("<If10s", t_ms, ih_pct, b"hum_pct\x00\x00\x00"), gcs_sock, gcs_targets, mav_port)
+                self._broadcast_mav(251, struct.pack("<If10s", t_ms, float(cid), b"bme_chip\x00\x00"), gcs_sock, gcs_targets, mav_port)
+                self._broadcast_mav(251, struct.pack("<If10s", t_ms, it_c, b"temp_c\x00\x00\x00\x00"), gcs_sock, gcs_targets, mav_port)
+            elif i2c_reader is not None and getattr(i2c_reader, "latest", None) is not None and (now - getattr(i2c_reader, "last_read_at", 0.0)) < 5.0:
+                l_cid, lt_c, lp_hpa, lh_pct = i2c_reader.latest
+                i2c_chip_ovr = l_cid
+                if extra_atmo is None:
+                    extra_atmo = (lt_c, lp_hpa, lh_pct)
+            log_evt = self.bme_logger.update(
+                self.fc_uart,
+                extra_atmo=extra_atmo,
+                kill_state=self.state,
+                lora_rssi_dbm=self.rssi_dbm if self.last_rx_at > 0 else None,
+                now=now,
+                bme_chip_override=i2c_chip_ovr,
+            )
             if log_evt and alert is None:
                 alert = log_evt
             return self.state == "TRIGGERED", alert
@@ -1271,8 +1933,197 @@ class RpiKillMonitor:
             return float(self.rssi_dbm), float(self.snr_db), float(self.freq_mhz), k_val
 
 
-def diag_rpi5_lora_cli() -> int:
-    """Run one clean RPi 5 SPI0 + GPIO pull diagnostic and report hardware detection."""
+def _companion_pids_running() -> List[int]:
+    """Return PIDs of running rpi5_cam_stream.py companion processes (excluding self/parent shell)."""
+    ignore = {os.getpid(), os.getppid()}
+    pids: List[int] = []
+    for entry in glob.glob("/proc/[0-9]*/cmdline"):
+        try:
+            pid = int(entry.split("/")[2])
+            if pid in ignore:
+                continue
+            with open(entry, "rb") as fh:
+                cmd = fh.read().decode("utf-8", errors="ignore")
+            if "rpi5_cam_stream.py" in cmd:
+                pids.append(pid)
+        except (OSError, ValueError):
+            continue
+    return pids
+
+
+def _spidev_dump_rst24(hz: int = 500_000) -> Optional[Dict[str, str]]:
+    """Read raw SX127x registers [0x42, 0x01, 0x06, 0x09, 0x10] on spidev0.0 with RST=GPIO24."""
+    if spidev is None or not os.path.exists("/dev/spidev0.0"):
+        return None
+    chip_h = None
+    if lgpio is not None:
+        for idx in (0, 4):
+            try:
+                chip_h = lgpio.gpiochip_open(idx)
+                break
+            except Exception:
+                pass
+    rst_claimed = False
+    spi = spidev.SpiDev()
+    try:
+        if chip_h is not None and lgpio is not None:
+            lgpio.gpio_claim_output(chip_h, 24, 1)
+            rst_claimed = True
+            lgpio.gpio_write(chip_h, 24, 0)
+            time.sleep(0.015)
+            lgpio.gpio_write(chip_h, 24, 1)
+            time.sleep(0.025)
+        spi.open(0, 0)
+        spi.max_speed_hz = hz
+        spi.mode = 0
+        regs = (0x42, 0x01, 0x06, 0x09, 0x10)
+        return {f"0x{r:02x}": f"0x{spi.xfer2([r, 0x00])[1]:02x}" for r in regs}
+    except Exception:
+        return None
+    finally:
+        try:
+            spi.close()
+        except Exception:
+            pass
+        if rst_claimed and chip_h is not None:
+            _release_gpio(chip_h, 24)
+        if chip_h is not None and lgpio is not None:
+            try:
+                lgpio.gpiochip_close(chip_h)
+            except Exception:
+                pass
+
+
+def _bitbang_read_reg42(
+    chip_h: int,
+    sclk: int,
+    mosi: int,
+    miso: int,
+    cs: int,
+    rst: Optional[int] = 24,
+) -> Tuple[int, int]:
+    """Read SX127x RegVersion (0x42) and RegOpMode (0x01) at ~50 kHz over lgpio bit-bang."""
+    claimed: List[int] = []
+    try:
+        for pin, init_v in ((cs, 1), (sclk, 0), (mosi, 0)):
+            lgpio.gpio_claim_output(chip_h, pin, init_v)
+            claimed.append(pin)
+        lgpio.gpio_claim_input(chip_h, miso, getattr(lgpio, "SET_PULL_NONE", 0))
+        claimed.append(miso)
+        if rst is not None:
+            lgpio.gpio_claim_output(chip_h, rst, 1)
+            claimed.append(rst)
+            lgpio.gpio_write(chip_h, rst, 0)
+            time.sleep(0.015)
+            lgpio.gpio_write(chip_h, rst, 1)
+            time.sleep(0.025)
+
+        def _xfer_reg(reg: int) -> int:
+            lgpio.gpio_write(chip_h, cs, 0)
+            time.sleep(0.00001)
+            rx = 0
+            for tx_byte in (reg & 0x7F, 0x00):
+                rx = 0
+                for bit in range(7, -1, -1):
+                    lgpio.gpio_write(chip_h, mosi, (tx_byte >> bit) & 1)
+                    time.sleep(0.00001)
+                    lgpio.gpio_write(chip_h, sclk, 1)
+                    rx = (rx << 1) | (int(lgpio.gpio_read(chip_h, miso)) & 1)
+                    time.sleep(0.00001)
+                    lgpio.gpio_write(chip_h, sclk, 0)
+            lgpio.gpio_write(chip_h, cs, 1)
+            time.sleep(0.00001)
+            return rx
+
+        return _xfer_reg(0x42), _xfer_reg(0x01)
+    finally:
+        for p in claimed:
+            _release_gpio(chip_h, p)
+
+
+def _restore_spi0_pinctrl() -> None:
+    """Restore RPi 5 SPI0 kernel pinmux (GPIO 9/10/11 -> ALT0, GPIO 8 -> CS0 output high)."""
+    pc = shutil.which("pinctrl")
+    if not pc:
+        return
+    for cmd in (
+        [pc, "set", "9", "a0", "pn"],
+        [pc, "set", "10", "a0", "pn"],
+        [pc, "set", "11", "a0", "pn"],
+        [pc, "set", "8", "op", "dh", "pu"],
+    ):
+        try:
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2.0, check=False)
+        except Exception:
+            pass
+
+
+def _spidev_wiring_sweep() -> None:
+    """Test spidev0.0 across speeds/modes/burst reads without colliding with kernel SPI0 GPIO claims."""
+    if spidev is None or not os.path.exists("/dev/spidev0.0"):
+        return
+    chip_h = None
+    if lgpio is not None:
+        for idx in (0, 4):
+            try:
+                chip_h = lgpio.gpiochip_open(idx)
+                break
+            except Exception:
+                pass
+    try:
+        for rst in (24, 25, 22, None):
+            rst_claimed = False
+            spi = spidev.SpiDev()
+            try:
+                if rst is not None and chip_h is not None and lgpio is not None:
+                    lgpio.gpio_claim_output(chip_h, rst, 1)
+                    rst_claimed = True
+                    lgpio.gpio_write(chip_h, rst, 0)
+                    time.sleep(0.015)
+                    lgpio.gpio_write(chip_h, rst, 1)
+                    time.sleep(0.050)
+                spi.open(0, 0)
+                for hz in (500_000, 100_000):
+                    spi.max_speed_hz = hz
+                    spi.mode = 0
+                    singles = [spi.xfer2([0x42, 0x00])[1] for _ in range(3)]
+                    burst = spi.xfer2([0x42] + [0x00] * 6)[1:]
+                    print(
+                        f"[LORA-WIRING] RST={rst} @{hz // 1000}kHz singles={[hex(x) for x in singles]} "
+                        f"burst42={[hex(x) for x in burst]}",
+                        flush=True,
+                    )
+                    if singles[0] == 0x12 and len(singles) >= 2 and singles[1] == 0x2D:
+                        print(
+                            "[LORA-WIRING] FOUND: 0x12 -> 0x2d auto-increment! NSS/CS (Pin 24 / GPIO 8) is stuck LOW or open.",
+                            flush=True,
+                        )
+            except Exception as exc:
+                print(f"[LORA-WIRING] RST={rst} ERR({exc})", flush=True)
+            finally:
+                try:
+                    spi.close()
+                except Exception:
+                    pass
+                if rst_claimed and chip_h is not None and rst is not None:
+                    _release_gpio(chip_h, rst)
+    finally:
+        if chip_h is not None and lgpio is not None:
+            try:
+                lgpio.gpiochip_close(chip_h)
+            except Exception:
+                pass
+
+
+def diag_rpi5_lora_cli(wiring: bool = False) -> int:
+    """Run RPi 5 SPI0 + GPIO pull diagnostic and spidev0.0 wiring sweep cleanly."""
+    running_pids = _companion_pids_running()
+    if running_pids:
+        print(f"[LORA-DIAG] WARN: isdc-companion PID(s) {running_pids} active and sharing spidev0.0/GPIO24", flush=True)
+        if wiring:
+            print("[LORA-DIAG] Stop companion first (`sudo systemctl stop isdc-companion`) before --diag-wiring.", flush=True)
+            return 2
+
     if lgpio is not None:
         try:
             h = lgpio.gpiochip_open(0)
@@ -1285,19 +2136,31 @@ def diag_rpi5_lora_cli() -> int:
                 except Exception as exc:
                     states[pin] = f"BUSY({exc})"
             lgpio.gpiochip_close(h)
-            print("[LORA-DIAG] RPi5 idle levels:", ", ".join(f"GPIO{p}={v}" for p, v in states.items()))
+            print("[LORA-DIAG] RPi5 idle levels:", ", ".join(f"GPIO{p}={v}" for p, v in states.items()), flush=True)
         except Exception as exc:
-            print(f"[LORA-DIAG] GPIO chip error: {exc}")
+            print(f"[LORA-DIAG] GPIO chip error: {exc}", flush=True)
+
+    for hz in (500_000, 100_000):
+        dump = _spidev_dump_rst24(hz=hz)
+        if dump is not None:
+            print(f"[LORA-DIAG] spidev0.0 RST=24 @ {hz // 1000}kHz: {dump}", flush=True)
+
     r = probe_rpi5_lora()
     if r is not None:
-        print(f"[LORA-DIAG] PASS: locked {r.name} (reg42=0x{r._rreg(0x42):02x}, op01=0x{r._rreg(0x01):02x})")
+        print(f"[LORA-DIAG] PASS: locked {r.name} (reg42=0x{r._rreg(0x42):02x}, op01=0x{r._rreg(0x01):02x})", flush=True)
         r.close()
         return 0
-    print("[LORA-DIAG] FAIL: no SX1278 answered 0x12/0x22 on SPI0 (check 3.3V/GND/MOSI/MISO/SCLK/CE0/RST24)")
+
+    if wiring:
+        _spidev_wiring_sweep()
+
+    print("[LORA-DIAG] FAIL: no SX1278 answered 0x12/0x22 on SPI0 (check 3.3V/GND/MOSI/MISO/SCLK/CE0/RST24)", flush=True)
     return 1
 
 
 if __name__ == "__main__":
     import sys as _sys
+    if "--diag-wiring" in _sys.argv:
+        raise SystemExit(diag_rpi5_lora_cli(wiring=True))
     if "--diag-lora" in _sys.argv:
-        raise SystemExit(diag_rpi5_lora_cli())
+        raise SystemExit(diag_rpi5_lora_cli(wiring=False))

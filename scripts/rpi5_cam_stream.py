@@ -2,8 +2,11 @@
 """Zero-dependency RPi 5 Companion Camera + Health Streamer (Native Debian Trixie)."""
 
 import argparse
+from datetime import datetime, timedelta, timezone
+_IST_TZ = timezone(timedelta(hours=5, minutes=30))
 import fcntl
 import glob
+import io
 import json
 import os
 import select
@@ -16,10 +19,12 @@ import sys
 import time
 from typing import Dict, List, Optional, Tuple
 
-_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
+_SCRIPTS_DIR = os.path.dirname(os.path.realpath(__file__))
+_REPO_ROOT = os.path.abspath(os.path.join(_SCRIPTS_DIR, ".."))
 _MARS_SCRIPTS = os.path.join(_REPO_ROOT, "ros2_ws", "src", "mars_autonomy", "scripts")
-if _MARS_SCRIPTS not in sys.path:
-    sys.path.insert(0, _MARS_SCRIPTS)
+for _p in (_SCRIPTS_DIR, _MARS_SCRIPTS):
+    if os.path.isdir(_p) and _p not in sys.path:
+        sys.path.append(_p)
 
 from rpi_camera_backend import (  # noqa: E402
     CameraDescriptor,
@@ -27,7 +32,14 @@ from rpi_camera_backend import (  # noqa: E402
     open_camera_stream,
     resolve_camera_selection,
 )
-from isdc_lora_kill import RpiKillMonitor, _env_opt_int, _load_companion_env, _release_gpio, lgpio  # noqa: E402
+from isdc_lora_kill import (  # noqa: E402
+    RpiKillMonitor,
+    _default_evidence_dir,
+    _env_opt_int,
+    _load_companion_env,
+    _release_gpio,
+    lgpio,
+)
 
 # Minimal MAVLink v2 CRC_EXTRA subset matching gcs_telemetry_bridge.py
 _MAV_CRC_EXTRA: Dict[int, int] = {
@@ -35,6 +47,203 @@ _MAV_CRC_EXTRA: Dict[int, int] = {
     251: 170,  # NAMED_VALUE_FLOAT
     253: 83,   # STATUSTEXT
 }
+
+
+class _Ch9PhotoTrigger:
+    """Human-error-safe CH9<=1300 photo trigger (150ms hold, re-arms when CH9>=1375)."""
+
+    def __init__(self, low_us: int = 1300, rearm_us: int = 1375, hold_s: float = 0.15) -> None:
+        self.low_us = low_us
+        self.rearm_us = rearm_us
+        self.hold_s = hold_s
+        self._hold_since: Optional[float] = None
+        self._latched = False
+
+    def poll(self, pwm: int, now: float) -> bool:
+        if pwm <= 0 or pwm > 2500:
+            self._hold_since = None
+            return False
+        if self._latched:
+            if pwm >= self.rearm_us:
+                self._latched = False
+                self._hold_since = None
+            return False
+        if pwm <= self.low_us:
+            if self._hold_since is None:
+                self._hold_since = now
+            elif (now - self._hold_since) >= self.hold_s:
+                self._latched = True
+                return True
+        else:
+            self._hold_since = None
+        return False
+
+
+class _RpiAutoVideoRecorder:
+    """Automatic fragmented H.264 MP4 recorder (~3-5 MB/min) with pure-Python MJPEG AVI fallback."""
+
+    def __init__(
+        self,
+        out_dir: Optional[str] = None,
+        segment_s: float = 600.0,
+        min_free_mb: int = 512,
+        fps: float = 15.0,
+    ) -> None:
+        self.out_dir = os.path.join(out_dir or _default_evidence_dir(), "Videos")
+        self.segment_s = max(30.0, float(segment_s))
+        self.min_free_bytes = max(64, int(min_free_mb)) * 1024 * 1024
+        self.fps = max(1.0, float(fps))
+        self.enabled = _load_companion_env().get("ISDC_AUTO_REC", "1").strip().lower() not in ("0", "false", "no")
+        self._proc: Optional[subprocess.Popen] = None
+        self._avi_fp: Optional[io.BufferedWriter] = None
+        self._avi_idx: List[Tuple[int, int]] = []
+        self._avi_movi_bytes = 0
+        self._avi_max_sz = 0
+        self._width = 640
+        self._height = 480
+        self._started_at = 0.0
+        self._last_space_check = 0.0
+        self._disk_low = False
+        self.current_path: Optional[str] = None
+
+    def _has_disk_space(self, now: float) -> bool:
+        if (now - self._last_space_check) < 10.0:
+            return not self._disk_low
+        self._last_space_check = now
+        try:
+            os.makedirs(self.out_dir, exist_ok=True)
+            free_b = shutil.disk_usage(self.out_dir).free
+            if free_b < self.min_free_bytes:
+                if not self._disk_low:
+                    print(f"[ISDC-REC] Low disk (<{self.min_free_bytes // (1024 * 1024)}MB free); pausing auto-rec", flush=True)
+                self._disk_low = True
+                return False
+            self._disk_low = False
+            return True
+        except OSError:
+            return False
+
+    def _open_segment(self, width: int, height: int, fps: float, now: float) -> None:
+        os.makedirs(self.out_dir, exist_ok=True)
+        self._width = int(width)
+        self._height = int(height)
+        self.fps = max(1.0, float(fps))
+        self._started_at = now
+        tag = datetime.now(_IST_TZ).strftime("%Y-%m-%d_%H-%M-%S_IST")
+        ff = shutil.which("ffmpeg")
+        if ff:
+            mp4_path = os.path.join(self.out_dir, f"Video_{tag}.mp4")
+            cmd = [
+                ff, "-y", "-loglevel", "error",
+                "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", f"{self.fps:.1f}", "-i", "-",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-tune", "zerolatency",
+                "-g", "30", "-pix_fmt", "yuv420p",
+                "-movflags", "+frag_keyframe+empty_moov+default_base_moof",
+                mp4_path,
+            ]
+            try:
+                self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self.current_path = mp4_path
+                print(f"[ISDC-REC] Auto H.264 MP4 started -> {mp4_path}", flush=True)
+                return
+            except OSError:
+                self._proc = None
+
+        # Zero-dependency fallback: standard RIFF MJPEG .avi
+        avi_path = os.path.join(self.out_dir, f"Video_{tag}.avi")
+        fp = open(avi_path, "wb")
+        usec = int(round(1_000_000.0 / self.fps))
+        fp.write(b"RIFF\x00\x00\x00\x00AVI LIST\xc0\x00\x00\x00hdrlavih\x38\x00\x00\x00"
+                 + struct.pack("<IIIIIIIIIIIIII", usec, 0, 0, 0x10, 0, 0, 1, 0, self._width, self._height, 0, 0, 0, 0)
+                 + b"LIST\x74\x00\x00\x00strlstrh\x38\x00\x00\x00vidsMJPG"
+                 + struct.pack("<IIIIIIIIIIII", 0, 0, 0, 1000, int(round(self.fps * 1000)), 0, 0, 0, 10000, 0, 0, 0)
+                 + b"strf\x28\x00\x00\x00"
+                 + struct.pack("<IiiHH4sIiiII", 40, self._width, self._height, 1, 24, b"MJPG", self._width * self._height * 3, 0, 0, 0, 0)
+                 + b"LIST\x00\x00\x00\x00movi")
+        self._avi_fp = fp
+        self._avi_idx = []
+        self._avi_movi_bytes = 0
+        self._avi_max_sz = 0
+        self.current_path = avi_path
+        print(f"[ISDC-REC] Auto AVI MJPEG started -> {avi_path}", flush=True)
+
+    def write_frame(self, jpeg: bytes, width: int, height: int, fps: float, now: float) -> None:
+        if not self.enabled or not jpeg:
+            return
+        if not self._has_disk_space(now):
+            self.close()
+            return
+        if (self._proc is None and self._avi_fp is None) or (now - self._started_at) >= self.segment_s:
+            self.close()
+            self._open_segment(width, height, fps, now)
+        if self._proc is not None:
+            try:
+                if self._proc.stdin is not None and self._proc.poll() is None:
+                    self._proc.stdin.write(jpeg)
+                    return
+            except (OSError, BrokenPipeError):
+                self.close()
+                return
+        if self._avi_fp is not None:
+            try:
+                n = len(jpeg)
+                pad = n & 1
+                ofs = 4 + self._avi_movi_bytes
+                self._avi_fp.write(b"00dc" + struct.pack("<I", n) + jpeg + (b"\x00" if pad else b""))
+                self._avi_movi_bytes += 8 + n + pad
+                self._avi_max_sz = max(self._avi_max_sz, n)
+                self._avi_idx.append((ofs, n))
+            except OSError:
+                self.close()
+
+    def close(self) -> None:
+        if self._proc is not None:
+            try:
+                if self._proc.stdin is not None:
+                    self._proc.stdin.close()
+                self._proc.wait(timeout=4.0)
+            except Exception:
+                try:
+                    self._proc.terminate()
+                except Exception:
+                    pass
+            self._proc = None
+        if self._avi_fp is not None:
+            try:
+                frames = len(self._avi_idx)
+                idx1_sz = frames * 16
+                self._avi_fp.write(b"idx1" + struct.pack("<I", idx1_sz))
+                for ofs, sz in self._avi_idx:
+                    self._avi_fp.write(b"00dc" + struct.pack("<III", 0x10, ofs, sz))
+                elapsed = max(0.1, time.monotonic() - self._started_at)
+                avg_fps = max(1.0, min(120.0, frames / elapsed))
+                usec = int(round(1_000_000.0 / avg_fps))
+                movi_sz = 4 + self._avi_movi_bytes
+                hdr_sz = self._avi_fp.tell() - idx1_sz - 8 - movi_sz - 4
+                riff_sz = hdr_sz + 4 + movi_sz + 8 + idx1_sz - 8
+                self._avi_fp.flush()
+                self._avi_fp.seek(4)
+                self._avi_fp.write(struct.pack("<I", riff_sz))
+                self._avi_fp.seek(32)
+                self._avi_fp.write(struct.pack("<I", usec))
+                self._avi_fp.seek(48)
+                self._avi_fp.write(struct.pack("<I", frames))
+                movi_list_pos = self._avi_fp.seek(0, os.SEEK_SET)
+                _ = movi_list_pos
+                # Patch strh rate & length cleanly relative to end of header
+                self._avi_fp.seek(124)
+                self._avi_fp.write(struct.pack("<I", int(round(avg_fps * 1000.0))))
+                self._avi_fp.seek(132)
+                self._avi_fp.write(struct.pack("<I", frames))
+                self._avi_fp.flush()
+            except OSError:
+                pass
+            try:
+                self._avi_fp.close()
+            except OSError:
+                pass
+            self._avi_fp = None
+            self._avi_idx.clear()
 
 
 def _local_ipv4_bcasts() -> List[str]:
@@ -179,10 +388,32 @@ class StandaloneCamCompanion:
         self._cam_pwr_h = None
         self._cam_pwr_pin = _env_opt_int(_load_companion_env(), "CAM_PWR_GPIO")
         self._init_cam_power_gpio()
-        self.kill_mon = RpiKillMonitor(rc_log_channel=7)
+        self.kill_mon = RpiKillMonitor(rc_log_channel=9)
         self.kill_mon.start_background_loop(self.mav_sock, lambda: self.peers.active(), self.mav_port, hz=50.0)
+        self.ch9_photo = _Ch9PhotoTrigger()
+        self.auto_rec = _RpiAutoVideoRecorder(fps=self.fps)
+        self._latest_jpeg: Optional[bytes] = None
+        desktop_dir = os.path.expanduser("~/Desktop")
+        ev_dir = _default_evidence_dir()
+        if os.path.isdir(desktop_dir):
+            link_path = os.path.join(desktop_dir, "ISDC_Evidence")
+            if not os.path.exists(link_path):
+                try:
+                    os.makedirs(ev_dir, exist_ok=True)
+                    os.symlink(ev_dir, link_path)
+                except OSError:
+                    pass
+        rf_desc = (
+            self.kill_mon.radio.name
+            if self.kill_mon.radio is not None
+            else (
+                self.kill_mon.usb_rx.rf_label
+                if getattr(self.kill_mon, "usb_rx", None) and self.kill_mon.usb_rx.claimed_port
+                else "none"
+            )
+        )
         print(
-            f"[ISDC-CAM] LoRa RF={'none' if self.kill_mon.radio is None else self.kill_mon.radio.name} "
+            f"[ISDC-CAM] LoRa RF={rf_desc} "
             f"| Kill UDP :14555 active | Pixhawk UART auto-scan ready",
             flush=True,
         )
@@ -372,15 +603,6 @@ class StandaloneCamCompanion:
             self.last_uv_warn_at = now
             msg_b = self.cam_err_msg[:50].encode("ascii", errors="ignore")
             self._send_mav(253, struct.pack("<B50s", 4, msg_b.ljust(50, b"\x00")), comp_id=191)
-        if self.kill_mon.radio is not None or self.kill_mon.last_rx_at > 0:
-            lrssi, lsnr, lfreq, lkill = self.kill_mon.status_floats()
-            for kname, kval in (
-                (b"lora_rssi\x00", lrssi),
-                (b"lora_snr\x00\x00", lsnr),
-                (b"lora_freq\x00", lfreq),
-                (b"lora_kill\x00", lkill),
-            ):
-                self._send_mav(251, struct.pack("<If10s", t_ms, kval, kname), comp_id=191)
 
     def run(self) -> None:
         self._open_or_reprobe(force=True)
@@ -411,9 +633,23 @@ class StandaloneCamCompanion:
                     fails = 0
                 continue
             fails = 0
+            self._latest_jpeg = jpeg
+            if self.ch9_photo.poll(self.kill_mon.fc_uart.rc_channels[8], now):
+                photos_dir = os.path.join(_default_evidence_dir(), "Photos")
+                os.makedirs(photos_dir, exist_ok=True)
+                tag = datetime.now(_IST_TZ).strftime("%Y-%m-%d_%H-%M-%S_%f")[:-3] + "_IST"
+                p_path = os.path.join(photos_dir, f"Photo_{tag}.jpg")
+                try:
+                    with open(p_path, "wb") as pf:
+                        pf.write(jpeg)
+                    print(f"[ISDC-CAM] CH9 Photo captured -> {p_path}", flush=True)
+                    self.kill_mon.emit_statustext(6, "ISDC CH9 PHOTO SAVED", self.mav_sock, self.peers.active(now), self.mav_port)
+                except OSError:
+                    pass
             if self.fps < 28.0 and (now - self.last_frame_at) < min_dt * 0.72:
                 continue
             self.last_frame_at = now
+            self.auto_rec.write_frame(jpeg, self.width, self.height, self.fps, now)
 
             targets = self.peers.active(now)
             if not targets:
@@ -429,6 +665,7 @@ class StandaloneCamCompanion:
                 if len(chunks) > 20 and (idx % 6) == 5:
                     time.sleep(0.0002)
 
+        self.auto_rec.close()
         self.kill_mon.stop()
         self._close_camera()
         self._release_cam_power_gpio()

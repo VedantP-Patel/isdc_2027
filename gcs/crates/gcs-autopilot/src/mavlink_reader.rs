@@ -18,9 +18,6 @@ use std::time::{Duration, Instant};
 pub const STANDARD_BAUDS: &[u32] =
     &[57_600, 115_200, 921_600, 460_800, 230_400, 38_400, 19_200, 9_600, 500_000, 1_000_000, 1_500_000];
 
-/// Embedded self-contained ArduPilot Lua driver for external I2C BME280/BMP280.
-pub const BME280_LUA_SCRIPT: &str = include_str!("../assets/bme280_atmo.lua");
-
 const MAVFTP_OP_TERMINATE_SESSION: u8 = 1;
 const MAVFTP_OP_RESET_SESSIONS: u8 = 2;
 const MAVFTP_OP_CREATE_FILE: u8 = 6;
@@ -495,7 +492,7 @@ pub struct MavlinkUdpReader {
     pub detected_ports: Vec<DetectedSerialPort>,
     pub radio_health: RadioLinkHealth,
 
-    pub rc_channels: [u16; 8],
+    pub rc_channels: [u16; 18],
     pub servo_outputs: [u16; 8],
     pub vibe_xyz: [f32; 3],
     pub vibe_clipping: [u32; 3],
@@ -676,7 +673,7 @@ impl MavlinkUdpReader {
             link_error: bind_err,
             detected_ports,
             radio_health: RadioLinkHealth::default(),
-            rc_channels: [1500; 8],
+            rc_channels: [1500; 18],
             servo_outputs: [1500; 8],
             vibe_xyz: [0.0; 3],
             vibe_clipping: [0; 3],
@@ -775,13 +772,21 @@ impl MavlinkUdpReader {
     pub fn fresh_mavlink_lora(&self) -> Option<LoraInterlockFrame> {
         self.mavlink_lora
             .as_ref()
-            .filter(|(_, ts)| ts.elapsed() < Duration::from_secs(6))
+            .filter(|(_, ts)| ts.elapsed() < Duration::from_secs(4))
             .map(|(f, _)| f.clone())
     }
 
     fn sync_fc_kill_telemetry(&self, telem: &mut NormalizedTelemetry) {
-        let reason =
-            self.fc_kill_rc_reason.clone().or_else(|| self.fc_kill_text_reason.clone()).or_else(|| {
+        let ml_reason = self.fresh_mavlink_lora().and_then(|f| {
+            (f.state == KillSwitchState::Triggered)
+                .then(|| format!("Telemetry LoRa {:.1}MHz ({} dBm)", f.freq_mhz, f.rssi_dbm))
+        });
+        let reason = self
+            .fc_kill_rc_reason
+            .clone()
+            .or(ml_reason)
+            .or_else(|| self.fc_kill_text_reason.clone())
+            .or_else(|| {
                 if self.fc_kill_hb_emergency {
                     Some("FC Emergency / Power-Cut".to_string())
                 } else {
@@ -1401,11 +1406,22 @@ impl MavlinkUdpReader {
                     rc.chan6_raw,
                     rc.chan7_raw,
                     rc.chan8_raw,
+                    rc.chan9_raw,
+                    rc.chan10_raw,
+                    rc.chan11_raw,
+                    rc.chan12_raw,
+                    rc.chan13_raw,
+                    rc.chan14_raw,
+                    rc.chan15_raw,
+                    rc.chan16_raw,
+                    rc.chan17_raw,
+                    rc.chan18_raw,
                 ];
                 let (zone, ret) = decode_rc_aux_actions(rc.chan7_raw, rc.chan8_raw);
                 telem.rc_aux_bookmark_zone = zone;
                 telem.rc_aux_reticle_toggle = ret;
-                self.fc_kill_rc_reason = detect_rc_kill_switch(&self.params, &self.rc_channels);
+                let first8: [u16; 8] = self.rc_channels[..8].try_into().unwrap_or([1500; 8]);
+                self.fc_kill_rc_reason = detect_rc_kill_switch(&self.params, &first8);
                 self.sync_fc_kill_telemetry(telem);
                 self.record_msg_stat(
                     "RC_CHANNELS",
@@ -1515,12 +1531,13 @@ impl MavlinkUdpReader {
                 let txt: String = st.text.iter().take_while(|&&c| c != 0).map(|&c| c as char).collect();
                 if !txt.is_empty() {
                     let low = txt.to_ascii_lowercase();
-                    if low.contains("cleared") || low.contains("normal") {
+                    if low.contains("cleared") || low.contains("normal") || low.contains("armed_ok") {
                         self.fc_kill_text_reason = None;
                     } else if low.contains("emergency stop")
                         || low.contains("motor interlock")
                         || low.contains("flight termination")
                         || low.contains("kill switch")
+                        || low.contains("lora kill")
                         || low.contains("e-stop")
                     {
                         self.fc_kill_text_reason = Some(txt.clone());
@@ -1748,6 +1765,7 @@ impl MavlinkUdpReader {
                             || (2400.0..=2484.0).contains(&frame.freq_mhz);
                         frame.link_healthy = compliant && frame.state == KillSwitchState::ArmedOk;
                         self.mavlink_lora = Some((frame, Instant::now()));
+                        self.sync_fc_kill_telemetry(telem);
                     }
                     _ => {}
                 }
@@ -2090,16 +2108,32 @@ impl MavlinkUdpReader {
         match self.link_mode.clone() {
             LinkMode::Auto => {
                 if udp_fresh && self.serial_port.is_none() {
-                    self.active_link_label = format!("UDP :{}", self.udp_bind_port);
+                    self.active_link_label = format!("RPi UDP :{}", self.udp_bind_port);
+                    self.reply_path = ActiveReplyPath::Udp;
                     return;
                 }
                 if self.probe_locked {
+                    if let (Some(ref sp_name), Some(baud)) =
+                        (self.active_serial_port.as_ref(), self.active_serial_baud)
+                    {
+                        self.active_link_label = if udp_fresh {
+                            format!("{sp_name}@{baud} + RPi :{} (DUAL)", self.udp_bind_port)
+                        } else {
+                            format!("{sp_name}@{baud}")
+                        };
+                    }
                     if !stream_fresh && self.serial_port.is_some() {
-                        // Dongle went silent / hot-unplugged -> re-enter auto-probe
+                        // Dongle went silent / hot-unplugged -> re-enter auto-probe & keep UDP active if live
                         self.close_streams();
                         self.probe_locked = false;
                         self.last_port_scan = Instant::now() - Duration::from_secs(5);
-                        self.link_error = Some("Telemetry silent >4s — re-scanning USB/UDP...".to_string());
+                        if udp_fresh {
+                            self.reply_path = ActiveReplyPath::Udp;
+                            self.active_link_label = format!("RPi UDP :{} (Failover)", self.udp_bind_port);
+                            self.link_error = None;
+                        } else {
+                            self.link_error = Some("Telemetry silent >4s — re-scanning USB/UDP...".to_string());
+                        }
                     }
                     return;
                 }
@@ -2219,8 +2253,26 @@ impl MavlinkUdpReader {
         let Some(out) = self.pack_gcs_msg(msg, false) else {
             return;
         };
+        let serial_fresh =
+            self.last_stream_rx_at.map(|t| t.elapsed() < Duration::from_secs(3)).unwrap_or(false);
+        let udp_fresh =
+            self.last_udp_rx_at.map(|t| t.elapsed() < Duration::from_secs(3)).unwrap_or(false);
         match self.reply_path {
             ActiveReplyPath::Serial => {
+                if serial_fresh {
+                    if let Some(ref mut sp) = self.serial_port {
+                        let _ = sp.write_all(&out);
+                        return;
+                    }
+                }
+                if udp_fresh {
+                    if let Some(ref sock) = self.socket {
+                        if let Some(peer) = self.last_peer.or(self.remote_udp_target) {
+                            let _ = sock.send_to(&out, peer);
+                            return;
+                        }
+                    }
+                }
                 if let Some(ref mut sp) = self.serial_port {
                     let _ = sp.write_all(&out);
                 }
@@ -2231,11 +2283,19 @@ impl MavlinkUdpReader {
                 }
             }
             ActiveReplyPath::Udp | ActiveReplyPath::None => {
+                if udp_fresh || self.serial_port.is_none() {
+                    if let Some(ref sock) = self.socket {
+                        if let Some(peer) = self.last_peer.or(self.remote_udp_target) {
+                            let _ = sock.send_to(&out, peer);
+                            return;
+                        }
+                    }
+                }
                 if let Some(ref mut sp) = self.serial_port {
                     let _ = sp.write_all(&out);
                 } else if let Some(ref mut tcp) = self.tcp_stream {
                     let _ = tcp.write_all(&out);
-                } else if let (Some(ref sock), Some(peer)) = (&self.socket, self.last_peer) {
+                } else if let (Some(ref sock), Some(peer)) = (&self.socket, self.last_peer.or(self.remote_udp_target)) {
                     let _ = sock.send_to(&out, peer);
                 }
             }
@@ -2933,40 +2993,6 @@ impl MavlinkUdpReader {
             MavFtpStage::Idle => {}
         }
     }
-
-    /// Starts safe, atomic MAVFTP upload of `bme280_atmo.lua` to Pixhawk SD card (Bench Mode + Disarmed).
-    pub fn start_bme280_lua_deploy(
-        &mut self,
-        mode: OperatingMode,
-        armed: bool,
-        out_dir: &str,
-    ) -> Result<(), String> {
-        guard_fc_write(mode, &LoraInterlockFrame::default(), false).map_err(|e| e.to_string())?;
-        if armed {
-            return Err("Refusing SD/param modification while ARMED".to_string());
-        }
-        let backup_path = self.backup_params_to_file(out_dir)?;
-        let bytes = BME280_LUA_SCRIPT.as_bytes().to_vec();
-        self.ftp_mode = mode;
-        self.ftp_payload_bytes = bytes;
-        self.ftp_session = 0;
-        self.ftp_offset = 0;
-        self.ftp_chunk_len = 0;
-        self.ftp_retries = 0;
-        self.ftp_status = MavFtpUploadStatus {
-            active: true,
-            completed: false,
-            failed: false,
-            stage: "Saved FC backup; starting MAVFTP session...".to_string(),
-            bytes_written: 0,
-            total_bytes: self.ftp_payload_bytes.len(),
-            backup_path: Some(backup_path),
-            error: None,
-        };
-        self.ftp_stage = MavFtpStage::ResetSessions;
-        self.dispatch_current_mavftp_step();
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -3371,6 +3397,41 @@ mod tests {
         let ml = reader.fresh_mavlink_lora().unwrap();
         assert_eq!(ml.state, KillSwitchState::Triggered);
         assert_eq!(ml.rssi_dbm, -61);
+        assert!(telem.fc_kill_active);
+
+        // Clearing via STATUSTEXT + lora_kill=0.5 clears telemetry kill without any Spotter USB
+        let st_msg = MavMessage::STATUSTEXT(mavlink::ardupilotmega::STATUSTEXT_DATA {
+            severity: mavlink::ardupilotmega::MavSeverity::MAV_SEVERITY_EMERGENCY,
+            text: *b"ISDC KILL SWITCH ON (LoRa 433.2MHz)\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
+        });
+        reader.handle_decoded_msg(2, hdr, st_msg, ActiveReplyPath::Serial, &mut telem);
+        assert!(telem.fc_kill_active);
+
+        let mut nv_ok = [0u8; 10];
+        nv_ok[..9].copy_from_slice(b"lora_kill");
+        reader.handle_decoded_msg(
+            2,
+            hdr,
+            MavMessage::NAMED_VALUE_FLOAT(mavlink::ardupilotmega::NAMED_VALUE_FLOAT_DATA {
+                time_boot_ms: 200,
+                value: 0.5,
+                name: nv_ok,
+            }),
+            ActiveReplyPath::Serial,
+            &mut telem,
+        );
+        let st_clr = MavMessage::STATUSTEXT(mavlink::ardupilotmega::STATUSTEXT_DATA {
+            severity: mavlink::ardupilotmega::MavSeverity::MAV_SEVERITY_INFO,
+            text: *b"ISDC KILL SWITCH ARMED_OK\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0",
+        });
+        reader.handle_decoded_msg(2, hdr, st_clr, ActiveReplyPath::Serial, &mut telem);
+        assert!(!telem.fc_kill_active);
+
+        // Verify RC_CHANNELS CH9 (>8 channels) propagates cleanly
+        let mut rc9 = mavlink::ardupilotmega::RC_CHANNELS_DATA::DEFAULT;
+        rc9.chan9_raw = 1850;
+        reader.handle_decoded_msg(2, hdr, MavMessage::RC_CHANNELS(rc9), ActiveReplyPath::Serial, &mut telem);
+        assert_eq!(reader.rc_channels[8], 1850);
     }
 
     #[test]
@@ -3554,90 +3615,6 @@ mod tests {
         assert!((t4.esp_pressure_hpa.unwrap() - 911.5).abs() < 1e-3);
         assert!((t4.esp_temp_c.unwrap() - 27.40).abs() < 1e-3);
         assert!((t4.esp_humidity_pct.unwrap() - 51.20).abs() < 1e-3);
-    }
-
-    #[test]
-    fn mavftp_deploy_backs_up_params_and_completes_chunked_ack_flow() {
-        assert!(BME280_LUA_SCRIPT.contains("bme_chip"));
-        assert!(BME280_LUA_SCRIPT.contains("hum_pct"));
-        assert!(BME280_LUA_SCRIPT.contains("0x60"));
-
-        let mut reader = MavlinkUdpReader::bind(0);
-        let mut telem = NormalizedTelemetry::default();
-        reader.params.insert("SCR_ENABLE".to_string(), 0.0);
-        reader.params.insert("BARO_PROBE_EXT".to_string(), 2.0);
-        let tmp_dir = std::env::temp_dir().join("isdc_mavftp_test");
-        let _ = std::fs::remove_dir_all(&tmp_dir);
-
-        // Competition ReadOnly must block deployment cleanly
-        assert!(reader
-            .start_bme280_lua_deploy(OperatingMode::CompetitionReadOnly, false, tmp_dir.to_str().unwrap())
-            .is_err());
-
-        // Bench Mode Disarmed starts deployment and writes param backup file
-        reader
-            .start_bme280_lua_deploy(OperatingMode::BenchAndPitStop, false, tmp_dir.to_str().unwrap())
-            .unwrap();
-        assert!(reader.ftp_status.active);
-        let bpath = reader.ftp_status.backup_path.as_ref().unwrap();
-        assert!(std::path::Path::new(bpath).exists());
-
-        let hdr = mavlink::MavHeader { system_id: 1, component_id: 1, sequence: 1 };
-        let send_ack = |r: &mut MavlinkUdpReader, t: &mut NormalizedTelemetry, req_op: u8, sess: u8| {
-            let p = build_mavftp_payload(1, sess, MAVFTP_OP_ACK, req_op, 0, &[]);
-            r.handle_decoded_msg(
-                2,
-                hdr,
-                MavMessage::FILE_TRANSFER_PROTOCOL(mavlink::ardupilotmega::FILE_TRANSFER_PROTOCOL_DATA {
-                    target_network: 0,
-                    target_system: 1,
-                    target_component: 1,
-                    payload: p,
-                }),
-                ActiveReplyPath::Serial,
-                t,
-            );
-        };
-        // Reset -> Mkdir(APM NAK FileExists=8 ok!) -> Mkdir(APM/scripts NAK EEXIST) -> CreateFile(session=7)
-        send_ack(&mut reader, &mut telem, MAVFTP_OP_RESET_SESSIONS, 0);
-        let fexists = build_mavftp_payload(2, 0, MAVFTP_OP_NAK, MAVFTP_OP_CREATE_DIRECTORY, 0, &[8]);
-        reader.handle_decoded_msg(
-            2,
-            hdr,
-            MavMessage::FILE_TRANSFER_PROTOCOL(mavlink::ardupilotmega::FILE_TRANSFER_PROTOCOL_DATA {
-                target_network: 0,
-                target_system: 1,
-                target_component: 1,
-                payload: fexists,
-            }),
-            ActiveReplyPath::Serial,
-            &mut telem,
-        );
-        let eexist = build_mavftp_payload(3, 0, MAVFTP_OP_NAK, MAVFTP_OP_CREATE_DIRECTORY, 0, &[2, 17]);
-        reader.handle_decoded_msg(
-            2,
-            hdr,
-            MavMessage::FILE_TRANSFER_PROTOCOL(mavlink::ardupilotmega::FILE_TRANSFER_PROTOCOL_DATA {
-                target_network: 0,
-                target_system: 1,
-                target_component: 1,
-                payload: eexist,
-            }),
-            ActiveReplyPath::Serial,
-            &mut telem,
-        );
-        send_ack(&mut reader, &mut telem, MAVFTP_OP_CREATE_FILE, 7);
-
-        let expected_chunks = (BME280_LUA_SCRIPT.len() + 238) / 239;
-        for _ in 0..expected_chunks {
-            send_ack(&mut reader, &mut telem, MAVFTP_OP_WRITE_FILE, 7);
-        }
-        send_ack(&mut reader, &mut telem, MAVFTP_OP_TERMINATE_SESSION, 7);
-
-        assert!(!reader.ftp_status.active);
-        assert!(reader.ftp_status.completed);
-        assert_eq!(reader.ftp_status.bytes_written, BME280_LUA_SCRIPT.len());
-        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 
     #[test]

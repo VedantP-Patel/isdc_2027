@@ -27,11 +27,10 @@ use gcs_protocol::{
 };
 use gcs_scheduler::AssignmentTable;
 use gcs_vision::recorder::{
-    format_srt_cue, utc_timestamp_ms_tag, utc_timestamp_tag, AtmoCsvLogger, AtmoCsvSample, AtmoLogMode,
+    format_srt_cue, ist_timestamp_ms_tag, ist_timestamp_tag, AtmoCsvLogger, AtmoCsvSample, AtmoLogMode,
     BookmarkRecord, CaptureCamTarget, FlightRecorder, MediaRecorder, PhotoFormat, VideoFormat,
 };
-use gcs_vision::LiveFrame;
-use gcs_vision::VisionPipelineConfig;
+use gcs_vision::{rotate_live_frame_180, LiveFrame, VideoSourceMode, VisionPipelineConfig};
 use map_tiles::{MapStyle, MapTileManager};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -111,12 +110,12 @@ pub enum BenchCommand {
     ConfirmAccelPose(u8),
     MagCalCmd(u8),
     RequestNamedParams(Vec<String>),
-    DeployBme280Lua(String),
     PingLora,
     RescanLora,
     SendLoraCmd(String),
     SafeKillFc,
     HardKillFc,
+    SetVideoSourceMode(VideoSourceMode),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -196,7 +195,7 @@ pub struct HudSnapshot {
     pub cam2_label: String,
     pub cam1_frame: Option<Arc<LiveFrame>>,
     pub cam2_frame: Option<Arc<LiveFrame>>,
-    pub rc_channels: [u16; 8],
+    pub rc_channels: [u16; 18],
     pub mavlink_packets: u64,
     pub fc_params: Arc<HashMap<String, f32>>,
     pub fc_statustext: Option<String>,
@@ -244,6 +243,7 @@ pub struct HudSnapshot {
     pub rpi_peer_ip: Option<String>,
     pub cam1_caps: Option<RemoteCamCaps>,
     pub cam2_caps: Option<RemoteCamCaps>,
+    pub vrx_device_name: Option<String>,
     pub lan_candidates: Arc<Vec<String>>,
     pub lan_scan_status: Option<String>,
 }
@@ -390,6 +390,10 @@ pub struct GcsApp {
     pub(crate) show_loupe: bool,
     pub(crate) pinned_target_id: Option<u32>,
     pub(crate) recording: bool,
+    pub(crate) auto_record_video: bool,
+    pub(crate) auto_record_started: bool,
+    pub(crate) ch9_photo_since: Option<Instant>,
+    pub(crate) ch9_photo_latched: bool,
     pub(crate) recorder: Option<FlightRecorder>,
     pub(crate) media_recorder: MediaRecorder,
     pub(crate) atmo_logger: AtmoCsvLogger,
@@ -486,6 +490,10 @@ pub struct GcsApp {
     pub(crate) cam_req_height: u32,
     pub(crate) cam_req_fps: f32,
     pub(crate) cam_req_quality: u8,
+    pub(crate) fit_to_screen: bool,
+    pub(crate) cam1_rot180: bool,
+    pub(crate) cam2_rot180: bool,
+    pub(crate) video_source_mode: VideoSourceMode,
 }
 
 impl GcsApp {
@@ -531,12 +539,16 @@ impl GcsApp {
             show_loupe: true,
             pinned_target_id: None,
             recording: false,
+            auto_record_video: true,
+            auto_record_started: false,
+            ch9_photo_since: None,
+            ch9_photo_latched: false,
             recorder: None,
             media_recorder: MediaRecorder::spawn(),
             atmo_logger: AtmoCsvLogger::new(),
-            atmo_log_mode: AtmoLogMode::RcCh7,
+            atmo_log_mode: AtmoLogMode::RcCh9,
             photo_format: PhotoFormat::Jpg,
-            video_format: VideoFormat::AviMjpeg,
+            video_format: VideoFormat::Mp4Ffmpeg,
             capture_cam_target: CaptureCamTarget::Both,
             last_rec_cam1_seq: 0,
             last_rec_cam2_seq: 0,
@@ -558,8 +570,8 @@ impl GcsApp {
             map_zoom: 17,
             area_radius_m: 500.0,
             area_max_zoom: 18,
-            map_center_lat: 12.8231,
-            map_center_lon: 77.5102,
+            map_center_lat: 21.1621,
+            map_center_lon: 72.7868,
             map_follow_drone: true,
             map_nose_up: false,
             map_scale_spring: SpringF32::new(1.0),
@@ -626,6 +638,10 @@ impl GcsApp {
             cam_req_height: 480,
             cam_req_fps: 15.0,
             cam_req_quality: 55,
+            fit_to_screen: true,
+            cam1_rot180: false,
+            cam2_rot180: false,
+            video_source_mode: VideoSourceMode::AutoVrxPrimary,
         }
     }
 }
@@ -677,6 +693,8 @@ impl eframe::App for GcsApp {
             baro1_press_temp: snap.baro1_press_temp,
             baro2_press_temp: snap.baro2_press_temp,
             bme_chip_id: snap.bme_chip_id,
+            kill_state: format!("{:?}", snap.lora.state),
+            lora_rssi_dbm: snap.lora_usb_connected.then_some(snap.lora.rssi_dbm),
         };
         if let Some(toggled_on) = self.atmo_logger.step(
             self.atmo_log_mode,
@@ -867,6 +885,38 @@ impl eframe::App for GcsApp {
         trigger_snap = hud_in.trigger_snap;
         trigger_rec = hud_in.trigger_rec;
 
+        // Safe CH9<=1300 photo trigger (150ms hold, re-arms >=1375) when telemetry & camera are live
+        let ch9_pwm = snap.rc_channels[8];
+        if snap.telemetry.telemetry_live && ch9_pwm > 0 && ch9_pwm <= 2500 {
+            if self.ch9_photo_latched {
+                if ch9_pwm >= 1375 {
+                    self.ch9_photo_latched = false;
+                    self.ch9_photo_since = None;
+                }
+            } else if ch9_pwm <= 1300 {
+                let hold = self.ch9_photo_since.get_or_insert_with(Instant::now);
+                if hold.elapsed() >= Duration::from_millis(150) {
+                    self.ch9_photo_latched = true;
+                    trigger_snap = true;
+                    self.snap_toast = Some(("RC CH9 PHOTO SNAP".to_string(), Instant::now()));
+                }
+            } else {
+                self.ch9_photo_since = None;
+            }
+        } else {
+            self.ch9_photo_since = None;
+        }
+
+        // Conservative auto-record video (H.264 MP4 / AVI fallback) whenever live frames arrive
+        if self.auto_record_video
+            && !self.auto_record_started
+            && !self.recording
+            && (snap.cam1_frame.is_some() || snap.cam2_frame.is_some())
+        {
+            self.auto_record_started = true;
+            trigger_rec = true;
+        }
+
         if trigger_poi {
             let has_fix = is_valid_gps_coord(snap.telemetry.gps_lat, snap.telemetry.gps_lon);
             let base_lat = if has_fix { snap.telemetry.gps_lat } else { self.map_center_lat };
@@ -881,16 +931,22 @@ impl eframe::App for GcsApp {
             self.pinpoints.push((plat, plon, format!("POI{idx}")));
         }
         if trigger_snap {
-            let snap_dir = PathBuf::from(&self.output_dir).join("snaps");
-            let tag = utc_timestamp_ms_tag();
+            let snap_dir = PathBuf::from(&self.output_dir).join("Photos");
+            let tag = ist_timestamp_ms_tag();
             let ts_ms = self.start_time.elapsed().as_millis() as u64;
             let cam1 = if self.capture_cam_target.include_cam1() {
-                snap.cam1_frame.as_ref().map(|f| (snap.cam1_label.clone(), Arc::clone(f)))
+                snap.cam1_frame.as_ref().map(|f| {
+                    let out = if self.cam1_rot180 { Arc::new(rotate_live_frame_180(f)) } else { Arc::clone(f) };
+                    (snap.cam1_label.clone(), out)
+                })
             } else {
                 None
             };
             let cam2 = if self.capture_cam_target.include_cam2() {
-                snap.cam2_frame.as_ref().map(|f| (snap.cam2_label.clone(), Arc::clone(f)))
+                snap.cam2_frame.as_ref().map(|f| {
+                    let out = if self.cam2_rot180 { Arc::new(rotate_live_frame_180(f)) } else { Arc::clone(f) };
+                    (snap.cam2_label.clone(), out)
+                })
             } else {
                 None
             };
@@ -916,13 +972,16 @@ impl eframe::App for GcsApp {
                 self.last_srt_sec = u64::MAX;
                 self.last_rec_cam1_seq = 0;
                 self.last_rec_cam2_seq = 0;
-                let rec_path = PathBuf::from(&self.output_dir).join("flight_bookmarks.jsonl");
+                let rec_path = PathBuf::from(&self.output_dir).join("Subtitles").join("Flight_Bookmarks.jsonl");
+                if let Some(par) = rec_path.parent() {
+                    let _ = std::fs::create_dir_all(par);
+                }
                 self.recorder = Some(FlightRecorder::spawn(rec_path));
                 if self.video_format != VideoFormat::TelemetryOnly {
-                    let videos_dir = PathBuf::from(&self.output_dir).join("videos");
+                    let videos_dir = PathBuf::from(&self.output_dir).join("Videos");
                     self.media_recorder.start_video(
                         videos_dir,
-                        utc_timestamp_tag(),
+                        ist_timestamp_tag(),
                         self.video_format,
                         self.capture_cam_target,
                     );
@@ -947,7 +1006,8 @@ impl eframe::App for GcsApp {
                     if let Some(ref f1) = snap.cam1_frame {
                         if f1.seq != self.last_rec_cam1_seq {
                             self.last_rec_cam1_seq = f1.seq;
-                            self.media_recorder.push_video_frame(0, Arc::clone(f1));
+                            let out = if self.cam1_rot180 { Arc::new(rotate_live_frame_180(f1)) } else { Arc::clone(f1) };
+                            self.media_recorder.push_video_frame(0, out);
                         }
                     }
                 }
@@ -955,7 +1015,8 @@ impl eframe::App for GcsApp {
                     if let Some(ref f2) = snap.cam2_frame {
                         if f2.seq != self.last_rec_cam2_seq {
                             self.last_rec_cam2_seq = f2.seq;
-                            self.media_recorder.push_video_frame(1, Arc::clone(f2));
+                            let out = if self.cam2_rot180 { Arc::new(rotate_live_frame_180(f2)) } else { Arc::clone(f2) };
+                            self.media_recorder.push_video_frame(1, out);
                         }
                     }
                 }
@@ -964,7 +1025,7 @@ impl eframe::App for GcsApp {
                 let sec = rs.elapsed().as_secs();
                 if sec != self.last_srt_sec {
                     self.last_srt_sec = sec;
-                    let srt_path = PathBuf::from(&self.output_dir).join("flight_telemetry.srt");
+                    let srt_path = PathBuf::from(&self.output_dir).join("Subtitles").join("Flight_Telemetry.srt");
                     if let Some(par) = srt_path.parent() {
                         let _ = std::fs::create_dir_all(par);
                     }
@@ -998,6 +1059,8 @@ impl eframe::App for GcsApp {
             baro1_press_temp: snap.baro1_press_temp,
             baro2_press_temp: snap.baro2_press_temp,
             bme_chip_id: snap.bme_chip_id,
+            kill_state: format!("{:?}", snap.lora.state),
+            lora_rssi_dbm: snap.lora_usb_connected.then_some(snap.lora.rssi_dbm),
         };
         if let Some(toggled_on) = self.atmo_logger.step(
             self.atmo_log_mode,
@@ -1028,6 +1091,14 @@ impl eframe::App for GcsApp {
             33
         };
         ctx.request_repaint_after(std::time::Duration::from_millis(interval_ms));
+    }
+}
+
+impl Drop for GcsApp {
+    fn drop(&mut self) {
+        self.media_recorder.stop_video();
+        self.recorder = None;
+        self.atmo_logger.reset_file();
     }
 }
 
@@ -1083,7 +1154,7 @@ mod tests {
             cam2_label: "OFFLINE".to_string(),
             cam1_frame: None,
             cam2_frame: None,
-            rc_channels: [1500; 8],
+            rc_channels: [1500; 18],
             mavlink_packets: 0,
             fc_params: Arc::new(HashMap::new()),
             fc_statustext: None,
@@ -1131,6 +1202,7 @@ mod tests {
             rpi_peer_ip: Some("10.32.108.97".to_string()),
             cam1_caps: None,
             cam2_caps: None,
+            vrx_device_name: None,
             lan_candidates: Arc::new(Vec::new()),
             lan_scan_status: None,
         };

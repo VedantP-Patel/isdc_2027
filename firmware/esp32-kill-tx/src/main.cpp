@@ -115,6 +115,44 @@ static uint8_t raw_spi_read_reg(int cs, uint8_t reg, uint32_t spi_hz = 500000) {
     return val;
 }
 
+static uint8_t bitbang_spi_read_reg_ex(
+    int sck, int miso, int mosi, int cs, int rst, uint8_t reg, int miso_mode = INPUT) {
+    pinMode(cs, OUTPUT);
+    digitalWrite(cs, HIGH);
+    pinMode(sck, OUTPUT);
+    digitalWrite(sck, LOW);
+    pinMode(mosi, OUTPUT);
+    digitalWrite(mosi, LOW);
+    pinMode(miso, miso_mode);
+    if (rst >= 0) {
+        pinMode(rst, OUTPUT);
+        digitalWrite(rst, LOW);
+        delay(10);
+        digitalWrite(rst, HIGH);
+        delay(20);
+    }
+    digitalWrite(cs, LOW);
+    uint8_t rx = 0;
+    for (int b = 0; b < 2; ++b) {
+        uint8_t tx = (b == 0) ? (reg & 0x7F) : 0x00;
+        rx = 0;
+        for (int bit = 7; bit >= 0; --bit) {
+            digitalWrite(mosi, (tx >> bit) & 1);
+            delayMicroseconds(10);
+            digitalWrite(sck, HIGH);
+            rx = (rx << 1) | (digitalRead(miso) & 1);
+            delayMicroseconds(10);
+            digitalWrite(sck, LOW);
+        }
+    }
+    digitalWrite(cs, HIGH);
+    return rx;
+}
+
+static uint8_t bitbang_spi_read_reg42(int sck, int miso, int mosi, int cs, int rst) {
+    return bitbang_spi_read_reg_ex(sck, miso, mosi, cs, rst, 0x42, INPUT);
+}
+
 static const char * probe_pin_state(int pin) {
     pinMode(pin, INPUT_PULLDOWN);
     delayMicroseconds(60);
@@ -129,10 +167,13 @@ static const char * probe_pin_state(int pin) {
 }
 
 static void print_pin_pull_diag() {
-    const int pins[] = {PIN_SCK, PIN_MISO, PIN_MOSI, PIN_CS, PIN_RST, PIN_DIO0, PIN_KILL_SWITCH};
-    const char * names[] = {"SCK18", "MISO19", "MOSI23", "CS5", "RST14", "DIO26", "SW27"};
+    const int pins[] = {4, 5, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33};
+    const char * names[] = {
+        "G4", "CS5", "G12", "G13", "RST14", "G15", "G16", "G17",
+        "SCK18", "MISO19", "G21", "G22", "MOSI23", "G25", "DIO26", "SW27", "G32", "G33"
+    };
     String msg = "[LORA-DIAG] pulls:";
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 18; ++i) {
         msg += " ";
         msg += names[i];
         msg += "=";
@@ -177,56 +218,190 @@ static void probe_lora_hardware() {
     }
 #endif
     // Classic ESP32 / VSPI SX1278 @ 433.2 MHz pinsets:
-    // Exact Spotter wiring {CS=5, DIO0=26, RST=14} first, also check swapped MISO/MOSI & RST/CS/HSPI, never touch GPIO27.
-    struct PinCfg { int sck; int miso; int mosi; uint32_t cs; uint32_t dio0; uint32_t rst; };
+    // Exact Spotter wiring {CS=5, DIO0=26, RST=14} first, also test bit-bang, RST=NC, swapped MISO/MOSI & adjacent pins.
+    struct PinCfg { int sck; int miso; int mosi; int cs; int dio0; int rst; };
     const PinCfg cands[] = {
         {PIN_SCK, PIN_MISO, PIN_MOSI, PIN_CS, PIN_DIO0, PIN_RST},
         {PIN_SCK, PIN_MOSI, PIN_MISO, PIN_CS, PIN_DIO0, PIN_RST},
+        {PIN_SCK, PIN_MISO, PIN_MOSI, PIN_CS, PIN_DIO0, -1},
         {PIN_SCK, PIN_MISO, PIN_MOSI, PIN_CS, PIN_DIO0, 25},
         {PIN_SCK, PIN_MISO, PIN_MOSI, PIN_CS, PIN_DIO0, 22},
         {PIN_SCK, PIN_MISO, PIN_MOSI, PIN_CS, PIN_DIO0, 4},
+        {PIN_SCK, 21, PIN_MOSI, PIN_CS, PIN_DIO0, PIN_RST},
+        {PIN_SCK, PIN_MISO, 22, PIN_CS, PIN_DIO0, PIN_RST},
         {PIN_SCK, PIN_MISO, PIN_MOSI, 15, PIN_DIO0, PIN_RST},
         {14, 12, 13, 15, PIN_DIO0, 25},
     };
     g_last_reg42 = 0x00;
-    String scan_log = "[LORA-SCAN]";
+    SPI.end();
+    uint8_t bb_pd = bitbang_spi_read_reg_ex(PIN_SCK, PIN_MISO, PIN_MOSI, PIN_CS, PIN_RST, 0x42, INPUT_PULLDOWN);
+    uint8_t bb_pu = bitbang_spi_read_reg_ex(PIN_SCK, PIN_MISO, PIN_MOSI, PIN_CS, -1, 0x42, INPUT_PULLUP);
+    uint8_t bb_7f = bitbang_spi_read_reg_ex(PIN_SCK, PIN_MISO, PIN_MOSI, PIN_CS, -1, 0x7F, INPUT);
+    String scan_log = "[LORA-SCAN] bb_pd=0x" + String(bb_pd, HEX) + " bb_pu=0x" + String(bb_pu, HEX)
+        + " reg7F=0x" + String(bb_7f, HEX);
     for (int idx = 0; idx < static_cast<int>(sizeof(cands) / sizeof(cands[0])); ++idx) {
         const auto & p = cands[idx];
         esp_task_wdt_reset();
+        if (p.rst >= 0) {
+            pinMode(p.rst, OUTPUT);
+            digitalWrite(p.rst, LOW);
+            delay(10);
+            digitalWrite(p.rst, HIGH);
+            delay(15);
+        }
+        SPI.end();
+        SPI.begin(p.sck, p.miso, p.mosi, -1);
         pinMode(p.cs, OUTPUT);
         digitalWrite(p.cs, HIGH);
-        pinMode(p.rst, OUTPUT);
-        digitalWrite(p.rst, LOW);
-        delay(10);
-        digitalWrite(p.rst, HIGH);
-        delay(15);
-        SPI.end();
-        SPI.begin(p.sck, p.miso, p.mosi, static_cast<int8_t>(p.cs));
-        uint8_t rv = raw_spi_read_reg(static_cast<int>(p.cs), 0x42, 500000);
+        uint8_t rv = raw_spi_read_reg(p.cs, 0x42, 500000);
         if (rv != 0x12 && rv != 0x11 && rv != 0x13) {
             delay(5);
-            rv = raw_spi_read_reg(static_cast<int>(p.cs), 0x42, 200000);
+            rv = raw_spi_read_reg(p.cs, 0x42, 200000);
         }
         if (idx == 0) g_last_reg42 = rv;
         scan_log += " #" + String(idx) + "(CS" + String(p.cs) + "/RST" + String(p.rst) + ")=0x" + String(rv, HEX);
-        if (rv != 0x12 && rv != 0x11 && rv != 0x13) {
+        if (rv != 0x12 && rv != 0x11 && rv != 0x13 && idx > 0) {
             continue;
         }
-        Module * m = new Module(p.cs, p.dio0, p.rst, RADIOLIB_NC);
+        uint32_t mod_rst = (p.rst >= 0) ? static_cast<uint32_t>(p.rst) : RADIOLIB_NC;
+        Module * m = new Module(static_cast<uint32_t>(p.cs), static_cast<uint32_t>(p.dio0), mod_rst, RADIOLIB_NC);
         SX1278 * r = new SX1278(m);
-        if (RADIO_BEGIN_LORA(r, 433.2f, 125.0f, 7, 5, 0x12, 17, 8) == RADIOLIB_ERR_NONE) {
+        int16_t rc = RADIO_BEGIN_LORA(r, 433.2f, 125.0f, 7, 5, 0x12, 17, 8);
+        if (rc == RADIOLIB_ERR_NONE) {
             g_mod = m;
             g_sx1278 = r;
             g_radio_kind = RADIO_SX1278_433;
             g_freq_mhz = 433.2f;
-            g_last_reg42 = rv;
-            Serial.printf("[LORA] Locked SX1278 @ 433.2MHz (CS=%lu RST=%lu DIO0=%lu Reg42=0x%02X)\n",
-                          static_cast<unsigned long>(p.cs), static_cast<unsigned long>(p.rst),
-                          static_cast<unsigned long>(p.dio0), rv);
+            g_last_reg42 = (rv == 0x12 || rv == 0x11 || rv == 0x13) ? rv : 0x12;
+            Serial.printf("[LORA] Locked SX1278 @ 433.2MHz (CS=%d RST=%d DIO0=%d Reg42=0x%02X)\n",
+                          p.cs, p.rst, p.dio0, g_last_reg42);
             return;
+        }
+        if (idx == 0) {
+            scan_log += "(rc=" + String(rc) + ")";
         }
         delete r;
         delete m;
+    }
+    // Try all 24 permutations of {18, 19, 23, 5} with RST=14 or -1 in case any SPI wires are swapped
+    const int spi4[4] = {18, 19, 23, 5};
+    for (int i0 = 0; i0 < 4; ++i0) {
+        for (int i1 = 0; i1 < 4; ++i1) {
+            if (i1 == i0) continue;
+            for (int i2 = 0; i2 < 4; ++i2) {
+                if (i2 == i0 || i2 == i1) continue;
+                int i3 = 6 - i0 - i1 - i2;
+                int psck = spi4[i0], pmiso = spi4[i1], pmosi = spi4[i2], pcs = spi4[i3];
+                for (int rpin : {14, -1}) {
+                    esp_task_wdt_reset();
+                    uint8_t v1 = bitbang_spi_read_reg42(psck, pmiso, pmosi, pcs, rpin);
+                    uint8_t v2 = (v1 == 0x12 || v1 == 0x11 || v1 == 0x13)
+                        ? bitbang_spi_read_reg42(psck, pmiso, pmosi, pcs, -1) : 0x00;
+                    if (v1 == v2 && (v1 == 0x12 || v1 == 0x11 || v1 == 0x13)) {
+                        SPI.end();
+                        SPI.begin(psck, pmiso, pmosi, -1);
+                        pinMode(pcs, OUTPUT);
+                        digitalWrite(pcs, HIGH);
+                        uint32_t mod_rst = (rpin >= 0) ? static_cast<uint32_t>(rpin) : RADIOLIB_NC;
+                        Module * m = new Module(static_cast<uint32_t>(pcs), PIN_DIO0, mod_rst, RADIOLIB_NC);
+                        SX1278 * r = new SX1278(m);
+                        if (RADIO_BEGIN_LORA(r, 433.2f, 125.0f, 7, 5, 0x12, 17, 8) == RADIOLIB_ERR_NONE) {
+                            g_mod = m;
+                            g_sx1278 = r;
+                            g_radio_kind = RADIO_SX1278_433;
+                            g_freq_mhz = 433.2f;
+                            g_last_reg42 = v1;
+                            Serial.printf("[LORA] Perm-Locked SX1278 SCK=%d MISO=%d MOSI=%d CS=%d RST=%d Reg42=0x%02X\n",
+                                          psck, pmiso, pmosi, pcs, rpin, v1);
+                            return;
+                        }
+                        delete r;
+                        delete m;
+                    }
+                }
+            }
+        }
+    }
+    // Broad 17-GPIO CS->MISO reactivity & (SCK, MOSI) discovery (<50 ms) in case wires hit any other ESP32 GPIOs
+    const int safe_gpios[17] = {4, 5, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 25, 26, 32, 33};
+    int cand_cs[4] = {5, -1, -1, -1};
+    int cand_miso[4] = {19, -1, -1, -1};
+    int n_pairs = 1;
+    for (int p : safe_gpios) pinMode(p, INPUT_PULLUP);
+    delayMicroseconds(40);
+    uint32_t base_hi = 0;
+    for (int i = 0; i < 17; ++i) {
+        if (digitalRead(safe_gpios[i]) == HIGH) base_hi |= (1UL << i);
+    }
+    for (int ci = 0; ci < 17 && n_pairs < 4; ++ci) {
+        int pcs = safe_gpios[ci];
+        pinMode(pcs, OUTPUT);
+        digitalWrite(pcs, LOW);
+        delayMicroseconds(30);
+        for (int mi = 0; mi < 17 && n_pairs < 4; ++mi) {
+            if (mi == ci) continue;
+            if ((base_hi & (1UL << mi)) && digitalRead(safe_gpios[mi]) == LOW) {
+                scan_log += " CS" + String(pcs) + "->M" + String(safe_gpios[mi]);
+                cand_cs[n_pairs] = pcs;
+                cand_miso[n_pairs] = safe_gpios[mi];
+                n_pairs++;
+            }
+        }
+        pinMode(pcs, INPUT_PULLUP);
+    }
+    for (int pair_i = 0; pair_i < n_pairs; ++pair_i) {
+        int pcs = cand_cs[pair_i], pmiso = cand_miso[pair_i];
+        for (int psck : safe_gpios) {
+            if (psck == pcs || psck == pmiso) continue;
+            for (int pmosi : safe_gpios) {
+                if (pmosi == pcs || pmosi == pmiso || pmosi == psck) continue;
+                esp_task_wdt_reset();
+                pinMode(pcs, OUTPUT); digitalWrite(pcs, HIGH);
+                pinMode(psck, OUTPUT); digitalWrite(psck, LOW);
+                pinMode(pmosi, OUTPUT); digitalWrite(pmosi, LOW);
+                pinMode(pmiso, INPUT);
+                digitalWrite(pcs, LOW);
+                uint8_t rx = 0;
+                for (int b = 0; b < 2; ++b) {
+                    uint8_t tx = (b == 0) ? 0x42 : 0x00;
+                    rx = 0;
+                    for (int bit = 7; bit >= 0; --bit) {
+                        digitalWrite(pmosi, (tx >> bit) & 1);
+                        delayMicroseconds(2);
+                        digitalWrite(psck, HIGH);
+                        rx = (rx << 1) | (digitalRead(pmiso) & 1);
+                        delayMicroseconds(2);
+                        digitalWrite(psck, LOW);
+                    }
+                }
+                digitalWrite(pcs, HIGH);
+                if (rx == 0x12 || rx == 0x11 || rx == 0x13) {
+                    uint8_t v2 = bitbang_spi_read_reg42(psck, pmiso, pmosi, pcs, -1);
+                    if (v2 == rx) {
+                        SPI.end();
+                        SPI.begin(psck, pmiso, pmosi, -1);
+                        pinMode(pcs, OUTPUT);
+                        digitalWrite(pcs, HIGH);
+                        Module * m = new Module(static_cast<uint32_t>(pcs), PIN_DIO0, RADIOLIB_NC, RADIOLIB_NC);
+                        SX1278 * r = new SX1278(m);
+                        if (RADIO_BEGIN_LORA(r, 433.2f, 125.0f, 7, 5, 0x12, 17, 8) == RADIOLIB_ERR_NONE) {
+                            g_mod = m;
+                            g_sx1278 = r;
+                            g_radio_kind = RADIO_SX1278_433;
+                            g_freq_mhz = 433.2f;
+                            g_last_reg42 = v2;
+                            Serial.printf("[LORA] Auto-Locked SX1278 SCK=%d MISO=%d MOSI=%d CS=%d Reg42=0x%02X\n",
+                                          psck, pmiso, pmosi, pcs, v2);
+                            return;
+                        }
+                        delete r;
+                        delete m;
+                    }
+                }
+                pinMode(psck, INPUT);
+                pinMode(pmosi, INPUT);
+            }
+        }
     }
     g_radio_kind = RADIO_NONE;
     g_freq_mhz = 433.2f;
@@ -254,6 +429,38 @@ static void update_status_led(bool killed) {
         // Slow 1Hz blink = SX1278 TX active, waiting for RPi ACK
         digitalWrite(PIN_LED, ((now / 500UL) % 2UL) ? HIGH : LOW);
     }
+}
+
+static int16_t sx1278_tx_packet(SX1278 * r, const uint8_t * data, size_t len) {
+    int16_t st = r->startTransmit(const_cast<uint8_t *>(data), len);
+    if (st != RADIOLIB_ERR_NONE) {
+        return st;
+    }
+    const unsigned long t0 = millis();
+    while ((millis() - t0) < 160) {
+        if ((r->getIRQFlags() & 0x08) != 0) {
+            r->finishTransmit();
+            return RADIOLIB_ERR_NONE;
+        }
+        delay(1);
+    }
+    r->finishTransmit();
+    return RADIOLIB_ERR_TX_TIMEOUT;
+}
+
+static int16_t sx1278_rx_packet(SX1278 * r, uint8_t * buf, size_t len, uint32_t timeout_ms) {
+    int16_t st = r->startReceive();
+    if (st != RADIOLIB_ERR_NONE) {
+        return st;
+    }
+    const unsigned long t0 = millis();
+    while ((millis() - t0) < timeout_ms) {
+        if ((r->getIRQFlags() & 0x40) != 0) {
+            return r->readData(buf, len);
+        }
+        delay(1);
+    }
+    return RADIOLIB_ERR_RX_TIMEOUT;
 }
 
 static void transmit_and_poll_ack(uint8_t cmd) {
@@ -285,10 +492,10 @@ static void transmit_and_poll_ack(uint8_t cmd) {
             }
         }
     } else if (g_radio_kind == RADIO_SX1278_433 && g_sx1278 != nullptr) {
-        int16_t tx_st = g_sx1278->transmit(cipher, sizeof(cipher));
+        int16_t tx_st = sx1278_tx_packet(g_sx1278, cipher, sizeof(cipher));
         g_consecutive_tx_errs = (tx_st == RADIOLIB_ERR_NONE) ? 0 : (g_consecutive_tx_errs + 1);
         uint8_t rx_buf[16]{};
-        if (g_sx1278->receive(rx_buf, sizeof(rx_buf), 45) == RADIOLIB_ERR_NONE) {
+        if (sx1278_rx_packet(g_sx1278, rx_buf, sizeof(rx_buf), 120) == RADIOLIB_ERR_NONE) {
             KillFrame ack{};
             aes_decrypt(rx_buf, ack);
             if (ack.ack_flag == 0xAA && ack.boot_epoch == g_boot_epoch && ack.seq_nonce == pkt.seq_nonce) {
@@ -363,7 +570,9 @@ void setup() {
     prefs.putUInt("epoch", g_boot_epoch);
     prefs.end();
 
-    SPI.begin(PIN_SCK, PIN_MISO, PIN_MOSI, PIN_CS);
+    SPI.begin(PIN_SCK, PIN_MISO, PIN_MOSI, -1);
+    pinMode(PIN_CS, OUTPUT);
+    digitalWrite(PIN_CS, HIGH);
     probe_lora_hardware();
     g_last_rf_probe_ms = millis();
     // Toggle polarity: 0 (LOW) = connected/safe (ARMED_OK), 1 (HIGH) = KILL (TRIGGERED)

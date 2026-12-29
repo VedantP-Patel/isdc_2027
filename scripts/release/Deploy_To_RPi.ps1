@@ -12,6 +12,8 @@ param(
     [string]$User = "pi",
     [string]$Repo = "VedantP-Patel/isdc_2027",
     [string]$TarballPath = "",
+    [switch]$LocalSync,
+    [string]$RepoRoot = "",
     [switch]$UsbGadget
 )
 
@@ -31,6 +33,7 @@ function Resolve-RpiHost {
     $candidates.Add("raspberrypi.local")
     $candidates.Add("rpi5.local")
     $candidates.Add("10.55.0.1")
+    $candidates.Add("10.64.150.97")
     $candidates.Add("10.93.15.97")
     foreach ($c in $candidates | Select-Object -Unique) {
         try {
@@ -51,7 +54,25 @@ Write-Host "[RPi] Target host: $User@$targetIp" -ForegroundColor Cyan
 
 $localPkg = $TarballPath
 $cleanupTmp = $false
-if (-not $localPkg) {
+if ($LocalSync) {
+    $srcRoot = if ($RepoRoot) { $RepoRoot } else { Split-Path -Parent (Split-Path -Parent $PSScriptRoot) }
+    $stageDir = Join-Path $env:TEMP "isdc_rpi_local_stage"
+    if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
+    New-Item -ItemType Directory -Path "$stageDir\scripts", "$stageDir\configs\ardupilot_scripts" -Force | Out-Null
+    Copy-Item "$srcRoot\VERSION", "$srcRoot\requirements-rpi.txt" "$stageDir\" -Force
+    Copy-Item "$srcRoot\scripts\release\setup_companion.sh" "$stageDir\setup_companion.sh" -Force
+    foreach ($f in @("isdc_companion_entry.sh", "rpi5_cam_stream.py", "isdc_lora_kill.py", "rpi_camera_backend.py", "install_rpi5_autostart.sh")) {
+        Copy-Item "$srcRoot\scripts\$f" "$stageDir\scripts\$f" -Force
+    }
+    Copy-Item "$srcRoot\configs\ardupilot_6c_mini.param" "$stageDir\configs\" -Force
+    if (Test-Path "$srcRoot\configs\ardupilot_scripts\rpi_atmo_bridge.lua") {
+        Copy-Item "$srcRoot\configs\ardupilot_scripts\rpi_atmo_bridge.lua" "$stageDir\configs\ardupilot_scripts\" -Force
+    }
+    $localPkg = Join-Path $env:TEMP "isdc-rpi-minimal.tar.gz"
+    tar -C $stageDir -czf $localPkg .
+    Remove-Item $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+    $cleanupTmp = $true
+} elseif (-not $localPkg) {
     $headers = @{ "User-Agent" = "ISDC-2027-RPi-Deployer" }
     $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers $headers
     $asset = $rel.assets | Where-Object { $_.name -like "*rpi-companion.tar.gz" } | Select-Object -First 1
@@ -75,7 +96,7 @@ rm -rf /tmp/isdc_stage/*
 tar -xzf $remotePkg -C /tmp/isdc_stage
 SRC=`$(find /tmp/isdc_stage -mindepth 1 -maxdepth 1 -type d | head -n 1)
 [ -n "`$SRC" ] || SRC=/tmp/isdc_stage
-tar -C "`$SRC" --exclude='evidence_out' --exclude='.venv' --exclude='ros2_ws/build' --exclude='ros2_ws/install' --exclude='ros2_ws/log' -cf - . | tar -C ~/isdc_2027 -xf -
+tar -C "`$SRC" --exclude='evidence_out' --exclude='.venv' --exclude='ros2_ws' --exclude='docs' --exclude='gcs' --exclude='firmware' --exclude='wheels' --exclude='CHANGELOG.md' --exclude='README.md' --exclude='Makefile' --exclude='requirements.txt' --exclude='flash_esp32.sh' --exclude='check_for_updates.sh' --exclude='deploy_to_rpi.sh' --exclude='test_sx1278.py' --exclude='__pycache__' --exclude='*.pyc' -cf - . | tar -C ~/isdc_2027 -xf -
 rm -rf /tmp/isdc_stage $remotePkg
 cd ~/isdc_2027 && chmod +x *.sh scripts/*.sh && ./setup_companion.sh$gadgetFlag
 "@
