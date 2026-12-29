@@ -639,39 +639,63 @@ fn select_cam_feeds(
     front_frame: Option<Arc<LiveFrame>>,
     nadir_frame: Option<Arc<LiveFrame>>,
 ) -> (String, Option<Arc<LiveFrame>>, String, Option<Arc<LiveFrame>>) {
-    let vrx_lbl = vrx_name
-        .map(|n| format!("USB VRX ({n})"))
-        .unwrap_or_else(|| "USB VRX".to_string());
+    let vrx_lbl = vrx_name.map(|n| format!("USB VRX ({n})")).unwrap_or_else(|| "USB VRX".to_string());
     let (primary, secondary) = match source_mode {
         VideoSourceMode::AutoVrxPrimary => match (vrx_frame, front_frame, nadir_frame) {
             (Some(vf), Some(ff), _) => ((vrx_lbl, Some(vf)), ("RPi CAM (:5600)".to_string(), Some(ff))),
             (Some(vf), None, Some(nf)) => ((vrx_lbl, Some(vf)), ("NADIR CAM (:5601)".to_string(), Some(nf))),
             (Some(vf), None, None) => ((vrx_lbl, Some(vf)), ("RPi OFFLINE".to_string(), None)),
-            (None, Some(ff), Some(nf)) => (("RPi FPV (:5600)".to_string(), Some(ff)), ("NADIR CAM (:5601)".to_string(), Some(nf))),
-            (None, Some(ff), None) => (("RPi FPV (:5600)".to_string(), Some(ff)), ("VRX / CAM 2 OFFLINE".to_string(), None)),
-            (None, None, Some(nf)) => (("NADIR CAM (:5601)".to_string(), Some(nf)), ("FRONT OFFLINE".to_string(), None)),
-            (None, None, None) => (("CAM 1 OFFLINE (VRX/:5600)".to_string(), None), ("CAM 2 OFFLINE".to_string(), None)),
+            (None, Some(ff), Some(nf)) => {
+                (("RPi FPV (:5600)".to_string(), Some(ff)), ("NADIR CAM (:5601)".to_string(), Some(nf)))
+            }
+            (None, Some(ff), None) => {
+                (("RPi FPV (:5600)".to_string(), Some(ff)), ("VRX / CAM 2 OFFLINE".to_string(), None))
+            }
+            (None, None, Some(nf)) => {
+                (("NADIR CAM (:5601)".to_string(), Some(nf)), ("FRONT OFFLINE".to_string(), None))
+            }
+            (None, None, None) => {
+                (("CAM 1 OFFLINE (VRX/:5600)".to_string(), None), ("CAM 2 OFFLINE".to_string(), None))
+            }
         },
         VideoSourceMode::AutoRpiPrimary => match (front_frame, vrx_frame, nadir_frame) {
-            (Some(ff), _, Some(nf)) => (("RPi FPV (:5600)".to_string(), Some(ff)), ("NADIR CAM (:5601)".to_string(), Some(nf))),
+            (Some(ff), _, Some(nf)) => {
+                (("RPi FPV (:5600)".to_string(), Some(ff)), ("NADIR CAM (:5601)".to_string(), Some(nf)))
+            }
             (Some(ff), Some(vf), None) => (("RPi FPV (:5600)".to_string(), Some(ff)), (vrx_lbl, Some(vf))),
-            (Some(ff), None, None) => (("RPi FPV (:5600)".to_string(), Some(ff)), ("CAM 2 OFFLINE".to_string(), None)),
+            (Some(ff), None, None) => {
+                (("RPi FPV (:5600)".to_string(), Some(ff)), ("CAM 2 OFFLINE".to_string(), None))
+            }
             (None, Some(vf), Some(nf)) => ((vrx_lbl, Some(vf)), ("NADIR CAM (:5601)".to_string(), Some(nf))),
             (None, Some(vf), None) => ((vrx_lbl, Some(vf)), ("RPi OFFLINE".to_string(), None)),
-            (None, None, Some(nf)) => (("NADIR CAM (:5601)".to_string(), Some(nf)), ("FRONT OFFLINE".to_string(), None)),
-            (None, None, None) => (("CAM 1 OFFLINE (:5600/VRX)".to_string(), None), ("CAM 2 OFFLINE".to_string(), None)),
+            (None, None, Some(nf)) => {
+                (("NADIR CAM (:5601)".to_string(), Some(nf)), ("FRONT OFFLINE".to_string(), None))
+            }
+            (None, None, None) => {
+                (("CAM 1 OFFLINE (:5600/VRX)".to_string(), None), ("CAM 2 OFFLINE".to_string(), None))
+            }
         },
         VideoSourceMode::UsbVrxOnly => match (vrx_frame, nadir_frame) {
             (Some(vf), Some(nf)) => ((vrx_lbl, Some(vf)), ("NADIR CAM (:5601)".to_string(), Some(nf))),
             (Some(vf), None) => ((vrx_lbl, Some(vf)), ("CAM 2 OFFLINE".to_string(), None)),
-            (None, Some(nf)) => (("USB VRX OFFLINE".to_string(), None), ("NADIR CAM (:5601)".to_string(), Some(nf))),
+            (None, Some(nf)) => {
+                (("USB VRX OFFLINE".to_string(), None), ("NADIR CAM (:5601)".to_string(), Some(nf)))
+            }
             (None, None) => (("USB VRX OFFLINE".to_string(), None), ("CAM 2 OFFLINE".to_string(), None)),
         },
         VideoSourceMode::RpiUdpOnly => match (front_frame, nadir_frame) {
-            (Some(ff), Some(nf)) => (("RPi FPV (:5600)".to_string(), Some(ff)), ("NADIR CAM (:5601)".to_string(), Some(nf))),
-            (Some(ff), None) => (("RPi FPV (:5600)".to_string(), Some(ff)), ("NADIR OFFLINE".to_string(), None)),
-            (None, Some(nf)) => (("NADIR CAM (:5601)".to_string(), Some(nf)), ("FRONT OFFLINE".to_string(), None)),
-            (None, None) => (("FRONT OFFLINE (:5600)".to_string(), None), ("NADIR OFFLINE (:5601)".to_string(), None)),
+            (Some(ff), Some(nf)) => {
+                (("RPi FPV (:5600)".to_string(), Some(ff)), ("NADIR CAM (:5601)".to_string(), Some(nf)))
+            }
+            (Some(ff), None) => {
+                (("RPi FPV (:5600)".to_string(), Some(ff)), ("NADIR OFFLINE".to_string(), None))
+            }
+            (None, Some(nf)) => {
+                (("NADIR CAM (:5601)".to_string(), Some(nf)), ("FRONT OFFLINE".to_string(), None))
+            }
+            (None, None) => {
+                (("FRONT OFFLINE (:5600)".to_string(), None), ("NADIR OFFLINE (:5601)".to_string(), None))
+            }
         },
     };
     if swapped && secondary.1.is_some() {
@@ -1167,8 +1191,7 @@ pub fn run_gui_app(cli: Cli, native_options: eframe::NativeOptions) -> eframe::R
                         );
                     }
                 }
-                if !matches!(mav_udp.link_mode, LinkMode::Tcp { .. })
-                {
+                if !matches!(mav_udp.link_mode, LinkMode::Tcp { .. }) {
                     let peer_ip = edge_front
                         .last_peer
                         .lock()

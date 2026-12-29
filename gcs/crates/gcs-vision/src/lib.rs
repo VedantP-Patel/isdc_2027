@@ -128,20 +128,11 @@ mod tests {
         let f = LiveFrame {
             width: 2,
             height: 2,
-            rgba: vec![
-                1, 0, 0, 255, 2, 0, 0, 255,
-                3, 0, 0, 255, 4, 0, 0, 255,
-            ],
+            rgba: vec![1, 0, 0, 255, 2, 0, 0, 255, 3, 0, 0, 255, 4, 0, 0, 255],
             seq: 9,
         };
         let r = rotate_live_frame_180(&f);
-        assert_eq!(
-            r.rgba,
-            vec![
-                4, 0, 0, 255, 3, 0, 0, 255,
-                2, 0, 0, 255, 1, 0, 0, 255,
-            ]
-        );
+        assert_eq!(r.rgba, vec![4, 0, 0, 255, 3, 0, 0, 255, 2, 0, 0, 255, 1, 0, 0, 255,]);
         assert_eq!(r.seq, 9);
     }
 }

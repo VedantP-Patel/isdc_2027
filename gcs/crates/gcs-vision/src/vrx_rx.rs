@@ -55,7 +55,8 @@ pub fn select_vrx_dshow_device(devices: &[String]) -> Option<String> {
         if l.contains("usb2.0 pc camera") || l.contains("usb 2.0 pc camera") {
             s += 80;
         }
-        if l.contains("av to usb") || l.contains("easycap") || l.contains("uvc") || l.contains("macrosilicon") {
+        if l.contains("av to usb") || l.contains("easycap") || l.contains("uvc") || l.contains("macrosilicon")
+        {
             s += 70;
         }
         if l.contains("usb") || l.contains("capture") || l.contains("video") {
@@ -68,7 +69,11 @@ pub fn select_vrx_dshow_device(devices: &[String]) -> Option<String> {
         .iter()
         .filter_map(|d| {
             let sc = score_of(d);
-            if sc > 0 { Some((sc, d)) } else { None }
+            if sc > 0 {
+                Some((sc, d))
+            } else {
+                None
+            }
         })
         .max_by_key(|(sc, _)| *sc)
         .map(|(_, d)| d.clone())
@@ -105,13 +110,8 @@ impl UsbVrxLink {
     }
 
     pub fn fresh_frame(&self, max_age: Duration) -> Option<Arc<LiveFrame>> {
-        let fresh = self
-            .last_rx_at
-            .lock()
-            .ok()
-            .and_then(|g| *g)
-            .map(|t| t.elapsed() <= max_age)
-            .unwrap_or(false);
+        let fresh =
+            self.last_rx_at.lock().ok().and_then(|g| *g).map(|t| t.elapsed() <= max_age).unwrap_or(false);
         if !fresh {
             return None;
         }
@@ -250,13 +250,19 @@ fn vrx_worker_loop(
                         }
                         if let Some(jpg) = newest_jpg {
                             let repaired = ensure_jpeg_dht(&jpg);
-                            if let Ok(img) = image::load_from_memory_with_format(repaired.as_ref(), ImageFormat::Jpeg)
+                            if let Ok(img) =
+                                image::load_from_memory_with_format(repaired.as_ref(), ImageFormat::Jpeg)
                             {
                                 let rgba_img = img.to_rgba8();
                                 let (w, h) = rgba_img.dimensions();
                                 seq += 1;
                                 frames_rx.fetch_add(1, Ordering::Relaxed);
-                                let frame = Arc::new(LiveFrame { width: w, height: h, rgba: rgba_img.into_raw(), seq });
+                                let frame = Arc::new(LiveFrame {
+                                    width: w,
+                                    height: h,
+                                    rgba: rgba_img.into_raw(),
+                                    seq,
+                                });
                                 if let Ok(mut g) = latest_frame.lock() {
                                     *g = Some(frame);
                                 }

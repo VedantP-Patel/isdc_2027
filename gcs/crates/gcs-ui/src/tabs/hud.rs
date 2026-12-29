@@ -1150,7 +1150,10 @@ impl GcsApp {
                 .enumerate()
                 {
                     let vr = egui::Rect::from_min_size(
-                        egui::pos2(vid_ctrl_bar.left() + 4.0 + v_idx as f32 * vw + 2.0, vid_ctrl_bar.top() + 3.0),
+                        egui::pos2(
+                            vid_ctrl_bar.left() + 4.0 + v_idx as f32 * vw + 2.0,
+                            vid_ctrl_bar.top() + 3.0,
+                        ),
                         egui::vec2(vw - 4.0, vid_ctrl_bar.height() - 6.0),
                     );
                     let vresp = ui
@@ -1180,7 +1183,9 @@ impl GcsApp {
                             1 => self.cam1_rot180 = !self.cam1_rot180,
                             _ => {
                                 self.video_source_mode = self.video_source_mode.next();
-                                let _ = self.bench_tx.send(BenchCommand::SetVideoSourceMode(self.video_source_mode));
+                                let _ = self
+                                    .bench_tx
+                                    .send(BenchCommand::SetVideoSourceMode(self.video_source_mode));
                             }
                         }
                     }
@@ -1644,7 +1649,12 @@ impl GcsApp {
 
                     for b in &snap.detections.boxes {
                         let (bn0, bn1, bn2, bn3) = if self.cam1_rot180 {
-                            (1.0 - b.bbox_norm[2], 1.0 - b.bbox_norm[3], 1.0 - b.bbox_norm[0], 1.0 - b.bbox_norm[1])
+                            (
+                                1.0 - b.bbox_norm[2],
+                                1.0 - b.bbox_norm[3],
+                                1.0 - b.bbox_norm[0],
+                                1.0 - b.bbox_norm[1],
+                            )
                         } else {
                             (b.bbox_norm[0], b.bbox_norm[1], b.bbox_norm[2], b.bbox_norm[3])
                         };

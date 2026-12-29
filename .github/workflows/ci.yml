@@ -16,7 +16,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install Test Dependencies
-        run: python3 -m pip install pytest pyyaml pyserial
+        run: python3 -m pip install pytest pyyaml pyserial numpy opencv-python-headless
       - name: Run RPi Companion & Exporter Tests
         run: python3 -m pytest tests/test_rpi_camera_backend.py gcs/exporter/test_exporter.py -v
 

@@ -936,7 +936,8 @@ impl eframe::App for GcsApp {
             let ts_ms = self.start_time.elapsed().as_millis() as u64;
             let cam1 = if self.capture_cam_target.include_cam1() {
                 snap.cam1_frame.as_ref().map(|f| {
-                    let out = if self.cam1_rot180 { Arc::new(rotate_live_frame_180(f)) } else { Arc::clone(f) };
+                    let out =
+                        if self.cam1_rot180 { Arc::new(rotate_live_frame_180(f)) } else { Arc::clone(f) };
                     (snap.cam1_label.clone(), out)
                 })
             } else {
@@ -944,7 +945,8 @@ impl eframe::App for GcsApp {
             };
             let cam2 = if self.capture_cam_target.include_cam2() {
                 snap.cam2_frame.as_ref().map(|f| {
-                    let out = if self.cam2_rot180 { Arc::new(rotate_live_frame_180(f)) } else { Arc::clone(f) };
+                    let out =
+                        if self.cam2_rot180 { Arc::new(rotate_live_frame_180(f)) } else { Arc::clone(f) };
                     (snap.cam2_label.clone(), out)
                 })
             } else {
@@ -972,7 +974,8 @@ impl eframe::App for GcsApp {
                 self.last_srt_sec = u64::MAX;
                 self.last_rec_cam1_seq = 0;
                 self.last_rec_cam2_seq = 0;
-                let rec_path = PathBuf::from(&self.output_dir).join("Subtitles").join("Flight_Bookmarks.jsonl");
+                let rec_path =
+                    PathBuf::from(&self.output_dir).join("Subtitles").join("Flight_Bookmarks.jsonl");
                 if let Some(par) = rec_path.parent() {
                     let _ = std::fs::create_dir_all(par);
                 }
@@ -1006,7 +1009,11 @@ impl eframe::App for GcsApp {
                     if let Some(ref f1) = snap.cam1_frame {
                         if f1.seq != self.last_rec_cam1_seq {
                             self.last_rec_cam1_seq = f1.seq;
-                            let out = if self.cam1_rot180 { Arc::new(rotate_live_frame_180(f1)) } else { Arc::clone(f1) };
+                            let out = if self.cam1_rot180 {
+                                Arc::new(rotate_live_frame_180(f1))
+                            } else {
+                                Arc::clone(f1)
+                            };
                             self.media_recorder.push_video_frame(0, out);
                         }
                     }
@@ -1015,7 +1022,11 @@ impl eframe::App for GcsApp {
                     if let Some(ref f2) = snap.cam2_frame {
                         if f2.seq != self.last_rec_cam2_seq {
                             self.last_rec_cam2_seq = f2.seq;
-                            let out = if self.cam2_rot180 { Arc::new(rotate_live_frame_180(f2)) } else { Arc::clone(f2) };
+                            let out = if self.cam2_rot180 {
+                                Arc::new(rotate_live_frame_180(f2))
+                            } else {
+                                Arc::clone(f2)
+                            };
                             self.media_recorder.push_video_frame(1, out);
                         }
                     }
@@ -1025,7 +1036,8 @@ impl eframe::App for GcsApp {
                 let sec = rs.elapsed().as_secs();
                 if sec != self.last_srt_sec {
                     self.last_srt_sec = sec;
-                    let srt_path = PathBuf::from(&self.output_dir).join("Subtitles").join("Flight_Telemetry.srt");
+                    let srt_path =
+                        PathBuf::from(&self.output_dir).join("Subtitles").join("Flight_Telemetry.srt");
                     if let Some(par) = srt_path.parent() {
                         let _ = std::fs::create_dir_all(par);
                     }

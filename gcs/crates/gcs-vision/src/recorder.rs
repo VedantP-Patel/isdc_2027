@@ -1295,7 +1295,8 @@ mod tests {
 
         let csv_path = logger.current_csv_path.clone().unwrap();
         let body = std::fs::read_to_string(&csv_path).unwrap();
-        assert!(body.contains("ist_time,elapsed_s,flight_mode,armed,agl_m,agl_ft,temp_c,pressure_hpa,humidity_pct"));
+        assert!(body
+            .contains("ist_time,elapsed_s,flight_mode,armed,agl_m,agl_ft,temp_c,pressure_hpa,humidity_pct"));
         assert!(body.contains(",0.0,GUIDED,ARMED,"));
         assert!(body.contains("26.50,912.40,48.2"));
         assert!(body.contains("BME280_0x60,"));

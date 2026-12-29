@@ -370,13 +370,8 @@ impl EdgeRpiLink {
     }
 
     pub fn fresh_frame(&self, max_age: std::time::Duration) -> Option<Arc<LiveFrame>> {
-        let fresh = self
-            .last_rx_at
-            .lock()
-            .ok()
-            .and_then(|g| *g)
-            .map(|t| t.elapsed() <= max_age)
-            .unwrap_or(false);
+        let fresh =
+            self.last_rx_at.lock().ok().and_then(|g| *g).map(|t| t.elapsed() <= max_age).unwrap_or(false);
         if !fresh {
             return None;
         }

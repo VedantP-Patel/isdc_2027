@@ -2132,7 +2132,8 @@ impl MavlinkUdpReader {
                             self.active_link_label = format!("RPi UDP :{} (Failover)", self.udp_bind_port);
                             self.link_error = None;
                         } else {
-                            self.link_error = Some("Telemetry silent >4s — re-scanning USB/UDP...".to_string());
+                            self.link_error =
+                                Some("Telemetry silent >4s — re-scanning USB/UDP...".to_string());
                         }
                     }
                     return;
@@ -2255,8 +2256,7 @@ impl MavlinkUdpReader {
         };
         let serial_fresh =
             self.last_stream_rx_at.map(|t| t.elapsed() < Duration::from_secs(3)).unwrap_or(false);
-        let udp_fresh =
-            self.last_udp_rx_at.map(|t| t.elapsed() < Duration::from_secs(3)).unwrap_or(false);
+        let udp_fresh = self.last_udp_rx_at.map(|t| t.elapsed() < Duration::from_secs(3)).unwrap_or(false);
         match self.reply_path {
             ActiveReplyPath::Serial => {
                 if serial_fresh {
@@ -2295,7 +2295,9 @@ impl MavlinkUdpReader {
                     let _ = sp.write_all(&out);
                 } else if let Some(ref mut tcp) = self.tcp_stream {
                     let _ = tcp.write_all(&out);
-                } else if let (Some(ref sock), Some(peer)) = (&self.socket, self.last_peer.or(self.remote_udp_target)) {
+                } else if let (Some(ref sock), Some(peer)) =
+                    (&self.socket, self.last_peer.or(self.remote_udp_target))
+                {
                     let _ = sock.send_to(&out, peer);
                 }
             }
