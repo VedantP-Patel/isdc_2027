@@ -2,7 +2,11 @@
 # Headless RPi 5 companion entrypoint executed by systemd (isdc-companion.service).
 set -euo pipefail
 
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+if [ -f "$SCRIPT_DIR/VERSION" ] || [ ! -d "$REPO_DIR/.venv" ]; then
+  REPO_DIR="$SCRIPT_DIR"
+fi
 export ISDC_REPO_DIR="$REPO_DIR"
 ENV_FILE="/etc/isdc/companion.env"
 if [ -f "$ENV_FILE" ]; then
@@ -35,7 +39,7 @@ for cand in "$REPO_DIR/.venv/bin/python3" "${HOME:-/home/pi}/.isdc_venv/bin/pyth
 done
 
 echo "[ISDC-COMPANION] Starting RPi 5 camera + kill + telemetry streamer ($PY_BIN, role=$SINGLE_CAMERA_ROLE ${CAM_W}x${CAM_H}@${CAM_FPS}fps)"
-exec "$PY_BIN" "$REPO_DIR/scripts/rpi5_cam_stream.py" \
+exec "$PY_BIN" "$SCRIPT_DIR/rpi5_cam_stream.py" \
   --role "$SINGLE_CAMERA_ROLE" \
   --width "$CAM_W" \
   --height "$CAM_H" \

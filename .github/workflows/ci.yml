@@ -30,8 +30,8 @@ jobs:
           components: rustfmt
       - name: Check Version Sync & Shell Scripts
         run: |
-          python3 scripts/bump_version.py --check
-          bash -n scripts/*.sh scripts/release/*.sh
+          python3 tools/bump_version.py --check
+          bash -n rpi_companion/*.sh tools/release/*.sh
 
       - name: Install Linux Serial Dev Libraries
         run: |
@@ -63,9 +63,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist/scripts | Out-Null
           Copy-Item gcs/target/release/isdc-gcs.exe dist/
           Copy-Item VERSION, CHANGELOG.md, requirements.txt dist/
-          Copy-Item scripts/release/Launch_ISDC_2027_GCS.bat, scripts/release/Launch_ISDC_2027_GCS_SafeMode_OpenGL.bat, scripts/release/Setup_Windows_GCS_Prereqs.ps1, scripts/release/Install_Optional_Python_Tools.bat, scripts/release/Check_For_Updates.ps1 dist/
-          Copy-Item scripts/RPi5_Desktop.bat, scripts/connect_rpi5_display.ps1, scripts/setup_rpi5_display.sh dist/scripts/
-          Copy-Item -Recurse configs/* dist/configs/
+          Copy-Item tools/release/Launch_ISDC_2027_GCS.bat, tools/release/Launch_ISDC_2027_GCS_SafeMode_OpenGL.bat, tools/release/Setup_Windows_GCS_Prereqs.ps1, tools/release/Install_Optional_Python_Tools.bat, tools/release/Check_For_Updates.ps1 dist/
+          Copy-Item tools/rpi_desktop/RPi5_Desktop.bat, tools/rpi_desktop/connect_rpi5_display.ps1, tools/rpi_desktop/setup_rpi5_display.sh dist/scripts/
+          Copy-Item -Recurse pixhawk/* dist/configs/
       - uses: actions/upload-artifact@v4
         with:
           name: isdc-gcs-windows-x64

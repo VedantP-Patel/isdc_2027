@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# When located inside <root>/scripts/release/, move to repo root cleanly
-if [ ! -f "$HERE/scripts/install_rpi5_autostart.sh" ] && [ -f "$HERE/../install_rpi5_autostart.sh" ]; then
-    HERE="$(cd "$HERE/../.." && pwd)"
+ROOT="$HERE"
+if [ -f "$HERE/install_autostart.sh" ] && { [ -d "$HERE/../.git" ] || [ -d "$HERE/../tools" ]; }; then
+    ROOT="$(cd "$HERE/.." && pwd)"
 fi
 
 USB_GADGET=0
@@ -37,13 +37,14 @@ if command -v apt-get >/dev/null 2>&1; then
 fi
 
 # Create repo-local venv (--system-site-packages inherits apt opencv/numpy/lgpio/picamera2)
-VENV_DIR="$HERE/.venv"
+VENV_DIR="$ROOT/.venv"
 if [ ! -x "$VENV_DIR/bin/python3" ]; then
     python3 -m venv --system-site-packages "$VENV_DIR"
 fi
 
 REQ_FILE="$HERE/requirements-rpi.txt"
-[ -f "$REQ_FILE" ] || REQ_FILE="$HERE/requirements.txt"
+[ -f "$REQ_FILE" ] || REQ_FILE="$ROOT/requirements-rpi.txt"
+[ -f "$REQ_FILE" ] || REQ_FILE="$ROOT/requirements.txt"
 
 if [ -d "$HERE/wheels" ]; then
     echo "[INFO] Installing companion Python packages from offline wheels..."
@@ -54,37 +55,24 @@ else
     "$VENV_DIR/bin/pip" install -r "$REQ_FILE" || true
 fi
 
-# Build headless ROS 2 packages cleanly if ROS 2 & colcon are installed
-if [ "$NO_ROS_BUILD" -eq 0 ] && [ -d "$HERE/ros2_ws/src/mars_autonomy" ] && command -v colcon >/dev/null 2>&1; then
-    ROS_SETUP=""
-    for f in /opt/ros/*/setup.bash; do
-        [ -f "$f" ] && ROS_SETUP="$f" && break
-    done
-    if [ -n "$ROS_SETUP" ]; then
-        echo "[INFO] Building ROS 2 Pi packages ($ROS_SETUP)..."
-        set +u
-        # shellcheck source=/dev/null
-        source "$ROS_SETUP"
-        set -u
-        (cd "$HERE/ros2_ws" && colcon build --packages-select drone_interfaces mars_autonomy) || \
-            echo "[WARN] ROS 2 build skipped/incomplete; standalone_cam mode remains active."
-    fi
-fi
-
-if [ "$USB_GADGET" -eq 1 ] && [ -f "$HERE/scripts/setup_rpi5_display.sh" ]; then
+DISPLAY_SETUP="$ROOT/tools/rpi_desktop/setup_rpi5_display.sh"
+[ -f "$DISPLAY_SETUP" ] || DISPLAY_SETUP="$HERE/setup_rpi5_display.sh"
+if [ "$USB_GADGET" -eq 1 ] && [ -f "$DISPLAY_SETUP" ]; then
     echo "[INFO] Enabling plug-and-play USB-C OTG NCM gadget (10.55.0.1)..."
-    bash "$HERE/scripts/setup_rpi5_display.sh" --usb-gadget || true
+    bash "$DISPLAY_SETUP" --usb-gadget || true
 fi
 
-if [ -f "$HERE/scripts/install_rpi5_autostart.sh" ]; then
-    echo "[INFO] Installing systemd services via install_rpi5_autostart.sh..."
-    bash "$HERE/scripts/install_rpi5_autostart.sh"
+AUTOSTART_SCRIPT="$HERE/install_autostart.sh"
+[ -f "$AUTOSTART_SCRIPT" ] || AUTOSTART_SCRIPT="$ROOT/rpi_companion/install_autostart.sh"
+if [ -f "$AUTOSTART_SCRIPT" ]; then
+    echo "[INFO] Installing systemd services via install_autostart.sh..."
+    bash "$AUTOSTART_SCRIPT"
 else
-    echo "[WARN] install_rpi5_autostart.sh not found in $HERE/scripts"
+    echo "[WARN] install_autostart.sh not found in $HERE"
 fi
 
 # Register lightweight Debian 13 desktop defaults for CSV, logs, photos, and videos
-mkdir -p "$HOME/.config" "$HERE/evidence_out/photos" "$HERE/evidence_out/videos"
+mkdir -p "$HOME/.config" "$ROOT/evidence_out/Telemetry" "$ROOT/evidence_out/Photos" "$ROOT/evidence_out/Videos"
 if command -v xdg-mime >/dev/null 2>&1; then
     [ -f /usr/share/applications/gnumeric.desktop ] && xdg-mime default gnumeric.desktop text/csv application/csv text/comma-separated-values || true
     [ -f /usr/share/applications/mousepad.desktop ] && xdg-mime default mousepad.desktop text/plain || true

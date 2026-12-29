@@ -139,7 +139,9 @@ EOF
 sudo systemctl restart systemd-journald >/dev/null 2>&1 || true
 
 echo "[5/5] Installing and starting isdc-companion.service..."
-chmod +x "$REPO_DIR/scripts/isdc_companion_entry.sh" "$REPO_DIR/scripts/rpi5_cam_stream.py"
+chmod +x "$REPO_DIR/isdc_companion_entry.sh" "$REPO_DIR/rpi5_cam_stream.py" 2>/dev/null || chmod +x "$REPO_DIR/rpi_companion/isdc_companion_entry.sh" "$REPO_DIR/rpi_companion/rpi5_cam_stream.py"
+ENTRY_SCRIPT="$REPO_DIR/isdc_companion_entry.sh"
+[ -f "$REPO_DIR/rpi_companion/isdc_companion_entry.sh" ] && ENTRY_SCRIPT="$REPO_DIR/rpi_companion/isdc_companion_entry.sh"
 sudo tee /etc/systemd/system/isdc-companion.service >/dev/null <<EOF
 [Unit]
 Description=ISDC 2027 Raspberry Pi 5 Companion Stack & Camera Streamer
@@ -150,7 +152,7 @@ Wants=avahi-daemon.service
 Type=simple
 User=$PI_USER
 WorkingDirectory=$REPO_DIR
-ExecStart=/usr/bin/env bash $REPO_DIR/scripts/isdc_companion_entry.sh
+ExecStart=/usr/bin/env bash $ENTRY_SCRIPT
 Restart=always
 RestartSec=3
 KillSignal=SIGTERM

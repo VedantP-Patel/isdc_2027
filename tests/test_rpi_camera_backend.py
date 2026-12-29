@@ -6,7 +6,7 @@ import sys
 import unittest
 
 _REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-sys.path.insert(0, os.path.join(_REPO, "scripts"))
+sys.path.insert(0, os.path.join(_REPO, "rpi_companion"))
 
 from rpi_camera_backend import (  # noqa: E402
     CameraDescriptor,

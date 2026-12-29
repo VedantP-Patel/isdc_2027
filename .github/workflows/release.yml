@@ -22,7 +22,7 @@ jobs:
       - name: Check Semantic Version Synchronization
         id: ver
         run: |
-          python3 scripts/bump_version.py --check
+          python3 tools/bump_version.py --check
           VER="$(tr -d ' \t\r\n' < VERSION)"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "tag=v$VER" >> "$GITHUB_OUTPUT"
@@ -51,45 +51,28 @@ jobs:
           cargo test --workspace
 
       - name: Check Shell Scripts Syntax
-        run: bash -n scripts/*.sh scripts/release/*.sh
+        run: bash -n rpi_companion/*.sh tools/release/*.sh tools/rpi_desktop/*.sh
 
-  verify-ros2:
-    name: Verify ROS 2 & Python Suite
+  verify-python:
+    name: Verify Python Suite
     runs-on: ubuntu-24.04
-    container:
-      image: ros:jazzy-ros-base
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install ROS 2 & Python Test Dependencies
+      - name: Install Python Test Dependencies
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            build-essential cmake \
-            python3-colcon-common-extensions python3-pytest python3-yaml python3-opencv \
-            ros-jazzy-cv-bridge ros-jazzy-rclcpp-components \
-            ros-jazzy-geometry-msgs ros-jazzy-nav-msgs ros-jazzy-sensor-msgs
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3-pytest python3-yaml python3-opencv
           rm -rf /var/lib/apt/lists/*
-
-      - name: Build & Test ROS 2 Packages
-        shell: bash
-        run: |
-          . /opt/ros/jazzy/setup.bash
-          cd ros2_ws
-          colcon build --packages-select drone_interfaces mars_autonomy
-          colcon test --packages-select mars_autonomy
-          colcon test-result --all --verbose
 
       - name: Run Python Unit Tests
         run: |
-          python3 -m pytest gcs/exporter/test_exporter.py -v
-          python3 -m pytest ros2_ws/src/mars_autonomy/test/test_rpi_camera_backend.py -v
-          python3 ros2_ws/src/sim_testbed/scripts/generate_mars_world.py \
-            --seed 42 --out-sdf /tmp/release_world.sdf --out-yaml /tmp/release_world.yaml
+          python3 -m pytest tests/test_rpi_camera_backend.py gcs/exporter/test_exporter.py -v
 
   build-windows-gcs:
     name: Build Windows x64 GCS (Static CRT)
-    needs: [verify-gcs, verify-ros2]
+    needs: [verify-gcs, verify-python]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -108,18 +91,18 @@ jobs:
         run: |
           $tag = "${{ needs.verify-gcs.outputs.tag }}"
           $root = "dist/isdc-2027-$tag-gcs-windows-x64"
-          New-Item -ItemType Directory -Force -Path "$root/configs" | Out-Null
-          New-Item -ItemType Directory -Force -Path "$root/scripts" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$root/pixhawk" | Out-Null
+          New-Item -ItemType Directory -Force -Path "$root/tools/rpi_desktop" | Out-Null
           Copy-Item "gcs/target/release/isdc-gcs.exe" "$root/"
           Copy-Item "VERSION", "CHANGELOG.md", "requirements.txt", "README.md" "$root/"
-          Copy-Item -Recurse "configs/*" "$root/configs/"
-          Copy-Item "scripts/release/Launch_ISDC_2027_GCS.bat" "$root/"
-          Copy-Item "scripts/release/Launch_ISDC_2027_GCS_SafeMode_OpenGL.bat" "$root/"
-          Copy-Item "scripts/release/Setup_Windows_GCS_Prereqs.ps1" "$root/"
-          Copy-Item "scripts/release/Install_Optional_Python_Tools.bat" "$root/"
-          Copy-Item "scripts/release/Check_For_Updates.ps1" "$root/"
-          Copy-Item "scripts/release/Deploy_To_RPi.ps1" "$root/"
-          Copy-Item "scripts/RPi5_Desktop.bat", "scripts/connect_rpi5_display.ps1", "scripts/setup_rpi5_display.sh", "scripts/bme_rc_kill_logger.py" "$root/scripts/"
+          Copy-Item -Recurse "pixhawk/*" "$root/pixhawk/"
+          Copy-Item "tools/release/Launch_ISDC_2027_GCS.bat" "$root/"
+          Copy-Item "tools/release/Launch_ISDC_2027_GCS_SafeMode_OpenGL.bat" "$root/"
+          Copy-Item "tools/release/Setup_Windows_GCS_Prereqs.ps1" "$root/"
+          Copy-Item "tools/release/Install_Optional_Python_Tools.bat" "$root/"
+          Copy-Item "tools/release/Check_For_Updates.ps1" "$root/"
+          Copy-Item "tools/release/Deploy_To_RPi.ps1" "$root/"
+          Copy-Item "tools/rpi_desktop/RPi5_Desktop.bat", "tools/rpi_desktop/connect_rpi5_display.ps1", "tools/rpi_desktop/setup_rpi5_display.sh" "$root/tools/rpi_desktop/"
           New-Item -ItemType Directory -Force -Path "release_out" | Out-Null
           Compress-Archive -Path $root -DestinationPath "release_out/isdc-2027-$tag-gcs-windows-x64.zip" -Force
 
@@ -154,14 +137,14 @@ jobs:
         run: |
           TAG="${{ needs.verify-gcs.outputs.tag }}"
           ROOT="dist/isdc-2027-${TAG}-gcs-linux-x64"
-          mkdir -p "$ROOT/configs" release_out
+          mkdir -p "$ROOT/pixhawk" release_out
           cp gcs/target/release/isdc-gcs "$ROOT/"
           cp VERSION CHANGELOG.md requirements.txt README.md "$ROOT/"
-          cp -r configs/* "$ROOT/configs/"
-          cp scripts/release/install_linux_deps.sh "$ROOT/"
-          cp scripts/release/launch_isdc_gcs.sh "$ROOT/"
-          cp scripts/release/check_for_updates.sh "$ROOT/"
-          cp scripts/release/deploy_to_rpi.sh "$ROOT/"
+          cp -r pixhawk/* "$ROOT/pixhawk/"
+          cp tools/release/install_linux_deps.sh "$ROOT/"
+          cp tools/release/launch_isdc_gcs.sh "$ROOT/"
+          cp tools/release/check_for_updates.sh "$ROOT/"
+          cp tools/release/deploy_to_rpi.sh "$ROOT/"
           chmod +x "$ROOT/isdc-gcs" "$ROOT"/*.sh
           tar -C dist -czf "release_out/isdc-2027-${TAG}-gcs-linux-x64.tar.gz" "isdc-2027-${TAG}-gcs-linux-x64"
 
@@ -172,7 +155,7 @@ jobs:
 
   build-linux-arm64-gcs:
     name: Build Linux ARM64 GCS (Raspberry Pi 4B/5 & Jetson)
-    needs: [verify-gcs, verify-ros2]
+    needs: [verify-gcs, verify-python]
     runs-on: ubuntu-22.04-arm
     steps:
       - uses: actions/checkout@v4
@@ -196,14 +179,14 @@ jobs:
         run: |
           TAG="${{ needs.verify-gcs.outputs.tag }}"
           ROOT="dist/isdc-2027-${TAG}-gcs-linux-arm64"
-          mkdir -p "$ROOT/configs" release_out
+          mkdir -p "$ROOT/pixhawk" release_out
           cp gcs/target/release/isdc-gcs "$ROOT/"
           cp VERSION CHANGELOG.md requirements.txt README.md "$ROOT/"
-          cp -r configs/* "$ROOT/configs/"
-          cp scripts/release/install_linux_deps.sh "$ROOT/"
-          cp scripts/release/launch_isdc_gcs.sh "$ROOT/"
-          cp scripts/release/check_for_updates.sh "$ROOT/"
-          cp scripts/release/deploy_to_rpi.sh "$ROOT/"
+          cp -r pixhawk/* "$ROOT/pixhawk/"
+          cp tools/release/install_linux_deps.sh "$ROOT/"
+          cp tools/release/launch_isdc_gcs.sh "$ROOT/"
+          cp tools/release/check_for_updates.sh "$ROOT/"
+          cp tools/release/deploy_to_rpi.sh "$ROOT/"
           chmod +x "$ROOT/isdc-gcs" "$ROOT"/*.sh
           tar -C dist -czf "release_out/isdc-2027-${TAG}-gcs-linux-arm64.tar.gz" "isdc-2027-${TAG}-gcs-linux-arm64"
 
@@ -214,7 +197,7 @@ jobs:
 
   build-macos-gcs:
     name: Build macOS arm64 GCS (Apple Silicon)
-    needs: [verify-gcs, verify-ros2]
+    needs: [verify-gcs, verify-python]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -232,13 +215,13 @@ jobs:
         run: |
           TAG="${{ needs.verify-gcs.outputs.tag }}"
           ROOT="dist/isdc-2027-${TAG}-gcs-macos-arm64"
-          mkdir -p "$ROOT/configs" release_out
+          mkdir -p "$ROOT/pixhawk" release_out
           cp gcs/target/aarch64-apple-darwin/release/isdc-gcs "$ROOT/"
           cp VERSION CHANGELOG.md requirements.txt README.md "$ROOT/"
-          cp -r configs/* "$ROOT/configs/"
-          cp scripts/release/launch_isdc_gcs_mac.sh "$ROOT/"
-          cp scripts/release/check_for_updates.sh "$ROOT/"
-          cp scripts/release/deploy_to_rpi.sh "$ROOT/"
+          cp -r pixhawk/* "$ROOT/pixhawk/"
+          cp tools/release/launch_isdc_gcs_mac.sh "$ROOT/"
+          cp tools/release/check_for_updates.sh "$ROOT/"
+          cp tools/release/deploy_to_rpi.sh "$ROOT/"
           chmod +x "$ROOT/isdc-gcs" "$ROOT"/*.sh
           tar -C dist -czf "release_out/isdc-2027-${TAG}-gcs-macos-arm64.tar.gz" "isdc-2027-${TAG}-gcs-macos-arm64"
 
@@ -247,71 +230,9 @@ jobs:
           name: asset-macos-arm64
           path: release_out/*.tar.gz
 
-  build-android-apk:
-    name: Build Standalone Android ARM64 APK
-    needs: [verify-gcs, verify-ros2]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Locate or Install Android NDK 26 & SDK 34
-        run: |
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          if [ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
-            SDK_ROOT="$HOME/android-sdk"
-            mkdir -p "$SDK_ROOT/cmdline-tools"
-            curl -fsSL -o /tmp/cmdline-tools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
-            unzip -q /tmp/cmdline-tools.zip -d "$SDK_ROOT/cmdline-tools"
-            mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
-          fi
-          SDKMGR="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          printf 'y\ny\ny\ny\ny\ny\ny\ny\ny\ny\n' | "$SDKMGR" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-          "$SDKMGR" --sdk_root="$SDK_ROOT" "ndk;26.3.11579264" "platforms;android-34" "build-tools;34.0.0"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/26.3.11579264" >> "$GITHUB_ENV"
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-ndk
-
-      - name: Build Native Rust Core (arm64-v8a)
-        working-directory: gcs
-        run: |
-          mkdir -p ../android-gcs/app/src/main/jniLibs
-          cargo ndk -t arm64-v8a --platform 26 -o ../android-gcs/app/src/main/jniLibs \
-            build -p isdc-gcs --release --lib
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.9"
-
-      - name: Assemble Standalone Android APK
-        working-directory: android-gcs
-        run: |
-          gradle :app:assembleRelease --no-daemon
-          TAG="${{ needs.verify-gcs.outputs.tag }}"
-          mkdir -p ../release_out
-          APK_PATH="$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)"
-          cp "$APK_PATH" "../release_out/isdc-2027-${TAG}-gcs-android-arm64.apk"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: asset-android-arm64
-          path: release_out/*.apk
-
   build-rpi-companion:
     name: Build Raspberry Pi Companion Bundle (.tar.gz + .deb + Offline Wheels)
-    needs: [verify-gcs, verify-ros2]
+    needs: [verify-gcs, verify-python]
     runs-on: ubuntu-22.04-arm
     steps:
       - uses: actions/checkout@v4
@@ -321,17 +242,18 @@ jobs:
           TAG="${{ needs.verify-gcs.outputs.tag }}"
           VER="${{ needs.verify-gcs.outputs.version }}"
           ROOT="dist/isdc-2027-${TAG}-rpi-companion"
-          mkdir -p "$ROOT/scripts" "$ROOT/configs/ardupilot_scripts" "$ROOT/wheels" release_out
+          mkdir -p "$ROOT/rpi_companion" "$ROOT/pixhawk/scripts" "$ROOT/wheels" release_out
 
-          cp VERSION requirements-rpi.txt "$ROOT/"
-          cp configs/ardupilot_6c_mini.param "$ROOT/configs/"
-          cp configs/ardupilot_scripts/rpi_atmo_bridge.lua "$ROOT/configs/ardupilot_scripts/" 2>/dev/null || true
-          cp scripts/isdc_companion_entry.sh scripts/rpi5_cam_stream.py scripts/isdc_lora_kill.py scripts/rpi_camera_backend.py scripts/install_rpi5_autostart.sh "$ROOT/scripts/"
-          cp scripts/release/setup_companion.sh "$ROOT/"
-          chmod +x "$ROOT"/*.sh "$ROOT"/scripts/*.sh 2>/dev/null || true
+          cp VERSION "$ROOT/"
+          cp rpi_companion/requirements-rpi.txt "$ROOT/rpi_companion/"
+          cp pixhawk/ardupilot_6c_mini.param "$ROOT/pixhawk/"
+          cp pixhawk/scripts/rpi_atmo_bridge.lua "$ROOT/pixhawk/scripts/" 2>/dev/null || true
+          cp rpi_companion/isdc_companion_entry.sh rpi_companion/rpi5_cam_stream.py rpi_companion/isdc_lora_kill.py rpi_companion/rpi_camera_backend.py rpi_companion/install_autostart.sh rpi_companion/setup_companion.sh "$ROOT/rpi_companion/"
+          cp rpi_companion/setup_companion.sh "$ROOT/"
+          chmod +x "$ROOT"/*.sh "$ROOT"/rpi_companion/*.sh 2>/dev/null || true
 
           python3 -m pip install --upgrade pip wheel
-          python3 -m pip download --dest "$ROOT/wheels" -r requirements-rpi.txt || true
+          python3 -m pip download --dest "$ROOT/wheels" -r rpi_companion/requirements-rpi.txt || true
 
           tar -C dist -czf "release_out/isdc-2027-${TAG}-rpi-companion.tar.gz" "isdc-2027-${TAG}-rpi-companion"
 
@@ -349,14 +271,14 @@ jobs:
           Depends: python3, python3-venv, python3-pip, curl, tar
           Description: ISDC 2027 Raspberry Pi 4B / Pi 5 Companion Flight & LoRa Kill Stack
            Includes dual-camera V4L2/CSI UDP streamer, SPI0/UDP LoRa Kill Monitor,
-           2 Hz RC-toggled BME280 CSV logger, ROS 2 mars_autonomy sources, and systemd setup.
+           2 Hz RC-toggled BME280 CSV logger, and systemd autostart setup.
           EOF
           cat > "$DEB_ROOT/DEBIAN/postinst" <<'EOF'
           #!/bin/sh
           set -e
-          chmod +x /opt/isdc_2027/*.sh /opt/isdc_2027/scripts/*.sh 2>/dev/null || true
+          chmod +x /opt/isdc_2027/*.sh /opt/isdc_2027/rpi_companion/*.sh 2>/dev/null || true
           echo "ISDC 2027 RPi Companion unpacked to /opt/isdc_2027"
-          echo "Run /opt/isdc_2027/setup_companion.sh as your pi user to configure venv & systemd."
+          echo "Run /opt/isdc_2027/rpi_companion/setup_companion.sh as your pi user to configure venv & systemd."
           EOF
           chmod 0755 "$DEB_ROOT/DEBIAN/postinst"
           dpkg-deb --build --root-owner-group "$DEB_ROOT" "release_out/isdc-2027-${TAG}-rpi-companion.deb"
@@ -368,7 +290,7 @@ jobs:
 
   build-esp32-firmware:
     name: Build ESP32 & ESP32-S3 Firmware Bundles
-    needs: [verify-gcs, verify-ros2]
+    needs: [verify-gcs, verify-python]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -382,10 +304,10 @@ jobs:
           OUT="dist/isdc-2027-${TAG}-esp32-firmware"
           mkdir -p "$OUT" release_out
           cp VERSION CHANGELOG.md "$OUT/"
-          cp scripts/release/Flash_ESP32.ps1 scripts/release/flash_esp32.sh "$OUT/"
+          cp tools/release/Flash_ESP32.ps1 tools/release/flash_esp32.sh "$OUT/"
           chmod +x "$OUT/flash_esp32.sh"
 
-          for PROJ in esp32-kill-tx esp32-kill-rx esp32-rf-scanner; do
+          for PROJ in esp32-kill-tx esp32-kill-rx; do
             for ENV in esp32dev esp32s3; do
               echo "=== Building $PROJ ($ENV) ==="
               pio run -d "firmware/$PROJ" -e "$ENV"
@@ -422,12 +344,11 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
       - verify-gcs
-      - verify-ros2
+      - verify-python
       - build-windows-gcs
       - build-linux-gcs
       - build-linux-arm64-gcs
       - build-macos-gcs
-      - build-android-apk
       - build-rpi-companion
       - build-esp32-firmware
     runs-on: ubuntu-latest
@@ -457,8 +378,7 @@ jobs:
           print("- **Linux x86_64**: `isdc-2027-v" + ver + "-gcs-linux-x64.tar.gz` (run `./install_linux_deps.sh` once, then `./launch_isdc_gcs.sh`)")
           print("- **Raspberry Pi / Linux ARM64 GCS**: `isdc-2027-v" + ver + "-gcs-linux-arm64.tar.gz` (native ARM64 desktop GCS for Pi 4B/5 & Jetson; run `./install_linux_deps.sh` then `./launch_isdc_gcs.sh`)")
           print("- **macOS Apple Silicon**: `isdc-2027-v" + ver + "-gcs-macos-arm64.tar.gz` (run `./launch_isdc_gcs_mac.sh`)")
-          print("- **Android Phone/Tablet (ARM64)**: `isdc-2027-v" + ver + "-gcs-android-arm64.apk` (100% standalone native APK with USB OTG telemetry across 433/868/915 MHz + Wi-Fi Cam1/Cam2)")
-          print("- **Raspberry Pi 4B / Pi 5 Companion**: `isdc-2027-v" + ver + "-rpi-companion.tar.gz` or `.deb` (bundled with `gcs/exporter/` + offline ARM64 wheels; run `./setup_companion.sh`)")
+          print("- **Raspberry Pi 4B / Pi 5 Companion**: `isdc-2027-v" + ver + "-rpi-companion.tar.gz` or `.deb` (bundled with offline ARM64 wheels; run `./rpi_companion/setup_companion.sh`)")
           print("- **ESP32 / ESP32-S3 LoRa Firmware**: `isdc-2027-v" + ver + "-esp32-firmware.zip` (pre-built `.bin` + `Flash_ESP32.ps1` / `flash_esp32.sh`)")
           PY
 
