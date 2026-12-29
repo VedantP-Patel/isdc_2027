@@ -72,7 +72,7 @@ else
 fi
 
 # Register lightweight Debian 13 desktop defaults for CSV, logs, photos, and videos
-mkdir -p "$HOME/.config" "$ROOT/evidence_out/Telemetry" "$ROOT/evidence_out/Photos" "$ROOT/evidence_out/Videos"
+mkdir -p "$HOME/.config" "$ROOT/evidence_out/Telemetry" "$ROOT/evidence_out/Photos" "$ROOT/evidence_out/Videos" "$ROOT/evidence_out/Logs"
 if command -v xdg-mime >/dev/null 2>&1; then
     [ -f /usr/share/applications/gnumeric.desktop ] && xdg-mime default gnumeric.desktop text/csv application/csv text/comma-separated-values || true
     [ -f /usr/share/applications/mousepad.desktop ] && xdg-mime default mousepad.desktop text/plain || true

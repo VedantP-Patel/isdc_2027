@@ -523,6 +523,209 @@ class TestRpiCameraStack(unittest.TestCase):
             self.assertNotEqual(ip, "0.0.0.0")
             self.assertNotEqual(ip, "127.255.255.255")
 
+    def test_rpi_activity_logger_formats_and_connected_feature_gating(self):
+        import csv
+        import json
+        import tempfile
+        from rpi_activity_logger import RpiActivityLogger, summarize_mavlink_packet
+
+        cmd_pkt = build_cmd_long(176, 1.0, 9.0, 3, target_sys=1)
+        mav_sum = summarize_mavlink_packet(cmd_pkt)
+        self.assertTrue(mav_sum["valid"])
+        self.assertEqual(mav_sum["cmd_id"], 176)
+        self.assertEqual(mav_sum["cmd_name"], "MAV_CMD_DO_SET_MODE")
+        self.assertEqual(mav_sum["param2"], 9.0)
+
+        with tempfile.TemporaryDirectory() as td:
+            act = RpiActivityLogger(out_dir=td, html_refresh_s=0.1)
+            # Disconnected camera must NOT log when gated
+            self.assertFalse(act.log_if_connected("camera", "CAMERA", "INTERNAL", "CAMERA", "CAM_OPENED", "should skip"))
+            self.assertFalse(act.log_throttled("cam_stats", 1.0, "CAMERA", "TX", "CAMERA", "CAM_STREAM_STATS", "should skip", require_feature="camera"))
+            self.assertIsNone(act.jsonl_path)
+
+            # Connected feature logs normally; payload escapes </script> cleanly in HTML
+            act.set_feature_connected("lora_spi0", True, "SX1278@433.2")
+            act.log(
+                "LORA", "RX", "LORA_SPI0", "LORA_RX_FRAME",
+                "Received KILL_TRIGGER",
+                lora_rf_chip="SX1278@433.2",
+                lora_freq_mhz=433.2,
+                lora_rssi_dbm=-52,
+                lora_snr_db=9.5,
+                kill_state="TRIGGERED",
+                command="KILL_TRIGGER",
+                data={"raw": "</script><test>"},
+            )
+            act.close()
+
+            self.assertTrue(os.path.exists(act.jsonl_path))
+            self.assertTrue(os.path.exists(act.csv_path))
+            self.assertTrue(os.path.exists(act.html_path))
+
+            with open(act.jsonl_path, "r", encoding="utf-8") as jf:
+                lines = [json.loads(x) for x in jf.read().splitlines() if x.strip()]
+            self.assertEqual(len(lines), 1)
+            self.assertEqual(lines[0]["event"], "LORA_RX_FRAME")
+            self.assertEqual(lines[0]["lora_rssi_dbm"], -52)
+
+            with open(act.csv_path, "r", encoding="utf-8") as cf:
+                rows = list(csv.DictReader(cf))
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["event"], "LORA_RX_FRAME")
+            self.assertEqual(rows[0]["kill_state"], "TRIGGERED")
+            self.assertEqual(rows[0]["command"], "KILL_TRIGGER")
+
+            with open(act.html_path, "r", encoding="utf-8") as hf:
+                html_txt = hf.read()
+            self.assertIn("ISDC 2027 RPi 5 Activity", html_txt)
+            self.assertIn("LORA_RX_FRAME", html_txt)
+            self.assertNotIn("</script><test>", html_txt)
+
+    def test_lora_and_command_logging_skips_disconnected_usb_cam(self):
+        import json
+        import socket
+        import struct as _st
+        import tempfile
+        import types
+        from unittest import mock
+        import isdc_lora_kill as kl
+        import rpi5_cam_stream as cam
+        from rpi_activity_logger import RpiActivityLogger
+
+        with tempfile.TemporaryDirectory() as td:
+            act = RpiActivityLogger(out_dir=td, html_refresh_s=60.0)
+            tx_frames = []
+            fake_pkt = aes128_encrypt_block(_st.pack("<IIBBbbB3s", 9, 1, 0x02, 0x00, 0, 0, 0, b"\x00\x00\x00"))
+
+            class FakeRadio:
+                name = "SX1278@433.2(CE0/RST=GPIO24)"
+                freq_mhz = 433.2
+                _calls = 0
+
+                def poll_rx(self):
+                    self._calls += 1
+                    if self._calls == 1:
+                        return (fake_pkt, -48, 8.75)
+                    return None
+
+                def send_tx(self, data):
+                    tx_frames.append(data)
+
+                def ensure_rx_healthy(self):
+                    return True
+
+                def close(self):
+                    pass
+
+            with mock.patch.object(kl, "probe_rpi5_lora", return_value=FakeRadio()):
+                mon = kl.RpiKillMonitor(evidence_dir=td, activity_logger=act)
+            mon.fc_uart.fd = 999
+            mon.fc_uart.port_label = "/dev/ttyAMA0"
+            mon.fc_uart.write_bytes = lambda _b: None
+            mon.i2c_bme = type("I", (), {"addr": None, "poll": lambda s, now: None})()
+
+            gs = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                killed, _ = mon.poll(gs, [], 14550)
+                self.assertTrue(killed)
+                self.assertEqual(len(tx_frames), 1)
+                mon.fc_uart.kill_started_at -= 2.5
+                mon.fc_uart.step_safe_kill()
+            finally:
+                gs.close()
+                mon.stop()
+
+            with open(act.jsonl_path, "r", encoding="utf-8") as jf:
+                evs = [json.loads(x) for x in jf.read().splitlines() if x.strip()]
+            ev_names = [e["event"] for e in evs]
+            self.assertIn("LORA_SPI_LOCKED", ev_names)
+            self.assertIn("LORA_RX_FRAME", ev_names)
+            self.assertIn("LORA_TX_ACK", ev_names)
+            self.assertIn("KILL_FSM_STAGE", ev_names)
+            self.assertIn("CMD_KILL_FSM_TX", ev_names)
+            # Disconnected camera / I2C sensor must never appear in logs
+            self.assertFalse(any(e["category"] == "CAMERA" for e in evs))
+            self.assertFalse(any(e["source"] == "I2C_ATMO" for e in evs))
+
+            # Also verify USB LoRa RX, UDP :14555 query/ACK, and GCS->FC MAVLink relay logging
+            act3 = RpiActivityLogger(out_dir=td, html_refresh_s=60.0)
+            mon3 = kl.RpiKillMonitor.__new__(kl.RpiKillMonitor)
+            mon3._lock = __import__("threading").Lock()
+            mon3._t0 = 0.0
+            mon3._spi_disabled = True
+            mon3.radio = None
+            mon3.last_radio_probe_at = 0.0
+            mon3.last_radio_check_at = 0.0
+            mon3._radio_probing = False
+            mon3._resync_candidate = None
+            mon3.activity_logger = act3
+            mon3._last_relay_logged = None
+            mon3.gpio_kill = type("G", (), {"in_pin": None, "out_pin": None, "poll_triggered": lambda s: False, "set_relay_killed": lambda s, k: None})()
+            mon3.fc_uart = RpiPixhawkUartBridge(exclude_port="")
+            mon3.fc_uart.activity_logger = act3
+            mon3.fc_uart.fd = 999
+            mon3.fc_uart.write_bytes = lambda _b: None
+            mon3.bme_logger = type("L", (), {"update": lambda *a, **kw: None})()
+            mon3.i2c_bme = type("I", (), {"addr": None, "poll": lambda s, now: None})()
+            mon3.last_epoch = 0
+            mon3.last_nonce = 0
+            mon3.state = "UNKNOWN"
+            mon3.rssi_dbm = -120
+            mon3.snr_db = -20.0
+            mon3.freq_mhz = 433.2
+            mon3.last_rx_at = 0.0
+            mon3._mav_seq = 0
+            mon3._last_comp_hb_at = 0.0
+            mon3._last_telem_push_at = 0.0
+            mon3._last_pushed_state = "UNKNOWN"
+            mon3.usb_rx = type("U", (), {
+                "claimed_port": None,
+                "rf_label": "SX1278@433.2(USB:ttyUSB0)",
+                "freq_mhz": 433.2,
+                "poll_updates": lambda s, now=None: (
+                    setattr(s, "claimed_port", "/dev/ttyUSB0")
+                    or [{"state": "ARMED_OK", "rssi": -55, "snr": 8.0, "freq_mhz": 433.2, "rf_chip": "SX1278", "reg42": "0x12", "raw": {"role": "ISDC_LORA_RX"}, "raw_line": "{\"role\":\"ISDC_LORA_RX\"}"}]
+                ),
+            })()
+            mon3.udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            mon3.udp_sock.setblocking(False)
+            mon3.udp_sock.bind(("127.0.0.1", 0))
+            uport = mon3.udp_sock.getsockname()[1]
+            sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            gs3 = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                sender.sendto(b'{"query":"status"}', ("127.0.0.1", uport))
+                mon3.poll(gs3, [], 14550)
+            finally:
+                sender.close()
+                gs3.close()
+                mon3.udp_sock.close()
+                act3.close()
+
+            with open(act3.jsonl_path, "r", encoding="utf-8") as jf:
+                evs3 = [json.loads(x) for x in jf.read().splitlines() if x.strip()]
+            ev3_names = [e["event"] for e in evs3]
+            self.assertIn("LORA_USB_LOCKED", ev3_names)
+            self.assertIn("LORA_USB_RX", ev3_names)
+            self.assertIn("UDP_14555_QUERY_RX", ev3_names)
+            self.assertIn("UDP_14555_ACK_TX", ev3_names)
+
+            # Also verify StandaloneCamCompanion._open_or_reprobe() emits zero camera logs when no USB/CSI cam exists
+            act2 = RpiActivityLogger(out_dir=td, html_refresh_s=60.0)
+            comp = cam.StandaloneCamCompanion.__new__(cam.StandaloneCamCompanion)
+            comp.device_req = "auto"
+            comp.stream = None
+            comp.desc = None
+            comp.last_probe_at = 0.0
+            comp.cam_err_msg = None
+            comp.activity_logger = act2
+            with mock.patch.object(cam, "discover_cameras", return_value=[]), \
+                    mock.patch.object(cam, "disable_usb_autosuspend_runtime"):
+                comp._open_or_reprobe(force=True)
+            self.assertFalse(act2.is_feature_connected("camera"))
+            self.assertIsNone(act2.jsonl_path)
+            act2.close()
+
 
 if __name__ == "__main__":
     unittest.main()

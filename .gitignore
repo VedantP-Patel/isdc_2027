@@ -34,3 +34,5 @@ android-gcs/app/src/main/jniLibs/
 android-gcs/local.properties
 *.apk
 *.aab
+
+./prompts/*

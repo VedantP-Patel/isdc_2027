@@ -60,7 +60,7 @@ if ($LocalSync) {
     if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
     New-Item -ItemType Directory -Path "$stageDir\rpi_companion", "$stageDir\pixhawk\scripts" -Force | Out-Null
     Copy-Item "$srcRoot\VERSION" "$stageDir\" -Force
-    foreach ($f in @("isdc_companion_entry.sh", "rpi5_cam_stream.py", "isdc_lora_kill.py", "rpi_camera_backend.py", "install_autostart.sh", "setup_companion.sh", "requirements-rpi.txt")) {
+    foreach ($f in @("isdc_companion_entry.sh", "rpi5_cam_stream.py", "isdc_lora_kill.py", "rpi_activity_logger.py", "rpi_camera_backend.py", "install_autostart.sh", "setup_companion.sh", "requirements-rpi.txt")) {
         Copy-Item "$srcRoot\rpi_companion\$f" "$stageDir\rpi_companion\$f" -Force
     }
     Copy-Item "$srcRoot\pixhawk\ardupilot_6c_mini.param" "$stageDir\pixhawk\" -Force

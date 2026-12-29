@@ -40,6 +40,7 @@ from isdc_lora_kill import (  # noqa: E402
     _release_gpio,
     lgpio,
 )
+from rpi_activity_logger import summarize_mavlink_packet  # noqa: E402
 
 # Minimal MAVLink v2 CRC_EXTRA subset matching gcs_telemetry_bridge.py
 _MAV_CRC_EXTRA: Dict[int, int] = {
@@ -88,11 +89,13 @@ class _RpiAutoVideoRecorder:
         segment_s: float = 600.0,
         min_free_mb: int = 512,
         fps: float = 15.0,
+        activity_logger: Optional[object] = None,
     ) -> None:
         self.out_dir = os.path.join(out_dir or _default_evidence_dir(), "Videos")
         self.segment_s = max(30.0, float(segment_s))
         self.min_free_bytes = max(64, int(min_free_mb)) * 1024 * 1024
         self.fps = max(1.0, float(fps))
+        self.activity_logger = activity_logger
         self.enabled = _load_companion_env().get("ISDC_AUTO_REC", "1").strip().lower() not in ("0", "false", "no")
         self._proc: Optional[subprocess.Popen] = None
         self._avi_fp: Optional[io.BufferedWriter] = None
@@ -145,6 +148,13 @@ class _RpiAutoVideoRecorder:
                 self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 self.current_path = mp4_path
                 print(f"[ISDC-REC] Auto H.264 MP4 started -> {mp4_path}", flush=True)
+                if self.activity_logger is not None:
+                    self.activity_logger.log(
+                        "CAMERA", "INTERNAL", "AUTO_REC", "VIDEO_SEG_START",
+                        f"Started H.264 MP4 recording -> {os.path.basename(mp4_path)}",
+                        data={"path": mp4_path, "format": "mp4", "width": self._width, "height": self._height, "fps": self.fps},
+                        now=now,
+                    )
                 return
             except OSError:
                 self._proc = None
@@ -166,6 +176,13 @@ class _RpiAutoVideoRecorder:
         self._avi_max_sz = 0
         self.current_path = avi_path
         print(f"[ISDC-REC] Auto AVI MJPEG started -> {avi_path}", flush=True)
+        if self.activity_logger is not None:
+            self.activity_logger.log(
+                "CAMERA", "INTERNAL", "AUTO_REC", "VIDEO_SEG_START",
+                f"Started AVI MJPEG recording -> {os.path.basename(avi_path)}",
+                data={"path": avi_path, "format": "avi", "width": self._width, "height": self._height, "fps": self.fps},
+                now=now,
+            )
 
     def write_frame(self, jpeg: bytes, width: int, height: int, fps: float, now: float) -> None:
         if not self.enabled or not jpeg:
@@ -197,6 +214,7 @@ class _RpiAutoVideoRecorder:
                 self.close()
 
     def close(self) -> None:
+        closed_path = self.current_path if (self._proc is not None or self._avi_fp is not None) else None
         if self._proc is not None:
             try:
                 if self._proc.stdin is not None:
@@ -244,6 +262,13 @@ class _RpiAutoVideoRecorder:
                 pass
             self._avi_fp = None
             self._avi_idx.clear()
+        if closed_path and self.activity_logger is not None:
+            self.activity_logger.log(
+                "CAMERA", "INTERNAL", "AUTO_REC", "VIDEO_SEG_STOP",
+                f"Closed video segment -> {os.path.basename(closed_path)}",
+                data={"path": closed_path},
+            )
+            self.current_path = None
 
 
 def _local_ipv4_bcasts() -> List[str]:
@@ -389,10 +414,26 @@ class StandaloneCamCompanion:
         self._cam_pwr_pin = _env_opt_int(_load_companion_env(), "CAM_PWR_GPIO")
         self._init_cam_power_gpio()
         self.kill_mon = RpiKillMonitor(rc_log_channel=9)
+        self.activity_logger = self.kill_mon.activity_logger
         self.kill_mon.start_background_loop(self.mav_sock, lambda: self.peers.active(), self.mav_port, hz=50.0)
         self.ch9_photo = _Ch9PhotoTrigger()
-        self.auto_rec = _RpiAutoVideoRecorder(fps=self.fps)
+        self.auto_rec = _RpiAutoVideoRecorder(fps=self.fps, activity_logger=self.activity_logger)
         self._latest_jpeg: Optional[bytes] = None
+        self._frames_sent = 0
+        self.activity_logger.log(
+            "SYSTEM", "INTERNAL", "RPI_COMPANION", "SYSTEM_START",
+            f"RPi companion started (role={self.role}, cam_port={self.cam_port}, mav_port={self.mav_port})",
+            data={
+                "role": self.role,
+                "device_req": self.device_req,
+                "width": self.width,
+                "height": self.height,
+                "fps": self.fps,
+                "quality": self.quality,
+                "cam_port": self.cam_port,
+                "mav_port": self.mav_port,
+            },
+        )
         desktop_dir = os.path.expanduser("~/Desktop")
         ev_dir = _default_evidence_dir()
         if os.path.isdir(desktop_dir):
@@ -501,11 +542,19 @@ class StandaloneCamCompanion:
 
     def _close_camera(self) -> None:
         if self.stream is not None:
+            dev_name = self.desc.name if self.desc is not None else "unknown"
+            dev_path = self.desc.device if self.desc is not None else "unknown"
             try:
                 self.stream.close()
             except Exception:
                 pass
             self.stream = None
+            self.activity_logger.set_feature_connected("camera", False)
+            self.activity_logger.log(
+                "CAMERA", "INTERNAL", "CAMERA", "CAM_CLOSED",
+                f"Closed camera {dev_name} ({dev_path})",
+                data={"name": dev_name, "device": dev_path},
+            )
 
     def _open_or_reprobe(self, force: bool = False) -> None:
         if self.stream is not None:
@@ -520,6 +569,7 @@ class StandaloneCamCompanion:
         if desc is None:
             self.desc = None
             self.cam_err_msg = "RPi5: No CSI or USB camera detected"
+            self.activity_logger.set_feature_connected("camera", False)
             return
         try:
             stream, aw, ah, afps = open_camera_stream(desc, self.width, self.height, self.fps, quality=self.quality)
@@ -528,10 +578,18 @@ class StandaloneCamCompanion:
             self.width, self.height, self.fps = aw, ah, afps
             self.cam_err_msg = None
             print(f"[ISDC-CAM] Streaming {desc.name} ({desc.device}) at {aw}x{ah} @ {afps:.0f}fps -> UDP :{self.cam_port}", flush=True)
+            self.activity_logger.set_feature_connected("camera", True, f"{desc.name} ({desc.device})")
+            self.activity_logger.log(
+                "CAMERA", "INTERNAL", "CAMERA", "CAM_OPENED",
+                f"Camera connected: {desc.name} ({desc.device}) {aw}x{ah}@{afps:.0f}fps",
+                data={"kind": desc.kind, "name": desc.name, "device": desc.device, "width": aw, "height": ah, "fps": afps, "quality": self.quality, "cam_port": self.cam_port},
+                now=now,
+            )
             self._send_caps()
         except Exception as exc:
             self.cam_err_msg = f"RPi5 Cam open err: {exc}"[:48]
             print(f"[ISDC-CAM] {self.cam_err_msg}", file=sys.stderr, flush=True)
+            self.activity_logger.set_feature_connected("camera", False)
 
     def _apply_cfg(self, cfg: dict) -> None:
         req_id = int(cfg.get("cam_id", self.cam_id))
@@ -544,6 +602,12 @@ class StandaloneCamCompanion:
             self.quality = max(20, min(95, int(cfg["quality"])))
         need_reopen = (new_w, new_h, round(new_fps, 1)) != (self.width, self.height, round(self.fps, 1))
         self.width, self.height, self.fps = new_w, new_h, new_fps
+        self.activity_logger.log(
+            "COMMAND", "RX", "GCS_PEER", "CMD_CAM_CFG",
+            f"Applied SET_CAM_CFG {new_w}x{new_h}@{new_fps:.1f}fps q={self.quality}",
+            command="SET_CAM_CFG",
+            data={"cfg": cfg, "camera_connected": self.stream is not None, "reopened": need_reopen},
+        )
         if need_reopen:
             self._close_camera()
             self._open_or_reprobe(force=True)
@@ -559,12 +623,33 @@ class StandaloneCamCompanion:
                 is_new = self.peers.touch(addr[0])
                 if is_new:
                     print(f"[ISDC-CAM] Active GCS peer -> {addr[0]}", flush=True)
+                    self.activity_logger.set_feature_connected("gcs_peer", True, addr[0])
+                    self.activity_logger.log(
+                        "GCS", "RX", "GCS_PEER", "GCS_PEER_CONNECTED",
+                        f"Active GCS peer discovered: {addr[0]}",
+                        data={"ip": addr[0], "port": addr[1]},
+                    )
                 if data.startswith(b"ISDC_HELLO"):
+                    self.activity_logger.log(
+                        "GCS", "RX", "GCS_PEER", "GCS_HELLO_RX",
+                        f"ISDC_HELLO received from {addr[0]}:{addr[1]}",
+                        data={"ip": addr[0], "port": addr[1]},
+                    )
                     self._send_caps([addr[0]])
                     if sock is self.mav_sock:
                         self._send_mav(0, struct.pack("<IBBBBB", 0, 18, 8, 0, 4, 3), comp_id=191)
                 elif len(data) >= 8 and data[0] in (0xFD, 0xFE):
-                    self.kill_mon.fc_uart.write_bytes(data)
+                    if self.kill_mon.fc_uart.fd is not None:
+                        mav_info = summarize_mavlink_packet(data)
+                        self.kill_mon.fc_uart.write_bytes(data)
+                        cmd_lbl = mav_info.get("cmd_name") or mav_info.get("msg_name") or "MAVLINK"
+                        if mav_info.get("msg_id") != 0:
+                            self.activity_logger.log(
+                                "COMMAND", "TX", "GCS_TO_FC", "CMD_GCS_MAV_RELAY",
+                                f"Relayed GCS {cmd_lbl} to Pixhawk UART",
+                                command=str(cmd_lbl),
+                                data={"from_ip": addr[0], "mavlink": mav_info},
+                            )
                 elif data.startswith(b"{"):
                     try:
                         cmd = json.loads(data.decode("utf-8", errors="ignore"))
@@ -581,6 +666,8 @@ class StandaloneCamCompanion:
             if active_peers:
                 self._send_caps(active_peers)
             else:
+                if self.activity_logger.is_feature_connected("gcs_peer"):
+                    self.activity_logger.set_feature_connected("gcs_peer", False)
                 bcasts = _local_ipv4_bcasts()
                 if bcasts:
                     self._send_caps(bcasts)
@@ -599,10 +686,42 @@ class StandaloneCamCompanion:
                 self.last_uv_warn_at = now
                 msg_b = f"RPi5 UNDERVOLTAGE 0x{thrott:X}"[:50].encode("ascii", errors="ignore")
                 self._send_mav(253, struct.pack("<B50s", 3, msg_b.ljust(50, b"\x00")), comp_id=191)
+                self.activity_logger.log(
+                    "SYSTEM", "INTERNAL", "RPI_HEALTH", "RPI_UNDERVOLTAGE",
+                    f"RPi5 undervoltage detected (throttled=0x{thrott:X})",
+                    data={"throttled": f"0x{thrott:X}", "temp_c": round(temp_c, 1) if temp_c is not None else None},
+                    now=now,
+                )
         if self.cam_err_msg and (now - self.last_uv_warn_at) >= 8.0:
             self.last_uv_warn_at = now
             msg_b = self.cam_err_msg[:50].encode("ascii", errors="ignore")
             self._send_mav(253, struct.pack("<B50s", 4, msg_b.ljust(50, b"\x00")), comp_id=191)
+        self.activity_logger.log_throttled(
+            "rpi_health", 15.0,
+            "SYSTEM", "INTERNAL", "RPI_HEALTH", "RPI_HEALTH_TICK",
+            f"RPi health: temp={f'{temp_c:.1f}C' if temp_c is not None else 'N/A'} thrott={f'0x{thrott:X}' if thrott is not None else 'N/A'}",
+            data={
+                "temp_c": round(temp_c, 1) if temp_c is not None else None,
+                "throttled": f"0x{thrott:X}" if thrott is not None else None,
+                "peers": self.peers.active(now),
+            },
+            now=now,
+        )
+        if self.stream is not None:
+            self.activity_logger.log_throttled(
+                "cam_stats", 15.0,
+                "CAMERA", "TX", "CAMERA", "CAM_STREAM_STATS",
+                f"Camera streaming {self.width}x{self.height}@{self.fps:.0f}fps (frames_sent={self._frames_sent})",
+                require_feature="camera",
+                data={
+                    "width": self.width,
+                    "height": self.height,
+                    "fps": self.fps,
+                    "frames_sent": self._frames_sent,
+                    "peers": self.peers.active(now),
+                },
+                now=now,
+            )
 
     def run(self) -> None:
         self._open_or_reprobe(force=True)
@@ -643,6 +762,12 @@ class StandaloneCamCompanion:
                     with open(p_path, "wb") as pf:
                         pf.write(jpeg)
                     print(f"[ISDC-CAM] CH9 Photo captured -> {p_path}", flush=True)
+                    self.activity_logger.log(
+                        "CAMERA", "INTERNAL", "CAMERA", "PHOTO_CAPTURED",
+                        f"CH9 photo saved -> {os.path.basename(p_path)}",
+                        data={"path": p_path, "bytes": len(jpeg), "rc_ch9_pwm": self.kill_mon.fc_uart.rc_channels[8]},
+                        now=now,
+                    )
                     self.kill_mon.emit_statustext(6, "ISDC CH9 PHOTO SAVED", self.mav_sock, self.peers.active(now), self.mav_port)
                 except OSError:
                     pass
@@ -655,6 +780,7 @@ class StandaloneCamCompanion:
             if not targets:
                 continue
             self.frame_seq = (self.frame_seq + 1) & 0xFFFFFFFF
+            self._frames_sent += 1
             chunks = build_isdc_chunks(jpeg, self.frame_seq, chunk_sz=1280)
             for idx, pkt in enumerate(chunks):
                 for host in targets:
@@ -665,9 +791,10 @@ class StandaloneCamCompanion:
                 if len(chunks) > 20 and (idx % 6) == 5:
                     time.sleep(0.0002)
 
+        self.activity_logger.log("SYSTEM", "INTERNAL", "RPI_COMPANION", "SYSTEM_STOP", "RPi companion shutting down")
         self.auto_rec.close()
-        self.kill_mon.stop()
         self._close_camera()
+        self.kill_mon.stop()
         self._release_cam_power_gpio()
 
 

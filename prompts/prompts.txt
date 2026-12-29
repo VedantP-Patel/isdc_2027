@@ -1,0 +1,47 @@
+Prompt Timestamp: 2026-12-29T16:25:56+05:30
+Intensity Score: 6/10
+
+Exact Prompt:
+tools/rpi_desktop, setup_rpi5_display.sh is not working fix it asap it should function like the RPi5_Desktop.bat version of in the same fodler
+
+Line-by-Line Response:
+Line 1 ("tools/rpi_desktop, setup_rpi5_display.sh is not working fix it asap it should function like the RPi5_Desktop.bat version of in the same fodler"):
+Inspected tools/rpi_desktop/RPi5_Desktop.bat, tools/rpi_desktop/connect_rpi5_display.ps1, and tools/rpi_desktop/setup_rpi5_display.sh and found that setup_rpi5_display.sh previously only contained the remote Raspberry Pi xrdp setup script, whereas RPi5_Desktop.bat invokes connect_rpi5_display.ps1 to discover the Raspberry Pi 5 on the network, optionally bootstrap RDP over SSH if only port 22 is open, cache the host IP, and open an RDP desktop window. Rebuilt tools/rpi_desktop/setup_rpi5_display.sh as a dual-mode script so that running it on Linux launches the full RPi 5 discovery, SSH-to-RDP bootstrap, caching, and Linux RDP desktop viewer workflow matching RPi5_Desktop.bat, while keeping --rpi-setup, --usb-gadget, and /tmp/setup_rpi5_display.sh SSH-bootstrap compatibility for Raspberry Pi setup. Also updated tools/rpi_desktop/connect_rpi5_display.ps1 to pass --rpi-setup explicitly when bootstrapping over SSH. Verified syntax across all repository shell scripts and tested launcher CLI, cache, dry-run MAC discovery, and mock RDP launch locally.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T16:32:33+05:30
+Intensity Score: 3/10
+
+Exact Prompt:
+tools/rpi_desktop, setup_rpi5_display.sh is not working fix it asap it should function like the RPi5_Desktop.bat version of in the same folder getting this error what to do bash setup_rpi5_display.sh
+=== ISDC RPi 5 Desktop Launcher (User: pi) ===
+[FAST] Checking last RPi 5 IP (10.64.150.97)...
+[OK] Opening RPi 5 Desktop (pi@10.64.150.97:3389 via xfreerdp3)...
+[WARN] xfreerdp3 exited with status 22. Output:
+[16:32:11:457] [129308:0001f91c] [ERROR][com.freerdp.client.common.cmdline] - [parse_smart_sizing_options]: Smart sizing and dynamic resolution are mutually exclusive options
+[16:32:11:457] [129308:0001f91c] [ERROR][com.freerdp.client.common.cmdline] - [parse_command_line]: Command line parsing failed at 'smart-sizing' value 'Enable' [-1002]
+
+xfreerdp3 - A Free Remote Desktop Protocol Implementation
+To show full command line help type
+xfreerdp3 /?
+
+Line-by-Line Response:
+Lines 1-11 (xfreerdp3 exit status 22 error stating Smart sizing and dynamic resolution are mutually exclusive options):
+Inspected launch_rdp_window() in tools/rpi_desktop/setup_rpi5_display.sh and verified FreeRDP 3.33.1 CLI flags directly with xfreerdp3 and sdl-freerdp3. Removed +smart-sizing (FreeRDP 3) and /smart-sizing (FreeRDP 2) while keeping +dynamic-resolution and /dynamic-resolution so FreeRDP no longer rejects the command line with status 22. Also added sdl-freerdp3 to the client candidate list and updated FreeRDP 3 password passing to use /args-from:stdin so stored or prompted passwords are sent cleanly without exposing /p: on the command line. Verified with bash -n, real xfreerdp3 argument parsing against a local TCP listener on port 3389, and mock xfreerdp3/secret-tool launcher tests.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T16:39:59+05:30
+Intensity Score: 7/10
+
+Exact Prompt:
+now after this we have to implement a logger to the rpi, that reads all the comming data from the lora modules and what commands it sends.
+everything that the rpi does has to be logged except if the feature that it is logging is not connected for example the usb cam, also do one more thing, this logs have to be in json, csv or any relavant format which can easily displayed...
+
+Line-by-Line Response:
+Line 1 ("now after this we have to implement a logger to the rpi, that reads all the comming data from the lora modules and what commands it sends."):
+Created RpiActivityLogger in rpi_companion/rpi_activity_logger.py and wired it into rpi_companion/isdc_lora_kill.py and rpi_companion/rpi5_cam_stream.py to capture every incoming SPI0 LoRa RF packet (raw hex, RSSI, SNR, freq, decoded KillFrame fields, freshness), every incoming USB ESP32 LoRa RX JSON packet (raw JSON/line, chip, freq, RSSI, SNR, kill state), UDP :14555 queries/ACKs, outgoing LoRa TX ACK frames, Kill FSM stage transitions, MAV_CMD_DO_SET_MODE / MAV_CMD_COMPONENT_ARM_DISARM commands sent to Pixhawk, STATUSTEXT broadcasts, SET_CAM_CFG commands, and GCS-to-FC relayed MAVLink commands.
+
+Line 2 ("everything that the rpi does has to be logged except if the feature that it is logging is not connected for example the usb cam, also do one more thing, this logs have to be in json, csv or any relavant format which can easily displayed..."):
+Added connected-feature state tracking in RpiActivityLogger and gated camera, I2C atmospheric sensor, GPIO kill, Pixhawk UART, SPI0 LoRa, and USB LoRa RX logging so disconnected features (such as an absent USB/CSI camera or disconnected I2C sensor) produce zero log entries. Configured the logger to write simultaneously to three easily displayed formats under evidence_out/Logs/: line-delimited JSON (.jsonl), spreadsheet CSV (.csv), and a self-contained offline filterable HTML viewer (.html). Added unit tests in tests/test_rpi_camera_backend.py and updated setup_companion.sh, Deploy_To_RPi.ps1, and release.yml.

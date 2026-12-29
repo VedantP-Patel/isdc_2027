@@ -1,0 +1,73 @@
+Prompt Timestamp: 2026-12-29T16:25:56+05:30
+
+Summary of Changes:
+Reworked tools/rpi_desktop/setup_rpi5_display.sh so that when executed on a Linux workstation it functions just like tools/rpi_desktop/RPi5_Desktop.bat and tools/rpi_desktop/connect_rpi5_display.ps1 on Windows, while preserving full backward compatibility when executed on the Raspberry Pi itself for xrdp/mDNS/USB-NCM setup.
+
+Detailed Changes:
+1. Added Linux Desktop Launcher mode to tools/rpi_desktop/setup_rpi5_display.sh:
+   - Implemented CLI flags matching connect_rpi5_display.ps1: --user / -u (default pi), --host / --host-ip (or positional host IP), --rescan, --ssh-only, --dry-run, and -h / --help, plus --rpi-setup / --setup-only and --usb-gadget for Pi-side installation.
+   - Added JSON host cache support at ~/.isdc_rpi5_display.json for instant reconnection when port 3389 is reachable.
+   - Added fast parallel Python 3 network discovery scanning USB-C OTG defaults (10.55.0.1, 192.168.7.2), ARP/neighbor Raspberry Pi MAC OUIs and 169.254.x.y link-local neighbors, mDNS (raspberrypi.local, rpi5.local), and active IPv4 /24 subnets on ports 3389 and 22 using batched non-blocking sockets.
+   - Added interactive multi-host selection, manual IP / rescan fallback, SSH-only mode, and automatic SSH bootstrap of xrdp + mDNS + ~/.xsession onto the Raspberry Pi when port 22 is open and port 3389 is closed.
+   - Added Linux graphical RDP launch supporting xfreerdp3, xfreerdp, wlfreerdp3, wlfreerdp, remmina, krdc, rdesktop, and gnome-connections, with optional Linux keyring (secret-tool) password lookup/storage and FreeRDP auto-install prompt if no RDP client is installed.
+2. Preserved Raspberry Pi setup mode in tools/rpi_desktop/setup_rpi5_display.sh:
+   - Automatically runs RPi-side xrdp/xorgxrdp/avahi-daemon/dbus-x11/xfce4-fallback/~/.xsession and optional --usb-gadget setup when invoked with --rpi-setup, --usb-gadget, or when uploaded and executed from /tmp/setup_rpi5_display.sh over SSH or on a Raspberry Pi host.
+3. Updated tools/rpi_desktop/connect_rpi5_display.ps1:
+   - Updated the remote SSH bootstrap invocation on line 257 to pass --rpi-setup explicitly when running /tmp/setup_rpi5_display.sh on the Raspberry Pi.
+4. Initialized workspace prompt audit trail ruleset (.agents/rules/prompt-audit-trail.md) and tracking files under prompts/.
+
+Verification Results:
+- bash -n across rpi_companion/*.sh, tools/release/*.sh, and tools/rpi_desktop/*.sh passed with exit code 0.
+- ./tools/rpi_desktop/setup_rpi5_display.sh --help and --dry-run executed cleanly with exit code 0.
+- Simulated end-to-end launcher test against a local TCP listener on port 3389 with mocked xfreerdp3 verified --host connection, ~/.isdc_rpi5_display.json cache creation, and fast cache-hit reconnection on subsequent run.
+- Simulated --dry-run test with mocked ip neigh output verified Raspberry Pi MAC OUI detection (D8-3A-DD-11-22-33) and open port 3389 reporting.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T16:32:33+05:30
+
+Summary of Changes:
+Fixed the FreeRDP command-line conflict in tools/rpi_desktop/setup_rpi5_display.sh that caused xfreerdp3 to exit immediately with status 22 ("Smart sizing and dynamic resolution are mutually exclusive options"), and improved FreeRDP 3 credential passing and Wayland client fallback.
+
+Detailed Changes:
+1. Removed mutually exclusive smart-sizing flags in launch_rdp_window() inside tools/rpi_desktop/setup_rpi5_display.sh:
+   - Removed +smart-sizing from the FreeRDP 3 (xfreerdp3, sdl-freerdp3, wlfreerdp3) argument list while retaining +dynamic-resolution so window resizing updates the remote desktop resolution cleanly without FreeRDP error 22.
+   - Removed /smart-sizing from the FreeRDP 2 (xfreerdp, wlfreerdp) argument list while retaining /dynamic-resolution for the same compatibility.
+2. Improved FreeRDP 3 password passing and client fallback:
+   - Switched FreeRDP 3 password-authenticated launches to pass the argument list plus /p:<password> over stdin via /args-from:stdin instead of /from-stdin, ensuring xrdp receives credentials for automatic login without exposing the password in process listings.
+   - Added sdl-freerdp3 to the RDP client candidate list (preferring it on pure Wayland sessions before deprecated wlfreerdp3, and as an X11 fallback after xfreerdp3).
+
+Verification Results:
+- bash -n tools/rpi_desktop/setup_rpi5_display.sh and --help passed with exit code 0.
+- Real xfreerdp3 3.33.1 invocation via setup_rpi5_display.sh --host 127.0.0.1 against a local TCP listener on port 3389 with DISPLAY=:99 passed all FreeRDP command-line parsing (exited 136 only on missing X server for :99, no status 22 error).
+- End-to-end launcher tests with mocked xfreerdp3 and secret-tool verified both the /args-from:stdin saved-password path and the no-password cached fast-reconnect path.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T16:39:59+05:30
+
+Summary of Changes:
+Implemented a thread-safe RPi 5 activity, LoRa, and command logger (rpi_companion/rpi_activity_logger.py) integrated across rpi_companion/isdc_lora_kill.py and rpi_companion/rpi5_cam_stream.py, emitting JSON Lines (.jsonl), spreadsheet CSV (.csv), and a self-contained offline interactive HTML viewer (.html) under evidence_out/Logs/, while suppressing log output for disconnected hardware features such as an absent USB/CSI camera.
+
+Detailed Changes:
+1. Added rpi_companion/rpi_activity_logger.py:
+   - Implemented RpiActivityLogger writing crash-safe line-buffered JSONL, CSV, and periodically refreshed (every 3s when dirty plus on close via atomic rename) self-contained offline HTML dashboard logs under evidence_out/Logs/Rpi_Activity_<timestamp>_IST.{jsonl,csv,html}.
+   - Implemented connected-feature tracking (set_feature_connected, is_feature_connected, log_if_connected, log_throttled with require_feature) and disk-space / file-rotation guards (128 MB min free disk, 50 MB max log part size, 2000-event bounded HTML buffer).
+   - Implemented summarize_mavlink_packet() and kill_cmd_name() helpers to decode MAVLink v1/v2 commands (COMMAND_LONG, SET_MODE, STATUSTEXT) and LoRa KillFrame commands cleanly without external dependencies.
+2. Integrated logging into rpi_companion/isdc_lora_kill.py:
+   - Logged all incoming SPI0 LoRa RX frames (valid KillFrames and raw/non-KillFrame packets with RSSI, SNR, epoch, nonce, cmd, freshness, raw hex) and all outgoing SPI0 LoRa TX ACK frames, plus live SPI0 lock/watchdog loss events.
+   - Preserved raw JSON and serial lines in _UsbEspKillRxReader and logged USB ESP32 LoRa RX lock/disconnect and every incoming LORA_USB_RX message when connected.
+   - Logged UDP :14555 status query RX and ACK TX, Spotter link-loss resets, Pixhawk UART connect/disconnect/mode/arm state changes, Kill FSM stage transitions, and outgoing MAV_CMD_DO_SET_MODE / MAV_CMD_COMPONENT_ARM_DISARM commands.
+   - Logged GPIO kill triggers/relay changes only when GPIO pins are configured, and I2C atmospheric sensor detections/5s samples/disconnects only when an I2C sensor is connected, plus BME CSV session events.
+3. Integrated logging into rpi_companion/rpi5_cam_stream.py:
+   - Logged companion startup/shutdown, active GCS peer connections, ISDC_HELLO, SET_CAM_CFG, and GCS-to-Pixhawk relayed MAVLink commands (when FC UART is connected), plus 15s RPi health and undervoltage alerts.
+   - Gated camera logging strictly on a connected camera stream: logs CAM_OPENED, CAM_CLOSED, CH9 PHOTO_CAPTURED, VIDEO_SEG_START/STOP, and 15s CAM_STREAM_STATS only when a CSI/USB camera is present, emitting zero camera logs when no camera is attached.
+4. Packaging and tests:
+   - Added evidence_out/Logs directory creation to rpi_companion/setup_companion.sh.
+   - Added rpi_activity_logger.py to tools/release/Deploy_To_RPi.ps1 and .github/workflows/release.yml.
+   - Added unit tests in tests/test_rpi_camera_backend.py covering JSONL/CSV/HTML formatting, HTML script-tag escaping, MAVLink command decoding, SPI0/USB LoRa RX/TX and Kill FSM command logging, UDP :14555 logging, and strict suppression of disconnected camera and I2C logs.
+
+Verification Results:
+- python3 -m py_compile rpi_companion/*.py passed with exit code 0.
+- bash -n across rpi_companion/*.sh, tools/release/*.sh, and tools/rpi_desktop/*.sh passed with exit code 0.
+- python3 -m pytest tests/test_rpi_camera_backend.py -v passed all 15 tests in 0.28s. (Note: gcs/exporter/test_exporter.py was skipped/errored on collection because cv2 is not installed in the host system Python.)

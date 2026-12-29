@@ -254,7 +254,7 @@ function Bootstrap-RdpViaSsh {
     Write-Host "[SSH] Connecting to $Usr@$Ip (type your password below; characters stay hidden)..." -ForegroundColor Cyan
     $cmdText = (Get-Content -Raw -Path $SetupSh) -replace "`r`n", "`n"
     $b64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($cmdText))
-    $remoteCmd = "echo $b64 | base64 -d > /tmp/setup_rpi5_display.sh && bash /tmp/setup_rpi5_display.sh && rm -f /tmp/setup_rpi5_display.sh"
+    $remoteCmd = "echo $b64 | base64 -d > /tmp/setup_rpi5_display.sh && bash /tmp/setup_rpi5_display.sh --rpi-setup && rm -f /tmp/setup_rpi5_display.sh"
     $sshArgs = "-t -o ConnectTimeout=8 -o ServerAliveInterval=5 -o StrictHostKeyChecking=accept-new $Usr@$Ip `"$remoteCmd`""
     $proc = Start-Process -FilePath "ssh.exe" -ArgumentList $sshArgs -NoNewWindow -Wait -PassThru
     Write-Host "[SSH] Finished with exit code $($proc.ExitCode). Checking port 3389..." -ForegroundColor DarkGray

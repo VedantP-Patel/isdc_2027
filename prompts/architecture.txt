@@ -1,0 +1,36 @@
+Prompt Timestamp: 2026-12-29T16:25:56+05:30
+
+Architecture Changes:
+1. Dual-Mode Desktop Launcher and Target Provisioner (tools/rpi_desktop/setup_rpi5_display.sh):
+   - Previously, tools/rpi_desktop/setup_rpi5_display.sh served solely as a target-side provisioning script executed on the Raspberry Pi 5, leaving Linux operators without a desktop launcher parallel to RPi5_Desktop.bat + connect_rpi5_display.ps1.
+   - Added a Linux host launcher component inside setup_rpi5_display.sh backed by an embedded Python 3 network discovery helper (selectors-based batched non-blocking TCP probing on ports 3389 and 22, iproute2/ARP neighbor inspection, mDNS lookup, and JSON caching at ~/.isdc_rpi5_display.json).
+   - Added a Linux RDP client adapter layer supporting xfreerdp3, xfreerdp, wlfreerdp3, wlfreerdp, remmina, krdc, rdesktop, and gnome-connections, with optional freedesktop secret-tool keyring credential integration.
+2. Windows-to-RPi Bootstrap Interface (tools/rpi_desktop/connect_rpi5_display.ps1):
+   - Updated the SSH remote execution string to invoke bash /tmp/setup_rpi5_display.sh --rpi-setup explicitly, while keeping automatic /tmp/setup_rpi5_display.sh detection in setup_rpi5_display.sh for backward compatibility.
+3. Dependencies and Packaging:
+   - Requires standard Linux bash, python3, and OpenSSH client (ssh) plus an X11/Wayland RDP client (xfreerdp3 already detected; optional auto-install prompt provided).
+   - Preserves existing CI and release bundle paths (tools/rpi_desktop/setup_rpi5_display.sh) and rpi_companion/setup_companion.sh --usb-gadget integration without altering file layout.
+4. Project Tracking Infrastructure:
+   - Added .agents/rules/prompt-audit-trail.md and prompts/ tracking files per global workspace rules.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T16:32:33+05:30
+
+Architecture Changes:
+No structural architecture changes. The Linux RDP client adapter inside tools/rpi_desktop/setup_rpi5_display.sh was adjusted within launch_rdp_window() to drop the mutually exclusive smart-sizing flag in favor of dynamic-resolution, include sdl-freerdp3 in the client preference order, and feed FreeRDP 3 credentials via /args-from:stdin when a password is supplied.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T16:39:59+05:30
+
+Architecture Changes:
+1. Structured RPi Activity & LoRa Logger Component (rpi_companion/rpi_activity_logger.py):
+   - Added a zero-dependency, RLock-protected RpiActivityLogger shared between the 50 Hz RpiKillMonitor background thread and the main StandaloneCamCompanion loop.
+   - Outputs three synchronized formats per session in evidence_out/Logs/: Rpi_Activity_<timestamp>_IST.jsonl (NDJSON), .csv (tabular CSV), and .html (offline filterable/searchable log viewer refreshed atomically every 3s when dirty and on shutdown).
+   - Maintains a live connected-feature registry (lora_spi0, lora_usb, pixhawk_uart, camera, i2c_atmo, gpio_kill, gcs_peer) so hardware subsystems that are absent or disconnected do not emit log events.
+2. Companion Telemetry & Command Instrumentation:
+   - isdc_lora_kill.py instruments SPI0 SX127x RX/TX, USB ESP32 LoRa RX JSON streams, UDP :14555 status queries/ACKs, Pixhawk UART state changes, Kill FSM transitions, MAVLink command transmissions, GPIO kill edges, I2C sensors, and BME CSV logger sessions.
+   - rpi5_cam_stream.py instruments companion lifecycle, RPi thermal/undervoltage health, GCS peer discovery and MAVLink command relays, and (only when a camera is connected) camera open/close, stream stats, CH9 photo capture, and auto video recording segments.
+3. Deployment & Packaging Updates:
+   - Added rpi_activity_logger.py to tools/release/Deploy_To_RPi.ps1 and .github/workflows/release.yml, and added evidence_out/Logs creation to rpi_companion/setup_companion.sh.

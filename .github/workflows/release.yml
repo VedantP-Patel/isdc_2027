@@ -248,7 +248,7 @@ jobs:
           cp rpi_companion/requirements-rpi.txt "$ROOT/rpi_companion/"
           cp pixhawk/ardupilot_6c_mini.param "$ROOT/pixhawk/"
           cp pixhawk/scripts/rpi_atmo_bridge.lua "$ROOT/pixhawk/scripts/" 2>/dev/null || true
-          cp rpi_companion/isdc_companion_entry.sh rpi_companion/rpi5_cam_stream.py rpi_companion/isdc_lora_kill.py rpi_companion/rpi_camera_backend.py rpi_companion/install_autostart.sh rpi_companion/setup_companion.sh "$ROOT/rpi_companion/"
+          cp rpi_companion/isdc_companion_entry.sh rpi_companion/rpi5_cam_stream.py rpi_companion/isdc_lora_kill.py rpi_companion/rpi_activity_logger.py rpi_companion/rpi_camera_backend.py rpi_companion/install_autostart.sh rpi_companion/setup_companion.sh "$ROOT/rpi_companion/"
           cp rpi_companion/setup_companion.sh "$ROOT/"
           chmod +x "$ROOT"/*.sh "$ROOT"/rpi_companion/*.sh 2>/dev/null || true
 

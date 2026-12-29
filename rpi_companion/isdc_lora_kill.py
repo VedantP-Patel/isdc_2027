@@ -18,6 +18,12 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
+from rpi_activity_logger import (
+    RpiActivityLogger,
+    kill_cmd_name,
+    summarize_mavlink_packet,
+)
+
 _IST_TZ = timezone(timedelta(hours=5, minutes=30))
 
 try:
@@ -642,6 +648,9 @@ class RpiPixhawkUartBridge:
         self.land_started_at = 0.0
         self.hover_mode_id = 2.0
         self.last_stage_tx = 0.0
+        self.activity_logger: Optional[Any] = None
+        self._prev_armed: Optional[bool] = None
+        self._prev_custom_mode: Optional[int] = None
 
     @staticmethod
     def candidate_uart_ports(exclude_port: str = "") -> List[str]:
@@ -707,6 +716,14 @@ class RpiPixhawkUartBridge:
                 self.probe_buf.clear()
                 self.last_rx_at = now
                 print(f"[ISDC-FC-UART] Pixhawk detected on {self.port_label} @ {self.baud}", flush=True)
+                act = getattr(self, "activity_logger", None)
+                if act is not None:
+                    act.set_feature_connected("pixhawk_uart", True, f"{self.port_label}@{self.baud}")
+                    act.log(
+                        "PIXHAWK", "INTERNAL", "PIXHAWK_UART", "FC_UART_CONNECTED",
+                        f"Pixhawk UART detected on {self.port_label} @ {self.baud}",
+                        data={"port": self.port_label, "baud": self.baud},
+                    )
                 self._inspect_mav_frames()
                 return
 
@@ -783,12 +800,50 @@ class RpiPixhawkUartBridge:
             self.land_started_at = 0.0
             self.last_stage_tx = 0.0
             print(f"[ISDC-KILL-FSM] STAGE=HOVER_WAIT (mode={int(self.hover_mode_id)}, gps_sats={self.gps_sats})", flush=True)
+            act = getattr(self, "activity_logger", None)
+            if act is not None and self.fd is not None:
+                act.log(
+                    "COMMAND", "INTERNAL", "KILL_FSM", "KILL_FSM_STAGE",
+                    f"Kill FSM -> HOVER_WAIT (mode={int(self.hover_mode_id)}, gps_sats={self.gps_sats})",
+                    kill_stage=self.kill_stage,
+                    data={"hover_mode_id": int(self.hover_mode_id), "gps_sats": self.gps_sats},
+                )
 
     def reset_kill_fsm(self) -> None:
-        if self.kill_stage != "IDLE":
-            print(f"[ISDC-KILL-FSM] RESET {self.kill_stage} -> IDLE", flush=True)
+        prev = self.kill_stage
+        if prev != "IDLE":
+            print(f"[ISDC-KILL-FSM] RESET {prev} -> IDLE", flush=True)
         self.kill_stage = "IDLE"
         self.land_started_at = 0.0
+        act = getattr(self, "activity_logger", None)
+        if prev != "IDLE" and act is not None and self.fd is not None:
+            act.log(
+                "COMMAND", "INTERNAL", "KILL_FSM", "KILL_FSM_RESET",
+                f"Kill FSM reset {prev} -> IDLE",
+                kill_stage=self.kill_stage,
+                data={"previous_stage": prev},
+            )
+
+    def _send_kill_cmd(self, cmd_id: int, p1: float, p2: float, cmd_label: str) -> None:
+        pkt = build_cmd_long(cmd_id, p1, p2, self.tx_seq, self.fc_sys_id)
+        self.write_bytes(pkt)
+        self.tx_seq = (self.tx_seq + 1) & 0xFF
+        act = getattr(self, "activity_logger", None)
+        if act is not None:
+            act.log(
+                "COMMAND", "TX", "KILL_FSM", "CMD_KILL_FSM_TX",
+                f"Sent {cmd_label} (cmd={cmd_id}, p1={p1}, p2={p2}) to FC sys={self.fc_sys_id}",
+                kill_stage=self.kill_stage,
+                command=f"{cmd_label}({p1},{p2})",
+                data={
+                    "cmd_id": cmd_id,
+                    "cmd_name": cmd_label,
+                    "param1": p1,
+                    "param2": p2,
+                    "target_sys": self.fc_sys_id,
+                    "port": self.port_label,
+                },
+            )
 
     def step_safe_kill(self) -> None:
         if self.fd is None or self.kill_stage == "IDLE":
@@ -798,15 +853,12 @@ class RpiPixhawkUartBridge:
             if (now - self.kill_started_at) >= 2.0:
                 self.kill_stage = "LAND_SENT"
                 self.land_started_at = now
-                self.last_stage_tx = 0.0
                 print("[ISDC-KILL-FSM] STAGE=LAND_SENT (mode=9)", flush=True)
-                self.write_bytes(build_cmd_long(176, 1.0, 9.0, self.tx_seq, self.fc_sys_id))  # LAND(9)
-                self.tx_seq = (self.tx_seq + 1) & 0xFF
+                self._send_kill_cmd(176, 1.0, 9.0, "MAV_CMD_DO_SET_MODE")
                 self.last_stage_tx = now
             elif (now - self.last_stage_tx) >= 0.4:
                 self.last_stage_tx = now
-                self.write_bytes(build_cmd_long(176, 1.0, self.hover_mode_id, self.tx_seq, self.fc_sys_id))
-                self.tx_seq = (self.tx_seq + 1) & 0xFF
+                self._send_kill_cmd(176, 1.0, self.hover_mode_id, "MAV_CMD_DO_SET_MODE")
         elif self.kill_stage == "LAND_SENT":
             land_elapsed = now - (self.land_started_at or self.kill_started_at)
             # Confirm landed state -> transition to Disarm
@@ -818,17 +870,23 @@ class RpiPixhawkUartBridge:
                 self.kill_stage = "DISARM_SENT"
                 self.last_stage_tx = 0.0
                 print("[ISDC-KILL-FSM] STAGE=DISARM_SENT (cmd=400)", flush=True)
+                act = getattr(self, "activity_logger", None)
+                if act is not None:
+                    act.log(
+                        "COMMAND", "INTERNAL", "KILL_FSM", "KILL_FSM_STAGE",
+                        "Kill FSM -> DISARM_SENT (touchdown confirmed)",
+                        kill_stage=self.kill_stage,
+                        data={"landed_state": self.landed_state, "rel_alt_m": round(self.rel_alt_m, 2)},
+                    )
             elif (now - self.last_stage_tx) >= 0.4:
                 self.last_stage_tx = now
-                self.write_bytes(build_cmd_long(176, 1.0, 9.0, self.tx_seq, self.fc_sys_id))  # MAV_CMD_DO_SET_MODE -> LAND(9)
-                self.tx_seq = (self.tx_seq + 1) & 0xFF
+                self._send_kill_cmd(176, 1.0, 9.0, "MAV_CMD_DO_SET_MODE")
         elif self.kill_stage == "DISARM_SENT":
             if not self.fc_armed:
                 return
             if (now - self.last_stage_tx) >= 0.4:
                 self.last_stage_tx = now
-                self.write_bytes(build_cmd_long(400, 0.0, 0.0, self.tx_seq, self.fc_sys_id))  # MAV_CMD_COMPONENT_ARM_DISARM -> Disarm
-                self.tx_seq = (self.tx_seq + 1) & 0xFF
+                self._send_kill_cmd(400, 0.0, 0.0, "MAV_CMD_COMPONENT_ARM_DISARM")
 
     def poll_forward_to_gcs(self, gcs_sock: socket.socket, targets: List[str], mav_port: int) -> None:
         self.ensure_connected()
@@ -909,11 +967,34 @@ class RpiPixhawkUartBridge:
                 custom_mode, _t, _ap, base_mode = struct.unpack("<IBBB", p[:7])
                 self.fc_custom_mode = custom_mode
                 self.fc_armed = bool(base_mode & 128)
+                act = getattr(self, "activity_logger", None)
+                if act is not None and self.fd is not None:
+                    prev_arm = getattr(self, "_prev_armed", None)
+                    prev_mode = getattr(self, "_prev_custom_mode", None)
+                    if prev_arm is None or prev_arm != self.fc_armed or prev_mode != self.fc_custom_mode:
+                        self._prev_armed = self.fc_armed
+                        self._prev_custom_mode = self.fc_custom_mode
+                        mode_name = _COPTER_MODES.get(self.fc_custom_mode, f"MODE_{self.fc_custom_mode}")
+                        act.log(
+                            "PIXHAWK", "RX", "PIXHAWK_UART", "FC_STATE_CHANGE",
+                            f"FC {'ARMED' if self.fc_armed else 'DISARMED'} mode={mode_name} alt={self.rel_alt_m:.2f}m",
+                            kill_stage=self.kill_stage,
+                            data={
+                                "armed": self.fc_armed,
+                                "mode": mode_name,
+                                "custom_mode": self.fc_custom_mode,
+                                "rel_alt_m": round(self.rel_alt_m, 2),
+                                "gps_sats": self.gps_sats,
+                            },
+                        )
             elif msg_id == 2:
                 p = payload.ljust(12, b"\x00")
                 t_unix_us, = struct.unpack("<Q", p[:8])
                 if t_unix_us > 1_600_000_000_000_000:
                     self.time_offset_s = (t_unix_us / 1_000_000.0) - time.time()
+                    act = getattr(self, "activity_logger", None)
+                    if act is not None:
+                        act.set_time_offset(self.time_offset_s)
             elif msg_id == 24:
                 p = payload.ljust(30, b"\x00")
                 _t, lat_i, lon_i, _alt_i = struct.unpack("<Qiii", p[:20])
@@ -980,12 +1061,21 @@ class RpiPixhawkUartBridge:
 
     def close(self) -> None:
         if self.fd is not None:
+            old_port = self.port_label
             try:
                 os.close(self.fd)
             except OSError:
                 pass
             self.fd = None
             self.port_label = None
+            act = getattr(self, "activity_logger", None)
+            if act is not None and act.is_feature_connected("pixhawk_uart"):
+                act.set_feature_connected("pixhawk_uart", False)
+                act.log(
+                    "PIXHAWK", "INTERNAL", "PIXHAWK_UART", "FC_UART_DISCONNECTED",
+                    f"Pixhawk UART disconnected ({old_port or 'unknown'})",
+                    data={"port": old_port},
+                )
 
 
 def _default_evidence_dir() -> str:
@@ -1299,6 +1389,8 @@ class _UsbEspKillRxReader:
             "snr": snr,
             "freq_mhz": freq,
             "rf_chip": str(obj.get("rf_chip", "SX1278")),
+            "reg42": str(obj.get("reg42", "")),
+            "raw": obj,
         }
 
     def close(self) -> None:
@@ -1411,6 +1503,8 @@ class _UsbEspKillRxReader:
                 self.rf_label = f"{parsed['rf_chip']}@{parsed['freq_mhz']:.1f}(USB:{os.path.basename(self.port_label or '')})"
                 self.freq_mhz = parsed["freq_mhz"]
                 self.last_msg_at = ts
+                parsed["raw_line"] = raw_line.strip()
+                parsed["port"] = self.port_label
                 updates.append(parsed)
         return updates
 
@@ -1578,9 +1672,16 @@ class _RpiI2cBmeFallback:
 class RpiKillMonitor:
     """Combines RPi 5 LoRa RF + Drone USB ESP32 RX + Pixhawk UART (/dev/ttyAMA0) kill enforcement."""
 
-    def __init__(self, exclude_uart_port: str = "", evidence_dir: Optional[str] = None, rc_log_channel: int = 9) -> None:
+    def __init__(
+        self,
+        exclude_uart_port: str = "",
+        evidence_dir: Optional[str] = None,
+        rc_log_channel: int = 9,
+        activity_logger: Optional[Any] = None,
+    ) -> None:
         self._lock = threading.Lock()
         self._t0 = time.monotonic()
+        self.activity_logger = activity_logger if activity_logger is not None else RpiActivityLogger(out_dir=evidence_dir)
         self._spi_disabled = _load_companion_env().get("LORA_DISABLE_SPI", "").strip().lower() in ("1", "true", "yes")
         self.radio = None if self._spi_disabled else probe_rpi5_lora()
         self.last_radio_probe_at = time.monotonic()
@@ -1589,11 +1690,26 @@ class RpiKillMonitor:
         self._resync_candidate: Optional[Tuple[int, int]] = None
         self.gpio_kill = _DirectGpioKill()
         self.fc_uart = RpiPixhawkUartBridge(exclude_port=exclude_uart_port)
+        self.fc_uart.activity_logger = self.activity_logger
         self.usb_rx = _UsbEspKillRxReader(
             exclude_ports_fn=lambda: {self.fc_uart.port_label or "", self.fc_uart.probe_dev or ""}
         )
         self.bme_logger = RpiBmeRcCsvLogger(out_dir=evidence_dir, rc_channel=rc_log_channel, hz=2.0)
         self.i2c_bme = _RpiI2cBmeFallback()
+        self._last_relay_logged: Optional[bool] = None
+        if self.radio is not None:
+            self.activity_logger.set_feature_connected("lora_spi0", True, self.radio.name)
+            self.activity_logger.log(
+                "LORA", "INTERNAL", "LORA_SPI0", "LORA_SPI_LOCKED",
+                f"SPI0 LoRa initialized: {self.radio.name}",
+                lora_rf_chip=self.radio.name,
+                lora_freq_mhz=self.radio.freq_mhz,
+                data={"radio_name": self.radio.name, "freq_mhz": self.radio.freq_mhz},
+            )
+        if self.gpio_kill.in_pin is not None or self.gpio_kill.out_pin is not None:
+            self.activity_logger.set_feature_connected(
+                "gpio_kill", True, f"in={self.gpio_kill.in_pin},out={self.gpio_kill.out_pin}"
+            )
         self.udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.udp_sock.setblocking(False)
@@ -1632,6 +1748,16 @@ class RpiKillMonitor:
     def emit_statustext(self, severity: int, text: str, gcs_sock: socket.socket, gcs_targets: List[str], mav_port: int) -> None:
         msg_b = text[:50].encode("ascii", errors="ignore").ljust(50, b"\x00")
         self._broadcast_mav(253, struct.pack("<B50s", severity, msg_b), gcs_sock, gcs_targets, mav_port)
+        act = getattr(self, "activity_logger", None)
+        if act is not None:
+            act.log(
+                "COMMAND", "TX", "MAV_STATUSTEXT", "MAV_STATUSTEXT_TX",
+                f"STATUSTEXT(sev={severity}): {text}",
+                kill_state=self.state,
+                kill_stage=self.fc_uart.kill_stage,
+                command=f"STATUSTEXT:{text}",
+                data={"severity": severity, "text": text, "gcs_targets": list(gcs_targets), "uart_connected": self.fc_uart.fd is not None},
+            )
 
     def _push_kill_telemetry(self, now: float, gcs_sock: socket.socket, gcs_targets: List[str], mav_port: int) -> None:
         # Register companion route with ArduPilot MAVLink_routing every 1.0 s
@@ -1696,6 +1822,9 @@ class RpiKillMonitor:
             self.usb_rx.close()
         self.bme_logger.close()
         self.fc_uart.close()
+        act = getattr(self, "activity_logger", None)
+        if act is not None:
+            act.close()
 
     def _is_fresh(self, epoch: int, nonce: int, now: Optional[float] = None) -> bool:
         if epoch > self.last_epoch:
@@ -1725,6 +1854,7 @@ class RpiKillMonitor:
             now = time.monotonic()
             killed_edge = False
             alert: Optional[str] = None
+            act = getattr(self, "activity_logger", None)
 
             usb_rx = getattr(self, "usb_rx", None)
             usb_active = bool(usb_rx is not None and usb_rx.claimed_port is not None)
@@ -1751,6 +1881,15 @@ class RpiKillMonitor:
                                     self.freq_mhz = r.freq_mhz
                                     self.last_radio_check_at = time.monotonic()
                                     print(f"[ISDC-CAM] LoRa RF locked live: {r.name}", flush=True)
+                                    if act is not None:
+                                        act.set_feature_connected("lora_spi0", True, r.name)
+                                        act.log(
+                                            "LORA", "INTERNAL", "LORA_SPI0", "LORA_SPI_LOCKED",
+                                            f"SPI0 LoRa locked live: {r.name}",
+                                            lora_rf_chip=r.name,
+                                            lora_freq_mhz=r.freq_mhz,
+                                            data={"radio_name": r.name, "freq_mhz": r.freq_mhz},
+                                        )
                                 else:
                                     try:
                                         r.close()
@@ -1765,12 +1904,21 @@ class RpiKillMonitor:
             ):
                 self.last_radio_check_at = now
                 if not self.radio.ensure_rx_healthy():
+                    lost_name = self.radio.name
                     print("[ISDC-CAM] LoRa SPI watchdog lost chip; scheduling re-probe", flush=True)
                     try:
                         self.radio.close()
                     except Exception:
                         pass
                     self.radio = None
+                    if act is not None:
+                        act.set_feature_connected("lora_spi0", False)
+                        act.log(
+                            "LORA", "INTERNAL", "LORA_SPI0", "LORA_SPI_LOST",
+                            f"SPI0 LoRa watchdog lost {lost_name}",
+                            lora_rf_chip=lost_name,
+                            data={"radio_name": lost_name},
+                        )
 
             # 0. Optional Direct Physical GPIO Kill Switch
             direct_gpio_killed = self.gpio_kill.poll_triggered()
@@ -1781,6 +1929,14 @@ class RpiKillMonitor:
                 if prev != "TRIGGERED":
                     killed_edge = True
                     alert = f"RPi5 GPIO{self.gpio_kill.in_pin} KILL -> 2s HOVER+LAND+DISARM"
+                    if act is not None and act.is_feature_connected("gpio_kill"):
+                        act.log(
+                            "GPIO", "RX", "GPIO_KILL", "GPIO_KILL_TRIGGERED",
+                            f"Physical GPIO{self.gpio_kill.in_pin} kill triggered",
+                            kill_state=self.state,
+                            kill_stage=self.fc_uart.kill_stage,
+                            data={"in_pin": self.gpio_kill.in_pin},
+                        )
 
             # 1. SPI0 LoRa RX
             if self.radio is not None:
@@ -1790,7 +1946,46 @@ class RpiKillMonitor:
                     self.rssi_dbm = rssi
                     self.snr_db = snr
                     decoded = decode_kill_frame(raw)
-                    if decoded and self._is_fresh(decoded[0], decoded[1], now):
+                    is_fresh = bool(decoded and self._is_fresh(decoded[0], decoded[1], now))
+                    if act is not None:
+                        if decoded is not None:
+                            d_ep, d_nn, d_cmd, d_ack = decoded
+                            d_name = kill_cmd_name(d_cmd)
+                            act.log(
+                                "LORA", "RX", "LORA_SPI0", "LORA_RX_FRAME",
+                                f"SPI0 LoRa RX {d_name} (epoch={d_ep} nonce={d_nn} fresh={is_fresh} RSSI={rssi}dBm SNR={snr:.1f}dB)",
+                                lora_rf_chip=self.radio.name,
+                                lora_freq_mhz=self.radio.freq_mhz,
+                                lora_rssi_dbm=rssi,
+                                lora_snr_db=snr,
+                                kill_state=self.state,
+                                command=d_name,
+                                data={
+                                    "valid": True,
+                                    "fresh": is_fresh,
+                                    "epoch": d_ep,
+                                    "nonce": d_nn,
+                                    "cmd": d_cmd,
+                                    "cmd_name": d_name,
+                                    "ack_flag": d_ack,
+                                    "raw_hex": raw.hex(),
+                                    "len": len(raw),
+                                },
+                                now=now,
+                            )
+                        else:
+                            act.log(
+                                "LORA", "RX", "LORA_SPI0", "LORA_RX_RAW",
+                                f"SPI0 LoRa RX non-KillFrame/invalid packet ({len(raw)}B, RSSI={rssi}dBm SNR={snr:.1f}dB)",
+                                lora_rf_chip=self.radio.name,
+                                lora_freq_mhz=self.radio.freq_mhz,
+                                lora_rssi_dbm=rssi,
+                                lora_snr_db=snr,
+                                kill_state=self.state,
+                                data={"valid": False, "raw_hex": raw.hex(), "len": len(raw)},
+                                now=now,
+                            )
+                    if decoded and is_fresh:
                         epoch, nonce, cmd, _ = decoded
                         self.last_epoch, self.last_nonce = epoch, nonce
                         self.last_rx_at = now
@@ -1802,15 +1997,61 @@ class RpiKillMonitor:
                             self.fc_uart.reset_kill_fsm()
                         elif prev != "TRIGGERED":
                             self.state = "ARMED_OK"
-                        ack = encode_kill_ack(epoch, nonce, cmd, rssi, snr, 0 if self.state == "TRIGGERED" else 1)
+                        relay_on = 0 if self.state == "TRIGGERED" else 1
+                        ack = encode_kill_ack(epoch, nonce, cmd, rssi, snr, relay_on)
                         self.radio.send_tx(ack)
+                        if act is not None:
+                            cmd_lbl = kill_cmd_name(cmd)
+                            act.log(
+                                "LORA", "TX", "LORA_SPI0", "LORA_TX_ACK",
+                                f"SPI0 LoRa TX ACK for {cmd_lbl} (epoch={epoch} nonce={nonce} relay_on={relay_on})",
+                                lora_rf_chip=self.radio.name,
+                                lora_freq_mhz=self.radio.freq_mhz,
+                                lora_rssi_dbm=rssi,
+                                lora_snr_db=snr,
+                                kill_state=self.state,
+                                kill_stage=self.fc_uart.kill_stage,
+                                command=f"ACK_{cmd_lbl}",
+                                data={
+                                    "epoch": epoch,
+                                    "nonce": nonce,
+                                    "cmd": cmd,
+                                    "cmd_name": cmd_lbl,
+                                    "ack_flag": 0xAA,
+                                    "relay_on": relay_on,
+                                    "raw_hex": ack.hex(),
+                                },
+                                now=now,
+                            )
                         if self.state == "TRIGGERED" and prev != "TRIGGERED":
                             killed_edge = True
                             alert = f"RPi5 LoRa KILL -> 2s HOVER+LAND+DISARM (RSSI {rssi}dBm)"
 
             # 1b. Drone ESP32 LoRa RX via USB serial (/dev/ttyUSB* / /dev/ttyACM*)
             if usb_rx is not None:
-                for umsg in usb_rx.poll_updates(now):
+                prev_claimed = usb_rx.claimed_port
+                usb_msgs = usb_rx.poll_updates(now)
+                now_claimed = usb_rx.claimed_port
+                if act is not None:
+                    if prev_claimed is None and now_claimed is not None:
+                        act.set_feature_connected("lora_usb", True, usb_rx.rf_label)
+                        act.log(
+                            "LORA", "INTERNAL", "LORA_USB_ESP32", "LORA_USB_LOCKED",
+                            f"USB ESP32 LoRa RX locked on {now_claimed} ({usb_rx.rf_label})",
+                            lora_rf_chip=usb_rx.rf_label,
+                            lora_freq_mhz=usb_rx.freq_mhz,
+                            data={"port": now_claimed, "rf_label": usb_rx.rf_label},
+                            now=now,
+                        )
+                    elif prev_claimed is not None and now_claimed is None:
+                        act.set_feature_connected("lora_usb", False)
+                        act.log(
+                            "LORA", "INTERNAL", "LORA_USB_ESP32", "LORA_USB_LOST",
+                            f"USB ESP32 LoRa RX disconnected ({prev_claimed})",
+                            data={"port": prev_claimed},
+                            now=now,
+                        )
+                for umsg in usb_msgs:
                     if usb_rx.claimed_port:
                         self.fc_uart.exclude_port = usb_rx.claimed_port
                     self.freq_mhz = umsg["freq_mhz"]
@@ -1834,6 +2075,25 @@ class RpiKillMonitor:
                             self.state = "UNKNOWN"
                             self._resync_candidate = None
                             self.fc_uart.reset_kill_fsm()
+                    if act is not None:
+                        act.log(
+                            "LORA", "RX", "LORA_USB_ESP32", "LORA_USB_RX",
+                            f"USB LoRa RX {umsg.get('rf_chip', 'SX1278')} state={ust} RSSI={self.rssi_dbm}dBm SNR={self.snr_db:.1f}dB",
+                            lora_rf_chip=str(umsg.get("rf_chip", "SX1278")),
+                            lora_freq_mhz=self.freq_mhz,
+                            lora_rssi_dbm=self.rssi_dbm,
+                            lora_snr_db=self.snr_db,
+                            kill_state=ust,
+                            kill_stage=self.fc_uart.kill_stage,
+                            command=ust,
+                            data={
+                                "port": umsg.get("port") or usb_rx.claimed_port,
+                                "reg42": umsg.get("reg42", ""),
+                                "raw": umsg.get("raw"),
+                                "raw_line": umsg.get("raw_line"),
+                            },
+                            now=now,
+                        )
 
             # 2. Hotspot UDP :14555 — READ-ONLY status & diagnostic queries only (LoRa RF solely controls kill state)
             while True:
@@ -1848,15 +2108,37 @@ class RpiKillMonitor:
                             if self.radio is not None
                             else (usb_rx.rf_label if (usb_rx is not None and usb_rx.claimed_port) else "NO_LORA_SPI")
                         )
-                        ack_js = json.dumps({
+                        ack_obj = {
                             "ack": True,
                             "transport": "LORA_RF_ONLY",
                             "rf_chip": rf_lbl,
                             "kill_switch_state": self.state,
                             "fc_uart": self.fc_uart.port_label or "none",
                             "kill_stage": self.fc_uart.kill_stage,
-                        }).encode("utf-8")
+                        }
+                        ack_js = json.dumps(ack_obj).encode("utf-8")
                         self.udp_sock.sendto(ack_js, addr)
+                        if act is not None:
+                            req_txt = data.decode("utf-8", errors="ignore").strip()
+                            act.log(
+                                "LORA", "RX", "UDP_14555", "UDP_14555_QUERY_RX",
+                                f"UDP :14555 query from {addr[0]}:{addr[1]}",
+                                lora_rf_chip=rf_lbl,
+                                kill_state=self.state,
+                                kill_stage=self.fc_uart.kill_stage,
+                                data={"peer": f"{addr[0]}:{addr[1]}", "request": req_txt},
+                                now=now,
+                            )
+                            act.log(
+                                "LORA", "TX", "UDP_14555", "UDP_14555_ACK_TX",
+                                f"UDP :14555 ACK sent to {addr[0]}:{addr[1]} (state={self.state})",
+                                lora_rf_chip=rf_lbl,
+                                kill_state=self.state,
+                                kill_stage=self.fc_uart.kill_stage,
+                                command="UDP_STATUS_ACK",
+                                data={"peer": f"{addr[0]}:{addr[1]}", "response": ack_obj},
+                                now=now,
+                            )
                     except OSError:
                         pass
 
@@ -1864,12 +2146,33 @@ class RpiKillMonitor:
             # and reset the kill FSM so a lost/restarting Spotter never leaves the drone stuck in KILL.
             if not direct_gpio_killed and self.last_rx_at > 0 and (now - self.last_rx_at) > 2.5:
                 if self.state != "UNKNOWN":
-                    print(f"[ISDC-KILL-FSM] Spotter link lost (>2.5s) -> clearing {self.state} to UNKNOWN", flush=True)
+                    prev_st = self.state
+                    print(f"[ISDC-KILL-FSM] Spotter link lost (>2.5s) -> clearing {prev_st} to UNKNOWN", flush=True)
                     self.state = "UNKNOWN"
                     self._resync_candidate = None
                     self.fc_uart.reset_kill_fsm()
+                    if act is not None:
+                        act.log(
+                            "LORA", "INTERNAL", "LORA_LINK", "LORA_LINK_LOST",
+                            f"Spotter link lost (>2.5s); cleared {prev_st} -> UNKNOWN",
+                            kill_state=self.state,
+                            kill_stage=self.fc_uart.kill_stage,
+                            data={"previous_state": prev_st},
+                            now=now,
+                        )
 
-            self.gpio_kill.set_relay_killed(self.state == "TRIGGERED")
+            relay_killed = self.state == "TRIGGERED"
+            self.gpio_kill.set_relay_killed(relay_killed)
+            if act is not None and self.gpio_kill.out_pin is not None and getattr(self, "_last_relay_logged", None) != relay_killed:
+                self._last_relay_logged = relay_killed
+                act.log(
+                    "GPIO", "TX", "GPIO_KILL", "GPIO_RELAY_SET",
+                    f"GPIO{self.gpio_kill.out_pin} relay set killed={relay_killed}",
+                    kill_state=self.state,
+                    command=f"RELAY_{'CUT' if relay_killed else 'ARM'}",
+                    data={"out_pin": self.gpio_kill.out_pin, "killed": relay_killed},
+                    now=now,
+                )
             if killed_edge or self.state == "TRIGGERED":
                 self.fc_uart.trigger_safe_land_kill()
 
@@ -1877,8 +2180,16 @@ class RpiKillMonitor:
             self.fc_uart.poll_forward_to_gcs(gcs_sock, gcs_targets, mav_port)
             self._push_kill_telemetry(now, gcs_sock, gcs_targets, mav_port)
             i2c_reader = getattr(self, "i2c_bme", None)
+            prev_i2c_addr = getattr(i2c_reader, "addr", None) if i2c_reader is not None else None
             i2c_sample = i2c_reader.poll(now) if i2c_reader is not None else None
             i2c_chip_ovr: Optional[int] = None
+            if act is not None and prev_i2c_addr is not None and (i2c_reader is None or i2c_reader.addr is None):
+                act.set_feature_connected("i2c_atmo", False)
+                act.log(
+                    "SENSOR", "INTERNAL", "I2C_ATMO", "I2C_SENSOR_LOST",
+                    f"I2C atmospheric sensor disconnected (0x{prev_i2c_addr:02X})",
+                    now=now,
+                )
             if i2c_sample is not None:
                 cid, it_c, ip_hpa, ih_pct = i2c_sample
                 i2c_chip_ovr = cid
@@ -1891,12 +2202,35 @@ class RpiKillMonitor:
                     self.fc_uart.bme_hum_pct = ih_pct
                 if i2c_reader is not None and not getattr(i2c_reader, "announced", True):
                     i2c_reader.announced = True
+                    if act is not None:
+                        chip_lbl = {0x60: "BME280", 0x58: "BMP280", 0x38: "AHT20"}.get(cid, f"0x{cid:02X}")
+                        act.set_feature_connected("i2c_atmo", True, f"{chip_lbl}@0x{i2c_reader.addr:02X}")
+                        act.log(
+                            "SENSOR", "INTERNAL", "I2C_ATMO", "I2C_SENSOR_DETECTED",
+                            f"Detected {chip_lbl} (0x{cid:02X}) on I2C bus {i2c_reader.bus}@0x{i2c_reader.addr:02X}",
+                            data={"chip_id": f"0x{cid:02X}", "addr": f"0x{i2c_reader.addr:02X}", "bus": i2c_reader.bus},
+                            now=now,
+                        )
                     if cid == 0x60:
                         self.emit_statustext(6, f"RPi I2C: BME280 (0x60) P+T+RH @0x{i2c_reader.addr:02X}", gcs_sock, gcs_targets, mav_port)
                     elif cid == 0x58:
                         self.emit_statustext(4, f"RPi I2C: BMP280 (0x58) P+T only - NO RH hardware", gcs_sock, gcs_targets, mav_port)
                     elif cid == 0x38:
                         self.emit_statustext(6, "RPi I2C: AHT20 (0x38) T+RH active", gcs_sock, gcs_targets, mav_port)
+                if act is not None:
+                    act.log_throttled(
+                        "i2c_sample", 5.0,
+                        "SENSOR", "RX", "I2C_ATMO", "I2C_SAMPLE",
+                        f"I2C sample T={it_c:.2f}C P={f'{ip_hpa:.2f}hPa' if ip_hpa is not None else 'N/A'} RH={f'{ih_pct:.1f}%' if ih_pct is not None else 'N/A'}",
+                        require_feature="i2c_atmo",
+                        data={
+                            "chip_id": f"0x{cid:02X}",
+                            "temp_c": round(it_c, 2),
+                            "pressure_hpa": round(ip_hpa, 2) if ip_hpa is not None else None,
+                            "humidity_pct": round(ih_pct, 1) if ih_pct is not None else None,
+                        },
+                        now=now,
+                    )
                 if extra_atmo is None:
                     extra_atmo = (it_c, ip_hpa, ih_pct)
                 t_ms = int((now - getattr(self, "_t0", now)) * 1000.0) & 0xFFFFFFFF
@@ -1923,8 +2257,16 @@ class RpiKillMonitor:
                 now=now,
                 bme_chip_override=i2c_chip_ovr,
             )
-            if log_evt and alert is None:
-                alert = log_evt
+            if log_evt:
+                if act is not None:
+                    act.log(
+                        "SENSOR", "INTERNAL", "BME_CSV_LOGGER", "BME_CSV_SESSION",
+                        f"Atmospheric CSV logger event: {log_evt}",
+                        data={"event": log_evt, "csv_path": self.bme_logger.csv_path, "session_id": self.bme_logger.session_id},
+                        now=now,
+                    )
+                if alert is None:
+                    alert = log_evt
             return self.state == "TRIGGERED", alert
 
     def status_floats(self) -> Tuple[float, float, float, float]:

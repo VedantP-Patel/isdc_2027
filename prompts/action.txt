@@ -1,0 +1,34 @@
+Prompt Timestamp: 2026-12-29T16:25:56+05:30
+
+User Actions Required:
+1. Ensure you are in a graphical Linux desktop session (X11 or Wayland) and connected to the same Wi-Fi, hotspot, Ethernet, or USB-C OTG network as your Raspberry Pi 5.
+2. Launch the RPi 5 Desktop from the repository root using the same workflow as RPi5_Desktop.bat on Windows:
+   ./tools/rpi_desktop/setup_rpi5_display.sh
+3. Optional flags if you want to specify a different user, IP, rescan, SSH-only mode, or dry-run scan:
+   ./tools/rpi_desktop/setup_rpi5_display.sh --dry-run
+   ./tools/rpi_desktop/setup_rpi5_display.sh --user pi --rescan
+   ./tools/rpi_desktop/setup_rpi5_display.sh --host 10.55.0.1
+4. If the Raspberry Pi does not have RDP (port 3389) enabled yet, confirm the prompt when asked to auto-install xrdp over SSH, enter the Pi user password when prompted, and the RDP desktop window will open once setup completes.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T16:32:33+05:30
+
+User Actions Required:
+1. Run the launcher again from tools/rpi_desktop or the repository root:
+   bash tools/rpi_desktop/setup_rpi5_display.sh
+2. When prompted, either enter the Raspberry Pi password (optionally saving it in the Linux Keyring for future runs) or press Enter to log in directly inside the xrdp desktop login window.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T16:39:59+05:30
+
+User Actions Required:
+1. Deploy the updated rpi_companion files to your Raspberry Pi 5 (or pull the repo on the Pi and re-run ./rpi_companion/setup_companion.sh):
+   - From Windows PowerShell: .\tools\release\Deploy_To_RPi.ps1 -LocalSync
+   - Or directly on the Raspberry Pi inside the repository:
+     cd ~/isdc_2027 && bash rpi_companion/setup_companion.sh
+2. Once isdc-companion.service is running on the Pi, inspect the generated logs under evidence_out/Logs/ (or via the ~/Desktop/ISDC_Evidence/Logs shortcut on the RPi desktop):
+   - Open Rpi_Activity_*_IST.html in any browser for an interactive searchable/filterable table view.
+   - Open Rpi_Activity_*_IST.csv in Gnumeric, LibreOffice Calc, or Excel.
+   - Parse Rpi_Activity_*_IST.jsonl programmatically with Python or jq.
