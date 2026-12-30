@@ -34,3 +34,79 @@ Architecture Changes:
    - rpi5_cam_stream.py instruments companion lifecycle, RPi thermal/undervoltage health, GCS peer discovery and MAVLink command relays, and (only when a camera is connected) camera open/close, stream stats, CH9 photo capture, and auto video recording segments.
 3. Deployment & Packaging Updates:
    - Added rpi_activity_logger.py to tools/release/Deploy_To_RPi.ps1 and .github/workflows/release.yml, and added evidence_out/Logs creation to rpi_companion/setup_companion.sh.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:24:06+05:30
+
+Architecture Changes:
+No structural architecture changes. Reassigned the RC channel trigger for the 2 Hz atmospheric CSV logger from CH9 (index 8) to CH5 (index 4) across both the RPi companion and GCS UI/recorder, with >1700 us start and <1625 us stop hysteresis.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:33:35+05:30
+
+Architecture Changes:
+Removed the RC CH9 photo capture trigger path across both rpi5_cam_stream.py and gcs-ui while preserving camera video streaming, auto video recording, and CH5 (>1700 start / <1625 stop) CSV atmospheric logging.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:36:34+05:30
+
+Architecture Changes:
+Extended the Linux deployment tool (tools/release/deploy_to_rpi.sh) with a local-working-tree staging pipeline (--local) and smart fast-restart vs full-setup remote execution, paired with tools/release/push_to_rpi.sh as the 1-command entry point matching Deploy_To_RPi.ps1 -LocalSync on Windows.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:42:31+05:30
+
+Architecture Changes:
+Removed the online GitHub Releases fetch path from tools/release/deploy_to_rpi.sh; Linux RPi deployment now operates strictly on local repository files (or an explicit local --tarball), matching the Windows Deploy_To_RPi.ps1 -LocalSync flow.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T00:27:54+05:30
+
+Architecture Changes:
+1. Native C++17 RPi 5 Companion Architecture (rpi_companion/):
+   - Replaced the Python companion runtime with a standalone C++17 CMake library (isdc_companion_core) and executable (isdc_companion) using direct Linux kernel UAPI interfaces (spidev, gpiochip v2/v1 ioctl, i2c-dev, V4L2 MMAP, termios, POSIX sockets/select) and zero external C/C++ library dependencies.
+   - Preserved all runtime protocols and outputs: AES-128 KillFrame/ACK over SPI0/USB LoRa, MAVLink v1/v2 Pixhawk UART bridge + Safe-Land-Then-Disarm FSM, CH5 (>1700 start / <1625 stop) 2 Hz atmospheric CSV logger, JSONL/CSV/HTML RpiActivityLogger with connected-feature gating, V4L2/CSI MJPEG UDP streaming, and ffmpeg/RIFF-AVI auto recording.
+2. Native C++17 Helper Tools Architecture (tools/):
+   - Added isdc_tools_net static library and native binaries rpi5_display, deploy_rpi, and bump_version under tools/CMakeLists.txt.
+   - Converted tools/rpi_desktop/setup_rpi5_display.sh (launcher mode), tools/release/deploy_to_rpi.sh, and tools/release/push_to_rpi.sh into thin wrappers invoking the C++ binaries while retaining RPi OS provisioning (--rpi-setup/--usb-gadget) in shell.
+3. Build, CI & Deployment Integration:
+   - Added root CMakeLists.txt, updated Makefile, setup_companion.sh, isdc_companion_entry.sh, Deploy_To_RPi.ps1, .github/workflows/ci.yml, and .github/workflows/release.yml to compile and test C++ targets natively via CMake and CTest.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T01:24:02+05:30
+
+Architecture Changes:
+Added pull_rpi_logs (tools/src/pull_rpi_logs.cpp) to the C++ tools CMake project alongside Linux/Windows wrappers (tools/release/pull_rpi_logs.sh, tools/release/Pull_RPi_Logs.ps1), reusing isdc_tools_net discovery to synchronize RPi Logs/, Telemetry/, and service logs into gitignored ./rpi_logs/.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T01:53:48+05:30
+
+Architecture Changes:
+No new external services or binaries were introduced. Within the existing C++17 RPi companion architecture:
+1. RpiPixhawkUartBridge (rpi_companion/src/mavlink_uart.hpp, mavlink_uart.cpp):
+   - Added automatic MAVLink v2 REQUEST_DATA_STREAM (#66) transmission to Pixhawk TELEM2 (stream 0 ALL at 4 Hz, stream 3 RC_CHANNELS at 5 Hz) on connect and at 5 s intervals while RC_CHANNELS (#35/#65) has not yet been received, enabling RpiBmeRcCsvLogger CH5 monitoring without manual GCS stream setup.
+   - Added one-time FC_RC_DETECTED and CH5 threshold-crossing RC_CH5_STATE events to the activity log stream.
+2. RpiKillMonitor (rpi_companion/src/lora_hardware.hpp, lora_hardware.cpp):
+   - Added per-source RX deduplication/throttling state (last_logged_usb_* and last_logged_spi_*) so telemetry/HTML logs capture state transitions immediately while suppressing high-rate duplicate heartbeats (15 s idle UNKNOWN period, 1 s active heartbeat period, with suppressed_repeats counter).
+   - Emits LORA_LINK_LOST when USB ESP32 LoRa exits ARMED_OK/TRIGGERED back to UNKNOWN.
+3. RpiActivityLogger (rpi_companion/src/activity_logger.hpp, activity_logger.cpp):
+   - Increased embedded HTML retention from 2000 to 4000 events and client render slice from 1000 to 2500 rows.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T02:19:33+05:30
+
+Architecture Changes:
+No new processes or dependencies added; updated internal telemetry representation and FC stream requests within the C++17 companion:
+1. Spotter Display Mapping Layer (rpi_companion/src/lora_hardware.cpp):
+   - Separates wire compatibility ("ARMED_OK"/"TRIGGERED") from operator-facing RPi logs/CSV/MAV_STATUSTEXT ("NORMAL"/"KILLING_INITIATED"/"UNKNOWN" plus "spotter_kill_opted" boolean) and stabilizes RSSI jitter filtering (15 dBm steady-state threshold).
+2. FC Stream Requests & GPS Diagnostics (rpi_companion/src/mavlink_uart.hpp, mavlink_uart.cpp):
+   - Expands REQUEST_DATA_STREAM (#66) set to streams {0@4Hz, 2@2Hz, 3@5Hz, 6@5Hz} so GPS_RAW_INT (#24) and GLOBAL_POSITION_INT (#33) are explicitly requested alongside RC_CHANNELS.
+   - Adds FC_GPS_DETECTED and FC_GPS_FIX state-change events to activity logs.

@@ -341,21 +341,19 @@ impl GcsApp {
                                         ui.add_space(6.0);
                                         for (i, &pwm) in snap.rc_channels[..8].iter().enumerate() {
                                             let frac = ((pwm as f32 - 1000.0) / 1000.0).clamp(0.0, 1.0);
+                                            let ch_tag = if i == 4 {
+                                                if pwm > 1700 { " [BME CSV >1700]" } else if pwm < 1625 { " [LOG OFF]" } else { " [HOLD]" }
+                                            } else {
+                                                ""
+                                            };
                                             ui.horizontal(|ui| {
-                                                ui.monospace(format!("CH{}: {pwm:4} [{:4}..{:4}]", i + 1, self.cal_3d.rc_min[i], self.cal_3d.rc_max[i]));
+                                                ui.monospace(format!("CH{}: {pwm:4} [{:4}..{:4}]{ch_tag}", i + 1, self.cal_3d.rc_min[i], self.cal_3d.rc_max[i]));
                                                 ui.add(egui::ProgressBar::new(frac).desired_width(170.0));
                                             });
                                         }
                                         let ch9 = snap.rc_channels[8];
-                                        let ch9_tag = if ch9 <= 1300 {
-                                            "PHOTO (<=1300)"
-                                        } else if ch9 >= 1700 {
-                                            "BME CSV (>=1700)"
-                                        } else {
-                                            "REST"
-                                        };
                                         ui.horizontal(|ui| {
-                                            ui.monospace(format!("CH9: {ch9:4} [{ch9_tag}]"));
+                                            ui.monospace(format!("CH9: {ch9:4}"));
                                             ui.add(egui::ProgressBar::new(((ch9 as f32 - 1000.0) / 1000.0).clamp(0.0, 1.0)).desired_width(170.0));
                                         });
                                     });

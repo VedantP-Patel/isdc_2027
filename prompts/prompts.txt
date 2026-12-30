@@ -45,3 +45,110 @@ Created RpiActivityLogger in rpi_companion/rpi_activity_logger.py and wired it i
 
 Line 2 ("everything that the rpi does has to be logged except if the feature that it is logging is not connected for example the usb cam, also do one more thing, this logs have to be in json, csv or any relavant format which can easily displayed..."):
 Added connected-feature state tracking in RpiActivityLogger and gated camera, I2C atmospheric sensor, GPIO kill, Pixhawk UART, SPI0 LoRa, and USB LoRa RX logging so disconnected features (such as an absent USB/CSI camera or disconnected I2C sensor) produce zero log entries. Configured the logger to write simultaneously to three easily displayed formats under evidence_out/Logs/: line-delimited JSON (.jsonl), spreadsheet CSV (.csv), and a self-contained offline filterable HTML viewer (.html). Added unit tests in tests/test_rpi_camera_backend.py and updated setup_companion.sh, Deploy_To_RPi.ps1, and release.yml.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:24:06+05:30
+Intensity Score: 4/10
+
+Exact Prompt:
+earlier ch9 (CSV Log) was used for some purpose some of instances are changed I want you to change it channel 5 instead of channel 9. and also. when ch5 is above 1700 then start the csv log, and when below 1625 it must not do csv log. try to execute this query or prompt as quick as possible.
+
+Line-by-Line Response:
+Line 1 ("earlier ch9 (CSV Log) was used for some purpose some of instances are changed I want you to change it channel 5 instead of channel 9. and also. when ch5 is above 1700 then start the csv log, and when below 1625 it must not do csv log. try to execute this query or prompt as quick as possible."):
+Completed the migration of CSV logging from RC Channel 9 to RC Channel 5 across both rpi_companion (isdc_lora_kill.py, rpi5_cam_stream.py) and gcs/crates (gcs-vision/src/recorder.rs, gcs-ui/src/lib.rs, settings.rs, bench_logs.rs). Enforced pwm > 1700 to start CSV logging and pwm < 1625 to stop/pause CSV logging (restoring CH9<=1300 photo trigger in rpi5_cam_stream.py which was unaffected). Updated unit tests in tests/test_rpi_camera_backend.py and recorder.rs and verified all 15 Python tests pass.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:33:35+05:30
+Intensity Score: 2/10
+
+Exact Prompt:
+there is no camera capture to be implemented...
+
+Line-by-Line Response:
+Line 1 ("there is no camera capture to be implemented..."):
+Removed the RC CH9 (<=1300 us) camera photo capture trigger from rpi_companion/rpi5_cam_stream.py (_Ch9PhotoTrigger and its polling/saving block), gcs/crates/gcs-ui/src/lib.rs (ch9_photo_since, ch9_photo_latched, and the CH9<=1300 snap trigger), gcs/crates/gcs-ui/src/tabs/settings.rs, gcs/crates/gcs-ui/src/tabs/bench_logs.rs, and tests/test_rpi_camera_backend.py, and re-verified all 15 tests pass.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:36:34+05:30
+Intensity Score: 5/10
+
+Exact Prompt:
+write a script to push to rpi the code that we have implemented...
+
+Line-by-Line Response:
+Line 1 ("write a script to push to rpi the code that we have implemented..."):
+Upgraded tools/release/deploy_to_rpi.sh with --local, --fast, --setup, --dry-run, cached IP resolution (~/.isdc_rpi5_display.json), and network scan fallback, and created tools/release/push_to_rpi.sh (wrapping deploy_to_rpi.sh --local) to package and push the locally implemented rpi_companion (including rpi_activity_logger.py, isdc_lora_kill.py, rpi5_cam_stream.py), pixhawk, and setup scripts to the Raspberry Pi 5 while preserving evidence_out/ and .venv/ and restarting isdc-companion.service. Verified with bash -n, --dry-run archive inspection, and a mocked scp/ssh push test.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:42:31+05:30
+Intensity Score: 3/10
+
+Exact Prompt:
+it must not use the online repo but the local files only... the deploy_to_rpi.sh is not exactly same as the <>windows<>.ps1 thing
+
+Line-by-Line Response:
+Line 1 ("it must not use the online repo but the local files only... the deploy_to_rpi.sh is not exactly same as the <>windows<>.ps1 thing"):
+Removed the online GitHub release download (curl / api.github.com) from tools/release/deploy_to_rpi.sh so both deploy_to_rpi.sh and push_to_rpi.sh strictly stage and push local files only, aligned with tools/release/Deploy_To_RPi.ps1 -LocalSync (same staged files, exclude list, and rpi_companion/setup_companion.sh path). Verified syntax, zero network/URL downloads, dry-run staging, and mocked scp/ssh deployment.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T00:27:54+05:30
+Intensity Score: 10/10
+
+Exact Prompt:
+i want you to change the whole database to the c++ system... and so also write the helping scripts present here in tools other places...
+
+Line-by-Line Response:
+Line 1 ("i want you to change the whole database to the c++ system... and so also write the helping scripts present here in tools other places..."):
+Clarified scope via ask_question (confirming C++17 CMake conversion of rpi_companion/ and tools/ while keeping GCS in Rust, with thin .sh/.bat/.ps1 OS wrappers). Implemented the complete zero-dependency C++17 rpi_companion system (aes128_kill, activity_logger, mavlink_uart, lora_hardware, camera_backend, companion_main) and C++17 helper tools (net_discovery, rpi5_display, deploy_rpi, bump_version), updated CMakeLists.txt, Makefile, wrapper scripts, Deploy_To_RPi.ps1, and GitHub CI/release workflows, removed legacy Python companion scripts, and verified full CMake Release compilation and CTest unit tests (100% pass).
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T01:24:02+05:30
+Intensity Score: 4/10
+
+Exact Prompt:
+write scripts those when run it copies all the log files to the local spot in this directory itself and also add that folder to gitignore
+
+Line-by-Line Response:
+Line 1 ("write scripts those when run it copies all the log files to the local spot in this directory itself and also add that folder to gitignore"):
+Created the C++ tool tools/src/pull_rpi_logs.cpp along with wrappers tools/release/pull_rpi_logs.sh (Linux) and tools/release/Pull_RPi_Logs.ps1 (Windows) to auto-discover the RPi, pull evidence_out/Logs/, evidence_out/Telemetry/, and systemd journal logs into ./rpi_logs/ inside the repository root (plus optional Photos/Videos with --all/-All), and added rpi_logs/ to .gitignore. Verified CMake compilation, CTest, shell syntax, dry-run, mocked SSH/SCP extraction, and gitignore matching.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T01:53:48+05:30
+Intensity Score: 7/10
+
+Exact Prompt:
+kill_switch_state is logged unknown for all the time it is being logged, search for such caveats and fix them... also current it seems that rpi_bme_rc... files are not being generated check if the code is fine and also tell me what conditions are mandatory for it function properly...
+
+Line-by-Line Response:
+Line 1 ("kill_switch_state is logged unknown for all the time it is being logged, search for such caveats and fix them..."):
+Analyzed the captured RPi activity logs and C++ LoRa/MAVLink/companion sources, confirming ESP32 RX outputs UNKNOWN (RSSI -127, SNR -20) at 10 Hz whenever Spotter TX is inactive or timed out > 2.5 s and flooded the activity log/HTML viewer. Fixed USB and SPI0 LoRa RX throttling (15 s for unchanged idle UNKNOWN, 1 s for unchanged ARMED_OK/TRIGGERED, immediate on transitions/RSSI swings), added LORA_LINK_LOST logging for USB timeout transitions, fixed RPI_UNDERVOLTAGE JSON formatting, fixed FC_STATE_CHANGE altitude string truncation, and raised HTML viewer caps (4000 stored, 2500 displayed).
+
+Line 2 ("also current it seems that rpi_bme_rc... files are not being generated check if the code is fine and also tell me what conditions are mandatory for it function properly..."):
+Audited RpiBmeRcCsvLogger (which outputs Telemetry/Flight_Log_<IST>.csv and Flight_Summary_<IST>.txt on CH5 transitions, emitting RPI_BME_LOG_ON_S<n> / OFF status events) and verified CH5 logic (>1700 us held 200 ms to start, <1625 us held 1.5 s to pause). Identified that RpiPixhawkUartBridge never sent MAVLink REQUEST_DATA_STREAM (#66) to Pixhawk TELEM2 on connect/poll, added automatic stream requests plus FC_STREAM_REQ_TX, FC_RC_DETECTED, and RC_CH5_STATE diagnostics, verified tests pass, and documented all mandatory runtime conditions for Telemetry CSV generation.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T02:19:33+05:30
+Intensity Score: 7/10
+
+Exact Prompt:
+What I actually want is that it must show whether the spotter has opted for killing with the toggle switch or not, not this armed_ok, killing_initiated and normal state, this must be the thing?
+Also verify if the lat and long from the fc is actually working properly.
+One last thing, I want to check what are the scopes for cleanup of useless scripts inside the rpi.
+
+Line-by-Line Response:
+Line 1 ("What I actually want is that it must show whether the spotter has opted for killing with the toggle switch or not, not this armed_ok, killing_initiated and normal state, this must be the thing?"):
+Mapped operator-facing Spotter switch states in RPi logs, HTML viewer, Telemetry CSV, and STATUSTEXT from ambiguous "ARMED_OK"/"TRIGGERED" to "NORMAL" (Spotter toggle OFF / kill NOT opted) and "KILLING_INITIATED" (Spotter toggle ON / kill OPTED) plus explicit "spotter_kill_opted" (true/false/null) JSON fields, while preserving GCS wire compatibility. Also fixed 6 dBm RSSI bounce bypassing throttle (raised steady-state RSSI jump trigger to 15 dBm).
+
+Line 2 ("Also verify if the lat and long from the fc is actually working properly."):
+Audited MAVLink GPS_RAW_INT (#24) and GLOBAL_POSITION_INT (#33) decoding and CSV output against live Flight_Log_2026-12-30_02-03-24_IST.csv (confirmed CSV now generates 762 rows and blank lat/lon resulted from indoor gps_sats=0), fixed the equator latitude check to allow zero latitude when longitude is non-zero, requested MAVLink stream 2 (EXT_STAT) and stream 6 (POSITION) explicitly on connect/retry, and added FC_GPS_DETECTED and FC_GPS_FIX activity log events.
+
+Line 3 ("One last thing, I want to check what are the scopes for cleanup of useless scripts inside the rpi."):
+Reviewed deploy_rpi.cpp, install_autostart.sh, and RPi deployment layout to document safe cleanup scopes on the RPi (legacy Python scripts/bytecode left in ~/isdc_2027 from pre-C++ installs, duplicate root-level shell scripts, old rpi_bme_* and pre-fix Dec 30 logs, and optional replacement of the python3 snippet in isdc-sync-wifi-profiles.sh).

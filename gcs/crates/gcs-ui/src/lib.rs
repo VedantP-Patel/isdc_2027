@@ -392,8 +392,6 @@ pub struct GcsApp {
     pub(crate) recording: bool,
     pub(crate) auto_record_video: bool,
     pub(crate) auto_record_started: bool,
-    pub(crate) ch9_photo_since: Option<Instant>,
-    pub(crate) ch9_photo_latched: bool,
     pub(crate) recorder: Option<FlightRecorder>,
     pub(crate) media_recorder: MediaRecorder,
     pub(crate) atmo_logger: AtmoCsvLogger,
@@ -541,12 +539,10 @@ impl GcsApp {
             recording: false,
             auto_record_video: true,
             auto_record_started: false,
-            ch9_photo_since: None,
-            ch9_photo_latched: false,
             recorder: None,
             media_recorder: MediaRecorder::spawn(),
             atmo_logger: AtmoCsvLogger::new(),
-            atmo_log_mode: AtmoLogMode::RcCh9,
+            atmo_log_mode: AtmoLogMode::RcCh5,
             photo_format: PhotoFormat::Jpg,
             video_format: VideoFormat::Mp4Ffmpeg,
             capture_cam_target: CaptureCamTarget::Both,
@@ -884,28 +880,6 @@ impl eframe::App for GcsApp {
         trigger_poi = hud_in.trigger_poi;
         trigger_snap = hud_in.trigger_snap;
         trigger_rec = hud_in.trigger_rec;
-
-        // Safe CH9<=1300 photo trigger (150ms hold, re-arms >=1375) when telemetry & camera are live
-        let ch9_pwm = snap.rc_channels[8];
-        if snap.telemetry.telemetry_live && ch9_pwm > 0 && ch9_pwm <= 2500 {
-            if self.ch9_photo_latched {
-                if ch9_pwm >= 1375 {
-                    self.ch9_photo_latched = false;
-                    self.ch9_photo_since = None;
-                }
-            } else if ch9_pwm <= 1300 {
-                let hold = self.ch9_photo_since.get_or_insert_with(Instant::now);
-                if hold.elapsed() >= Duration::from_millis(150) {
-                    self.ch9_photo_latched = true;
-                    trigger_snap = true;
-                    self.snap_toast = Some(("RC CH9 PHOTO SNAP".to_string(), Instant::now()));
-                }
-            } else {
-                self.ch9_photo_since = None;
-            }
-        } else {
-            self.ch9_photo_since = None;
-        }
 
         // Conservative auto-record video (H.264 MP4 / AVI fallback) whenever live frames arrive
         if self.auto_record_video

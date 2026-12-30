@@ -48,3 +48,82 @@ Commands Executed:
 8. [2026-12-29T16:48:10+05:30] python3 -m py_compile rpi_companion/*.py && bash -n rpi_companion/*.sh tools/release/*.sh tools/rpi_desktop/*.sh && python3 -m pytest tests/test_rpi_camera_backend.py gcs/exporter/test_exporter.py -v -> Exit 2; py_compile and bash -n passed, gcs/exporter/test_exporter.py failed collection due to missing cv2 in system python.
 9. [2026-12-29T16:48:20+05:30] python3 -m pytest tests/test_rpi_camera_backend.py -v -> Exit 0; all 15 tests passed.
 10. [2026-12-29T16:49:10+05:30] python3 -m py_compile rpi_companion/*.py && bash -n rpi_companion/*.sh tools/release/*.sh tools/rpi_desktop/*.sh && python3 -m pytest tests/test_rpi_camera_backend.py -v -> Exit 0; final syntax checks and all 15 unit tests passed in 0.28s.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:24:06+05:30
+
+Commands Executed:
+1. [2026-12-29T20:24:10+05:30] rg -n "rc_log_channel|rc_channel.*9|1625|1700|CH9|ch9|csv" rpi_companion/ tests/ pixhawk/ gcs/crates/ -> Exit 0; located all CH9 CSV logging instances.
+2. [2026-2026-12-29T20:24:15+05:30] git diff rpi_companion/isdc_lora_kill.py rpi_companion/rpi5_cam_stream.py | tail -n 60 -> Exit 0; checked pre-existing partial diff.
+3. [2026-12-29T20:24:30+05:30] rg -n "RcCh9|RcCh5|AtmoLogMode" gcs/crates/ -> Exit 0; located GCS AtmoLogMode usages.
+4. [2026-12-29T20:25:10+05:30] python3 -m py_compile rpi_companion/*.py && python3 -m pytest tests/test_rpi_camera_backend.py -v -> 15 passed; cargo test timed out/blocked without network.
+5. [2026-12-29T20:25:30+05:30] cargo test --offline --manifest-path gcs/Cargo.toml -p gcs-vision -- logs_2hz_atmo_csv -> Exit 0 (command printed uncached crates error).
+6. [2026-12-29T20:26:00+05:30] git diff gcs/ && python3 -m py_compile rpi_companion/*.py && python3 -m pytest tests/test_rpi_camera_backend.py -v -> Exit 0; verified GCS diff and all 15 RPi companion tests passed.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:33:35+05:30
+
+Commands Executed:
+1. [2026-12-29T20:33:45+05:30] rg -n "ch9_photo|_Ch9PhotoTrigger|1300|PHOTO SNAP|<=1300" rpi_companion/ gcs/crates/ tests/ -> Exit 0; located all CH9 photo trigger references.
+2. [2026-12-29T20:34:30+05:30] python3 -m py_compile rpi_companion/*.py && python3 -m pytest tests/test_rpi_camera_backend.py -v -> Exit 0; syntax check and all 15 RPi companion tests passed.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:36:34+05:30
+
+Commands Executed:
+1. [2026-12-29T20:37:00+05:30] chmod +x tools/release/deploy_to_rpi.sh tools/release/push_to_rpi.sh && bash -n tools/release/*.sh rpi_companion/*.sh tools/rpi_desktop/*.sh && ./tools/release/push_to_rpi.sh --help >/dev/null && ./tools/release/push_to_rpi.sh --dry-run -> Exit 0; verified syntax, CLI help, and 18 staged archive entries.
+2. [2026-12-29T20:37:15+05:30] python3 -c '...' (mock scp/ssh test for ./tools/release/push_to_rpi.sh --host 127.0.0.1 --fast) -> Exit 0; verified SCP upload, remote service restart command, and clean exit.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:42:31+05:30
+
+Commands Executed:
+1. [2026-12-29T20:42:40+05:30] rg -n "deploy_to_rpi|Deploy_To_RPi|push_to_rpi" . -> Exit 0; verified all references across docs and scripts.
+2. [2026-12-29T20:43:20+05:30] bash -n tools/release/*.sh && ! grep -qiE "curl|https?://" tools/release/deploy_to_rpi.sh tools/release/push_to_rpi.sh && ./tools/release/deploy_to_rpi.sh --dry-run >/dev/null && python3 -c '...' -> Exit 0; verified local-only deploy_to_rpi.sh staging and mocked scp/ssh execution.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T00:27:54+05:30
+
+Commands Executed:
+1. [2026-12-30T00:27:45+05:30] rg -n -i "sqlite|postgres|mysql|database|\.db\b" . ; ls -la rpi_companion/ -> Exit 0; verified no SQL DB existed and inspected rpi_companion contents.
+2. [2026-12-30T00:29:15+05:30] which g++ clang++ cmake ninja make pkg-config; g++ --version; cmake --version -> Exit 0; confirmed GCC 16.2.1 and CMake 4.5.1 available.
+3. [2026-12-30T00:29:30+05:30] ls -la tools/release/ tools/rpi_desktop/ -> Exit 0; inventoried all helper scripts.
+4. [2026-12-30T00:31:00+05:30] ls -la /usr/include/linux/gpio.h /usr/include/linux/videodev2.h /usr/include/linux/spi/spidev.h /usr/include/linux/i2c-dev.h -> Exit 0; confirmed Linux UAPI headers.
+5. [2026-12-30T00:48:00+05:30] cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j && ctest --test-dir build --output-on-failure -> Exit 2; fixed 3 minor compile issues (missing <array>, std::min types, format arg).
+6. [2026-12-30T00:49:30+05:30] cmake --build build -j && ctest --test-dir build --output-on-failure -> Exit 2; updated test_tools.cpp and test_companion.cpp to use Release-safe CHECK() macro.
+7. [2026-12-30T00:50:50+05:30] cmake --build build -j && ctest --test-dir build --output-on-failure -V -> Exit 0; both isdc_companion_tests and isdc_tools_tests passed in 0.04s.
+8. [2026-12-30T00:51:30+05:30] rm -rf rpi_companion/*.py rpi_companion/requirements-rpi.txt rpi_companion/__pycache__ tests/test_rpi_camera_backend.py && chmod +x rpi_companion/*.sh tools/release/*.sh tools/rpi_desktop/*.sh -> Exit 0.
+9. [2026-12-30T00:52:00+05:30] bash -n ... && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j && ctest --test-dir build --output-on-failure && ./build/rpi_companion/isdc_companion --help && ./build/tools/bump_version --check && ./tools/rpi_desktop/setup_rpi5_display.sh --help >/dev/null && ./tools/rpi_desktop/setup_rpi5_display.sh --dry-run && ./tools/release/push_to_rpi.sh --dry-run -> Exit 0; full verification passed.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T01:24:02+05:30
+
+Commands Executed:
+1. [2026-12-30T01:26:10+05:30] chmod +x tools/release/pull_rpi_logs.sh && bash -n tools/release/*.sh && cmake --build build -j && ctest --test-dir build --output-on-failure && ./tools/release/pull_rpi_logs.sh --help >/dev/null && ./tools/release/pull_rpi_logs.sh --dry-run && python3 -c '...' && git check-ignore -v rpi_logs/ -> Exit 0; verified C++ compilation, 2/2 CTest suites, dry-run, mocked SSH/SCP log extraction, and .gitignore rule.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T01:53:48+05:30
+
+Executed Commands:
+1. [2026-12-30T01:55] cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j"$(nproc)" && ctest --test-dir build --output-on-failure -V && bash -n rpi_companion/*.sh tools/release/*.sh tools/rpi_desktop/*.sh -> Failed (exit code 2; compile error in lora_hardware.cpp due to unintended edit_file matches on should_log_spi).
+2. [2026-12-30T01:56] cmake --build build -j"$(nproc)" && ctest --test-dir build --output-on-failure -V && bash -n rpi_companion/*.sh tools/release/*.sh tools/rpi_desktop/*.sh -> Passed (exit code 0; isdc_companion_tests and isdc_tools_tests 2/2 passed in 0.04s, bash -n clean).
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T02:19:33+05:30
+
+Executed Commands:
+1. [2026-12-30T02:20] rg -n "ARMED_OK|TRIGGERED|KILLING_INITIATED|kill_switch_state" firmware rpi_companion gcs-app/src-tauri -> Ran search across firmware/rpi_companion.
+2. [2026-12-30T02:20] find rpi_companion firmware tools -maxdepth 3 -not -path '*/.pio/*' | sort -> Listed files cleanly.
+3. [2026-12-30T02:21] ls -la rpi_logs rpi_logs/Logs rpi_logs/Telemetry; rg -n ... rpi_logs/Logs/Rpi_Activity_* -> Confirmed Flight_Log_2026-12-30_02-03-24_IST.csv generated (762 rows) and inspected latest events.
+4. [2026-12-30T02:22] head/tail/cut Flight_Log_2026-12-30_02-03-24_IST.csv -> Confirmed blank gps_lat/gps_lon matched gps_sats=0 indoor run; checked old Dec 25-26 CSVs.
+5. [2026-12-30T02:22] rg -n "SR2_|GPS|SERIAL2" pixhawk/ardupilot_6c_mini.param; cut/sort/uniq 02-00-28_IST.csv -> Verified TELEM2 stream params and live event summary.
+6. [2026-12-30T02:25] cmake --build build && ctest --test-dir build -> Failed test check on stale ARMED_OK text inside emit_statustext().
+7. [2026-12-30T02:26] cmake --build build -j"$(nproc)" && ctest --test-dir build --output-on-failure -V && bash -n rpi_companion/*.sh tools/release/*.sh tools/rpi_desktop/*.sh -> Passed (exit code 0; 2/2 CTest suites passed in 0.04s, bash -n clean).

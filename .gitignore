@@ -26,6 +26,7 @@ __pycache__/
 # Flight recordings & mission evidence output
 isdc_recordings/
 evidence_out/
+rpi_logs/
 
 # Android Gradle & NDK build outputs
 android-gcs/.gradle/
@@ -35,4 +36,4 @@ android-gcs/local.properties
 *.apk
 *.aab
 
-./prompts/*
+prompts/

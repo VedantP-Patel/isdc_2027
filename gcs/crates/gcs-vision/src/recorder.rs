@@ -107,11 +107,11 @@ impl AtmoLogMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::RcCh9 => "RC CH9 (>=1700)",
+            Self::RcCh5 => "RC CH5 (>1700)",
             Self::RcCh7 => "RC CH7 (>1500)",
-            Self::RcCh5 => "RC CH5 (>1500)",
             Self::RcCh6 => "RC CH6 (>1500)",
             Self::RcCh8 => "RC CH8 (>1500)",
+            Self::RcCh9 => "RC CH9 (>1500)",
             Self::AlwaysOn => "Always On",
             Self::Off => "Off",
         }
@@ -202,14 +202,14 @@ impl AtmoCsvLogger {
                     || sample.baro2_press_temp.is_some();
                 (has_data, 0u16)
             }
-            AtmoLogMode::RcCh9 => {
-                let pwm = rc_channels.get(8).copied().unwrap_or(1500);
+            AtmoLogMode::RcCh5 => {
+                let pwm = rc_channels.get(4).copied().unwrap_or(1500);
                 if !telemetry_live || pwm == 0 || pwm > 2500 {
                     self.ch9_hold_since = None;
                     (false, pwm)
                 } else if self.active {
                     (pwm >= 1625, pwm)
-                } else if pwm >= 1700 {
+                } else if pwm > 1700 {
                     let hold = self.ch9_hold_since.get_or_insert_with(Instant::now);
                     (hold.elapsed() >= std::time::Duration::from_millis(200), pwm)
                 } else {
@@ -1307,8 +1307,8 @@ mod tests {
     }
 
     #[test]
-    fn logs_2hz_atmo_csv_on_rc_ch9_safe_hysteresis() {
-        let tmp = std::env::temp_dir().join(format!("isdc_atmo_ch9_{}", utc_timestamp_ms_tag()));
+    fn logs_2hz_atmo_csv_on_rc_ch5_safe_hysteresis() {
+        let tmp = std::env::temp_dir().join(format!("isdc_atmo_ch5_{}", utc_timestamp_ms_tag()));
         let mut logger = AtmoCsvLogger::new();
         let mut rc = [1500u16; 18];
         let sample = AtmoCsvSample {
@@ -1327,26 +1327,26 @@ mod tests {
             lora_rssi_dbm: Some(-90),
         };
 
-        // 1500 rest & 1600 bump stay idle
-        assert_eq!(logger.step(AtmoLogMode::RcCh9, &rc, true, &tmp, &sample), None);
-        rc[8] = 1600;
-        assert_eq!(logger.step(AtmoLogMode::RcCh9, &rc, true, &tmp, &sample), None);
+        // 1500 rest & 1700 boundary stay idle (must be >1700)
+        assert_eq!(logger.step(AtmoLogMode::RcCh5, &rc, true, &tmp, &sample), None);
+        rc[4] = 1700;
+        assert_eq!(logger.step(AtmoLogMode::RcCh5, &rc, true, &tmp, &sample), None);
         assert!(!logger.active);
 
-        // CH9 >= 1700 (does not require max 2000) needs 200 ms hold
-        rc[8] = 1800;
-        assert_eq!(logger.step(AtmoLogMode::RcCh9, &rc, true, &tmp, &sample), None);
+        // CH5 > 1700 needs 200 ms hold
+        rc[4] = 1800;
+        assert_eq!(logger.step(AtmoLogMode::RcCh5, &rc, true, &tmp, &sample), None);
         logger.ch9_hold_since = Some(Instant::now() - std::time::Duration::from_millis(250));
-        assert_eq!(logger.step(AtmoLogMode::RcCh9, &rc, true, &tmp, &sample), Some(true));
+        assert_eq!(logger.step(AtmoLogMode::RcCh5, &rc, true, &tmp, &sample), Some(true));
         assert!(logger.active);
         assert_eq!(logger.rows_written, 1);
 
         // Hysteresis holds through 1650 and pauses below 1625
-        rc[8] = 1650;
-        assert_eq!(logger.step(AtmoLogMode::RcCh9, &rc, true, &tmp, &sample), None);
+        rc[4] = 1650;
+        assert_eq!(logger.step(AtmoLogMode::RcCh5, &rc, true, &tmp, &sample), None);
         assert!(logger.active);
-        rc[8] = 1500;
-        assert_eq!(logger.step(AtmoLogMode::RcCh9, &rc, true, &tmp, &sample), Some(false));
+        rc[4] = 1500;
+        assert_eq!(logger.step(AtmoLogMode::RcCh5, &rc, true, &tmp, &sample), Some(false));
         assert!(!logger.active);
 
         logger.reset_file();

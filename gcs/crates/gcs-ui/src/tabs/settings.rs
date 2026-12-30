@@ -453,11 +453,11 @@ impl GcsApp {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.label("BME280 CSV Log (2 Hz):");
                                     for lm in [
-                                        AtmoLogMode::RcCh9,
-                                        AtmoLogMode::RcCh7,
                                         AtmoLogMode::RcCh5,
+                                        AtmoLogMode::RcCh7,
                                         AtmoLogMode::RcCh6,
                                         AtmoLogMode::RcCh8,
+                                        AtmoLogMode::RcCh9,
                                         AtmoLogMode::AlwaysOn,
                                         AtmoLogMode::Off,
                                     ] {
@@ -484,7 +484,11 @@ impl GcsApp {
                                         theme::SEMANTIC_SAFE,
                                     )
                                 } else if let Some(ch) = self.atmo_log_mode.rc_channel_1based() {
-                                    let rule = if ch == 9 { ">=1700 log • <=1300 photo • 1500 rest" } else { ">1500 to log" };
+                                    let rule = if ch == 5 {
+                                        ">1700 log • <1625 stop • 1500 rest"
+                                    } else {
+                                        ">1500 to log"
+                                    };
                                     (
                                         format!(
                                             "STANDBY (CH{}={}us • {} • {} rows)",

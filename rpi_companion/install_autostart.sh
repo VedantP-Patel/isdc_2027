@@ -139,7 +139,7 @@ EOF
 sudo systemctl restart systemd-journald >/dev/null 2>&1 || true
 
 echo "[5/5] Installing and starting isdc-companion.service..."
-chmod +x "$REPO_DIR/isdc_companion_entry.sh" "$REPO_DIR/rpi5_cam_stream.py" 2>/dev/null || chmod +x "$REPO_DIR/rpi_companion/isdc_companion_entry.sh" "$REPO_DIR/rpi_companion/rpi5_cam_stream.py"
+chmod +x "$REPO_DIR/isdc_companion_entry.sh" 2>/dev/null || chmod +x "$REPO_DIR/rpi_companion/isdc_companion_entry.sh" 2>/dev/null || true
 ENTRY_SCRIPT="$REPO_DIR/isdc_companion_entry.sh"
 [ -f "$REPO_DIR/rpi_companion/isdc_companion_entry.sh" ] && ENTRY_SCRIPT="$REPO_DIR/rpi_companion/isdc_companion_entry.sh"
 sudo tee /etc/systemd/system/isdc-companion.service >/dev/null <<EOF

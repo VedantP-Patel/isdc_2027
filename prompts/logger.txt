@@ -71,3 +71,200 @@ Verification Results:
 - python3 -m py_compile rpi_companion/*.py passed with exit code 0.
 - bash -n across rpi_companion/*.sh, tools/release/*.sh, and tools/rpi_desktop/*.sh passed with exit code 0.
 - python3 -m pytest tests/test_rpi_camera_backend.py -v passed all 15 tests in 0.28s. (Note: gcs/exporter/test_exporter.py was skipped/errored on collection because cv2 is not installed in the host system Python.)
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:24:06+05:30
+
+Summary of Changes:
+Switched the 2 Hz BME280/atmospheric CSV logging RC channel from Channel 9 to Channel 5 across both the RPi companion (rpi_companion/isdc_lora_kill.py, rpi_companion/rpi5_cam_stream.py) and the GCS Rust workspace (gcs/crates/gcs-vision, gcs/crates/gcs-ui), enforcing >1700 us to start CSV logging and <1625 us to stop/pause CSV logging, while keeping CH9<=1300 photo capture intact.
+
+Detailed Changes:
+1. rpi_companion/isdc_lora_kill.py:
+   - Kept RpiBmeRcCsvLogger and RpiKillMonitor defaulting to rc_channel=5 / rc_log_channel=5.
+   - Updated RpiBmeRcCsvLogger._want_logging() so CH5 (>1700 us held 200 ms) starts CSV logging and <1625 us (held 1.5 s) pauses logging, holding cleanly through 1625..1700 us.
+2. rpi_companion/rpi5_cam_stream.py:
+   - Kept RpiKillMonitor(rc_log_channel=5) for CH5 CSV logging and restored _Ch9PhotoTrigger so CH9<=1300 photo capture continues to function as intended.
+3. GCS Rust workspace (gcs/crates/gcs-vision/src/recorder.rs, gcs/crates/gcs-ui/src/lib.rs, settings.rs, bench_logs.rs):
+   - Switched default atmo_log_mode to AtmoLogMode::RcCh5 and moved the >1700 start / <1625 stop hysteresis logic to RcCh5 (index 4).
+   - Updated UI labels in settings.rs and bench_logs.rs to display CH5 (>1700 log, <1625 stop) and CH9 (<=1300 photo).
+4. tests/test_rpi_camera_backend.py & gcs/crates/gcs-vision/src/recorder.rs:
+   - Updated unit tests to verify CH5 >1700 start, 1650 hysteresis hold, and <1625 stop, plus CH9<=1300 photo capture.
+
+Verification Results:
+- python3 -m py_compile rpi_companion/*.py passed with exit code 0.
+- python3 -m pytest tests/test_rpi_camera_backend.py -v passed all 15 tests.
+- Offline cargo test on gcs-vision could not run in the Linux sandbox due to uncached crates.io dependencies (bincode).
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:33:35+05:30
+
+Summary of Changes:
+Removed the CH9 (<=1300 us) RC camera photo capture trigger from both the RPi companion (rpi_companion/rpi5_cam_stream.py) and GCS UI (gcs/crates/gcs-ui/src/lib.rs, settings.rs, bench_logs.rs), along with its unit test in tests/test_rpi_camera_backend.py.
+
+Detailed Changes:
+1. rpi_companion/rpi5_cam_stream.py:
+   - Removed _Ch9PhotoTrigger, self.ch9_photo, and the CH9<=1300 photo capture block in StandaloneCamCompanion.run().
+2. gcs/crates/gcs-ui/src/lib.rs, tabs/settings.rs, tabs/bench_logs.rs:
+   - Removed ch9_photo_since, ch9_photo_latched, and the CH9<=1300 photo snap trigger in GcsApp::update().
+   - Removed CH9<=1300 photo trigger hints from settings.rs and bench_logs.rs.
+3. tests/test_rpi_camera_backend.py:
+   - Removed _Ch9PhotoTrigger assertions from test_ch9_hysteresis_gps24_and_auto_video_fallback().
+
+Verification Results:
+- python3 -m py_compile rpi_companion/*.py passed with exit code 0.
+- python3 -m pytest tests/test_rpi_camera_backend.py -v passed all 15 tests.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:36:34+05:30
+
+Summary of Changes:
+Added local code push capability to tools/release/deploy_to_rpi.sh (--local, --fast, --setup, --dry-run, cached IP discovery, and network scan fallback) and created tools/release/push_to_rpi.sh as a direct one-command local RPi deployer.
+
+Detailed Changes:
+1. Updated tools/release/deploy_to_rpi.sh:
+   - Added --local to stage and archive local working-tree RPi code (VERSION, rpi_companion/* including rpi_activity_logger.py, pixhawk/*, and tools/rpi_desktop/setup_rpi5_display.sh) instead of downloading a GitHub release tarball.
+   - Added cached host lookup (~/.isdc_rpi5_display.json) plus setup_rpi5_display.sh --dry-run network scan fallback when --host is omitted.
+   - Added --fast / --setup / auto mode: automatically performs a fast sync + systemctl restart isdc-companion.service when .venv and the systemd service already exist on the RPi (preserving evidence_out/ and .venv/), or runs rpi_companion/setup_companion.sh otherwise.
+   - Fixed the remote setup_companion.sh invocation path to support both repo-layout (rpi_companion/setup_companion.sh) and release-tarball layout.
+2. Created tools/release/push_to_rpi.sh:
+   - Thin executable wrapper invoking deploy_to_rpi.sh --local "$@" so users can push local changes to the RPi in one command.
+
+Verification Results:
+- bash -n across tools/release/*.sh, rpi_companion/*.sh, and tools/rpi_desktop/*.sh passed (exit 0).
+- ./tools/release/push_to_rpi.sh --help and --dry-run passed, confirming all 18 archive entries (including rpi_activity_logger.py, isdc_lora_kill.py, rpi5_cam_stream.py, and setup_companion.sh).
+- End-to-end test of ./tools/release/push_to_rpi.sh --host 127.0.0.1 --fast with mocked scp and ssh passed cleanly.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:42:31+05:30
+
+Summary of Changes:
+Removed all online GitHub release fetching (curl / api.github.com) from tools/release/deploy_to_rpi.sh so both deploy_to_rpi.sh and push_to_rpi.sh strictly package and push local repository files only, matching Deploy_To_RPi.ps1 -LocalSync.
+
+Detailed Changes:
+1. Updated tools/release/deploy_to_rpi.sh:
+   - Removed curl / GitHub Releases API download logic completely; local working-tree staging (VERSION, rpi_companion/*, pixhawk/*, tools/rpi_desktop/setup_rpi5_display.sh) is now the default and only source unless an explicit local --tarball path is provided.
+   - Aligned remote extraction exclusions and rpi_companion/setup_companion.sh invocation with tools/release/Deploy_To_RPi.ps1 -LocalSync, while preserving auto fast-restart when .venv and isdc-companion.service already exist on the RPi.
+
+Verification Results:
+- bash -n tools/release/*.sh passed (exit 0).
+- Confirmed zero curl or HTTP/HTTPS URLs remain in tools/release/deploy_to_rpi.sh and tools/release/push_to_rpi.sh.
+- ./tools/release/deploy_to_rpi.sh --dry-run and mocked scp/ssh execution against --host 127.0.0.1 passed cleanly.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T00:27:54+05:30
+
+Summary of Changes:
+Converted the entire Raspberry Pi 5 companion stack (rpi_companion/) and helper tools (tools/) into a zero-dependency C++17 CMake architecture while keeping the GCS workspace in Rust and replacing heavy Python/Bash logic with native C++ binaries wrapped by thin OS scripts.
+
+Detailed Changes:
+1. C++17 Raspberry Pi Companion (rpi_companion/):
+   - rpi_companion/src/common.hpp: Shared monotonic/IST timestamping, JSON/CSV escaping, hex formatting, and companion.env loader.
+   - rpi_companion/src/aes128_kill.{hpp,cpp}: NIST FIPS-197 AES-128 ECB encryption/decryption and KillFrame / KillAck codec.
+   - rpi_companion/src/activity_logger.{hpp,cpp}: Thread-safe RpiActivityLogger writing JSONL, CSV, and self-contained offline HTML viewer logs under evidence_out/Logs/, with connected-only feature gating, MAVLink packet summary decoder, disk-space guard, and 50 MB rotation.
+   - rpi_companion/src/mavlink_uart.{hpp,cpp}: Zero-dependency MAVLink v1/v2 parser/packer, non-blocking Pixhawk UART auto-baud bridge (/dev/ttyAMA0, ACM, USB), Safe-Land-Then-Disarm Kill FSM, and 2 Hz CH5 (>1700 start / <1625 stop) BME/BMP280 CSV logger.
+   - rpi_companion/src/lora_hardware.{hpp,cpp}: Pure Linux UAPI C++ drivers for SX127x over /dev/spidev* and /dev/gpiochip* (GPIO v2/v1 ioctl), DirectGpioKill, non-blocking USB ESP32 LoRa RX JSON listener, I2C BME280/BMP280/AHT20 fallback (/dev/i2c-1), 50 Hz RpiKillMonitor with UDP :14555 query/ACK handling, and --diag-lora/--diag-wiring CLI.
+   - rpi_companion/src/camera_backend.{hpp,cpp}: Sysfs V4L2 camera filtering, v4l2-ctl format parser, zero-copy V4L2 MMAP MJPEG capture (<linux/videodev2.h>), rpicam-vid CSI MJPEG stream, RpiAutoVideoRecorder (ffmpeg H.264 MP4 + pure-C++ RIFF MJPEG AVI fallback), PeerRegistry TTL, and ISDC UDP chunking.
+   - rpi_companion/src/companion_main.cpp: StandaloneCamCompanion main binary (isdc_companion) with full CLI, thermal/undervoltage telemetry, and clean signal shutdown.
+   - rpi_companion/CMakeLists.txt & rpi_companion/tests/test_companion.cpp: CMake build + CTest unit suite covering AES-128, MAVLink/Kill FSM, CH5 CSV hysteresis, USB LoRa JSON, RpiActivityLogger formats & gating, RpiKillMonitor RX/TX/UDP/link-loss, V4L2 helpers, PeerRegistry, chunking, and AVI writer.
+2. C++17 Helper Tools (tools/):
+   - tools/src/net_discovery.{hpp,cpp}: Native C++ TCP/ARP/ifaddrs/mDNS RPi discovery and ~/.isdc_rpi5_display.json cache engine.
+   - tools/src/rpi5_display.cpp: Native Linux RPi 5 Desktop Launcher (FreeRDP 3/2, SDL3, Remmina, KRDC, SSH bootstrap, secret-tool keyring integration).
+   - tools/src/deploy_rpi.cpp: Local-only RPi code packager and SSH/SCP deployer matching Deploy_To_RPi.ps1 -LocalSync (rebuilds C++ binary on RPi and restarts isdc-companion.service).
+   - tools/src/bump_version.cpp: Native C++ manifest version checker and bumper.
+   - tools/CMakeLists.txt & tools/tests/test_tools.cpp: CMake build + CTest suite for tools.
+3. Root CMake, Wrappers, Packaging & Cleanup:
+   - Added root CMakeLists.txt and updated Makefile with build, test-cpp, test, test-py, and test-gcs targets.
+   - Updated rpi_companion/isdc_companion_entry.sh, rpi_companion/setup_companion.sh, rpi_companion/install_autostart.sh, tools/rpi_desktop/setup_rpi5_display.sh, tools/release/deploy_to_rpi.sh, tools/release/Deploy_To_RPi.ps1, .github/workflows/ci.yml, and .github/workflows/release.yml for the C++ build and deployment flow.
+   - Removed legacy Python companion files (rpi_companion/*.py, requirements-rpi.txt) and tests/test_rpi_camera_backend.py.
+
+Verification Results:
+- bash -n rpi_companion/*.sh tools/release/*.sh tools/rpi_desktop/*.sh passed (exit 0).
+- cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j passed cleanly with zero compiler errors.
+- ctest --test-dir build --output-on-failure passed 100% (2/2 suites: isdc_companion_tests and isdc_tools_tests) in 0.05s.
+- ./build/rpi_companion/isdc_companion --help, ./build/tools/bump_version --check, ./tools/rpi_desktop/setup_rpi5_display.sh --dry-run, and ./tools/release/push_to_rpi.sh --dry-run all passed cleanly.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T01:24:02+05:30
+
+Summary of Changes:
+Added a C++17 RPi log collector tool (tools/src/pull_rpi_logs.cpp) with Linux (tools/release/pull_rpi_logs.sh) and Windows (tools/release/Pull_RPi_Logs.ps1) wrappers that copy all Raspberry Pi log files into ./rpi_logs/ inside the repository root and added rpi_logs/ to .gitignore.
+
+Detailed Changes:
+1. Added tools/src/pull_rpi_logs.cpp and registered pull_rpi_logs in tools/CMakeLists.txt:
+   - Auto-discovers the Raspberry Pi via ~/.isdc_rpi5_display.json, known IPs/mDNS names, or active network SSH scan (or --host).
+   - Packs ~/isdc_2027/evidence_out/Logs/ (JSONL, CSV, HTML viewer), Telemetry/ (Flight_Log_*.csv, Flight_Summary_*.txt), and isdc-companion.service journalctl logs (plus Photos/ and Videos/ with --all) over SSH ControlMaster + SCP and extracts them into ./rpi_logs/.
+   - Automatically ensures rpi_logs/ is present in .gitignore when writing to the default local folder.
+2. Added wrappers tools/release/pull_rpi_logs.sh and tools/release/Pull_RPi_Logs.ps1.
+3. Added rpi_logs/ to .gitignore.
+
+Verification Results:
+- bash -n tools/release/*.sh passed (exit 0).
+- cmake --build build -j && ctest --test-dir build --output-on-failure passed (2/2 CTest suites).
+- ./tools/release/pull_rpi_logs.sh --help, --dry-run, mocked ssh/scp extraction test, and git check-ignore -v rpi_logs/ all passed cleanly.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T01:53:48+05:30 (resumed for kill_switch_state UNKNOWN & Telemetry CSV audit)
+
+Changes Applied:
+1. Diagnostics on pulled real RPi logs (rpi_logs/Logs/Rpi_Activity_2026-12-30_00-56-25_IST.jsonl, 01-00-59_IST.jsonl, rpi_logs/isdc-companion-service.log):
+   - Confirmed firmware/esp32-kill-rx/src/main.cpp transmits JSON over USB UART every 100 ms (10 Hz) with kill_switch_state=UNKNOWN, lora_rssi=-127, lora_snr=-20.0 whenever the ground Spotter TX (esp32-kill-tx) is offline or silent > 2500 ms. Because RpiKillMonitor::poll() logged every incoming 10 Hz message unfiltered, steady UNKNOWN idle frames flooded Rpi_Activity_*.jsonl (4230 UNKNOWN rows in session 1; 9795 LoRa rows total in session 2), evicting other events from the 2000-event HTML buffer.
+   - Confirmed RpiPixhawkUartBridge never sent MAVLink REQUEST_DATA_STREAM (#66) to Pixhawk TELEM2 on connection or periodically while RC channels were absent, explaining why gps_sats=0, rel_alt_m=0.0, landed_state=0, and missing RC_CHANNELS (#65 / #35) prevented RpiBmeRcCsvLogger from detecting CH5 > 1700 to create Telemetry/Flight_Log_*.csv.
+
+2. C++ Source & Test Updates:
+   - rpi_companion/src/mavlink_uart.hpp & mavlink_uart.cpp:
+     * Added RpiPixhawkUartBridge::request_data_streams() emitting MAVLink v2 #66 (REQUEST_DATA_STREAM) for stream 0 (ALL) at 4 Hz and stream 3 (RC_CHANNELS) at 5 Hz upon FC_UART_CONNECTED and every 5 s in poll_forward_to_gcs() until #35/#65 arrives, logging FC_STREAM_REQ_TX.
+     * Added FC_RC_DETECTED once when #35 or #65 first arrives and RC_CH5_STATE whenever CH5 crosses <1625 (LOG_OFF), 1625..1700 (HOLD), or >1700 (LOG_ON).
+     * Reset stream-request and RC tracking fields in RpiPixhawkUartBridge::close().
+     * Fixed FC_STATE_CHANGE altitude string formatting from truncation std::to_string(rel_alt_m).substr(0, 4) to snprintf "%.2f".
+   - rpi_companion/src/lora_hardware.hpp & lora_hardware.cpp:
+     * Added LoRa RX log throttling in RpiKillMonitor::poll(): logs LORA_USB_RX immediately on first packet, state change (UNKNOWN/ARMED_OK/TRIGGERED), chip/frequency change, or >= 5 dBm RSSI delta; limits identical UNKNOWN idle heartbeats to every 15.0 s and steady ARMED_OK/TRIGGERED heartbeats to 1.0 s while recording suppressed_repeats in JSON details.
+     * Applied matching 1.0 s deduplication to SPI0 LORA_RX_FRAME and LORA_TX_ACK while always logging transitions and invalid/replayed frames immediately.
+     * Logged LORA_LINK_LOST when USB ESP32 LoRa transitions from ARMED_OK/TRIGGERED back to UNKNOWN.
+   - rpi_companion/src/companion_main.cpp:
+     * Fixed RPI_UNDERVOLTAGE details_json formatting so it outputs {"throttled":"0x<HEX>"} instead of prefixing "0x" onto the alert string.
+   - rpi_companion/src/activity_logger.hpp & activity_logger.cpp:
+     * Raised max_html_events default from 2000 to 4000 and raised HTML table render cap from 1000 to 2500 rows.
+   - rpi_companion/tests/test_companion.cpp:
+     * Added test_mavlink_stream_req_and_rc_diagnostics() and test_usb_lora_unknown_flood_throttling().
+
+Verification Results:
+- CMake Release build (isdc_companion, isdc_companion_tests, tools targets): passed with exit code 0.
+- CTest suite (isdc_companion_tests and isdc_tools_tests): 2/2 passed (0.04 s total).
+- Shell syntax check (bash -n rpi_companion/*.sh tools/release/*.sh tools/rpi_desktop/*.sh): passed with exit code 0.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T02:19:33+05:30
+
+Changes Applied:
+1. Spotter Toggle Switch Display Clarity & Jitter Deduplication (rpi_companion/src/lora_hardware.cpp, activity_logger.cpp, mavlink_uart.cpp):
+   - Replaced ambiguous operator-facing "ARMED_OK" / "TRIGGERED" labels in RPi activity logs, Telemetry CSV (Flight_Log_*.csv), and MAVLink STATUSTEXT with explicit toggle semantics: "NORMAL" (Spotter toggle OFF / kill NOT opted) and "KILLING_INITIATED" (Spotter toggle ON / kill OPTED), plus "UNKNOWN" when offline. Added "spotter_toggle_state" and "spotter_kill_opted" (true/false/null) JSON fields while retaining wire-compatible fields on UDP :14555 and MAVLink lora_kill float so GCS remains compatible.
+   - Updated UsbEspKillRxReader::parse_rx_json() to accept NORMAL and KILLING_INITIATED alongside ARMED_OK and TRIGGERED.
+   - Increased steady-state RSSI bypass threshold in RpiKillMonitor::poll() from 5 dBm to 15 dBm so normal desk RF fading (e.g., -104 to -98 dBm bounce seen at 02:13:37) does not generate 120ms duplicate rows.
+   - Updated activity_logger.cpp HTML row highlighting for KILLING_INITIATED and RpiBmeRcCsvLogger::update() kill_hits_ count.
+
+2. Flight Controller GPS Lat/Lon Audit & Fixes (rpi_companion/src/mavlink_uart.hpp, mavlink_uart.cpp):
+   - Verified byte offsets for MAVLink GPS_RAW_INT (#24) and GLOBAL_POSITION_INT (#33) are exact and Telemetry CSV columns align 24/24.
+   - Fixed equatorial zero-latitude check (std::abs(lat_i) > 1000 -> std::abs(lat_i) > 1000 || std::abs(lon_i) > 1000, and same in RpiBmeRcCsvLogger has_gps check).
+   - Added stream 2 (EXT_STAT at 2 Hz) and stream 6 (POSITION at 5 Hz) to RpiPixhawkUartBridge::request_data_streams() alongside stream 0 (4 Hz) and stream 3 (5 Hz).
+   - Added FC_GPS_DETECTED, FC_GPS_FIX state-change events, and gps_fix field inside FC_STATE_CHANGE to surface whether Pixhawk GPS frames are arriving vs indoor NO_FIX.
+   - Confirmed from real RPi pull (rpi_logs/Telemetry/Flight_Log_2026-12-30_02-03-24_IST.csv) that Telemetry CSV logging is now generating (762 rows, 4 sessions) and blank lat/lon on that test matched indoor gps_sats=0.
+
+3. Scopes for Cleanup of Legacy/Useless Scripts on RPi:
+   - Inspected deploy_rpi.cpp, install_autostart.sh, setup_companion.sh, isdc_companion_entry.sh, and pulled rpi_logs/ directory contents; prepared an exact cleanup inventory covering leftover Python companion scripts/bytecode in ~/isdc_2027, duplicate root-level shell scripts, unused old rpi_bme_* telemetry files / oversized pre-fix logs, and the inline python3 YAML parser inside /usr/local/sbin/isdc-sync-wifi-profiles.sh.
+
+4. Unit Tests (rpi_companion/tests/test_companion.cpp):
+   - Extended test_mavlink_stream_req_and_rc_diagnostics() to verify all 4 REQUEST_DATA_STREAM packets, #24 + #33 GPS lat/lon decoding, Flight_Log CSV lat/lon + NORMAL/KILLING_INITIATED columns, Kill Events summary count, and FC_GPS_DETECTED/FC_GPS_FIX events.
+   - Extended test_usb_lora_unknown_flood_throttling() to verify NORMAL / KILLING_INITIATED, spotter_kill_opted booleans, absence of ARMED_OK in RPi logs, and suppression of 6 dBm RSSI jitter.
+
+Verification Results:
+- CMake Release build (isdc_companion, isdc_companion_tests, tools): passed (exit code 0).
+- CTest suite (isdc_companion_tests and isdc_tools_tests): 2/2 passed in 0.04 s.
+- Shell syntax check (bash -n rpi_companion/*.sh tools/release/*.sh tools/rpi_desktop/*.sh): passed (exit code 0).

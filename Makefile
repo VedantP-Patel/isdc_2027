@@ -1,17 +1,26 @@
 SHELL := /bin/bash
 
-.PHONY: help test test-py test-gcs
+.PHONY: help build test test-cpp test-py test-gcs
 
 help:
 	@echo "ISDC 2027 Workspace Targets:"
-	@echo "  make test      - Run Python companion + exporter tests"
-	@echo "  make test-py   - Run pytest on tests/test_rpi_camera_backend.py & gcs/exporter/test_exporter.py"
-	@echo "  make test-gcs  - Run Rust cargo test --workspace via Windows toolchain"
+	@echo "  make build     - Configure & build C++ companion + helper tools"
+	@echo "  make test      - Run C++ ctest suite (+ Python exporter tests if cv2 present)"
+	@echo "  make test-cpp  - Build and run C++ companion & tools ctest suite"
+	@echo "  make test-py   - Run pytest on gcs/exporter/test_exporter.py"
+	@echo "  make test-gcs  - Run Rust cargo test --workspace"
+
+build:
+	cmake -S $(CURDIR) -B $(CURDIR)/build -DCMAKE_BUILD_TYPE=Release
+	cmake --build $(CURDIR)/build -j$$(nproc)
+
+test-cpp: build
+	ctest --test-dir $(CURDIR)/build --output-on-failure
 
 test-py:
-	python3 -m pytest $(CURDIR)/tests/test_rpi_camera_backend.py $(CURDIR)/gcs/exporter/test_exporter.py -v
+	python3 -m pytest $(CURDIR)/gcs/exporter/test_exporter.py -v
 
 test-gcs:
-	cd "/mnt/c/D Folder/Projects/isdc_2027_win/gcs" && /mnt/c/Windows/System32/cmd.exe /c "cargo test --workspace" < /dev/null
+	cargo test --manifest-path $(CURDIR)/gcs/Cargo.toml --workspace
 
-test: test-py
+test: test-cpp

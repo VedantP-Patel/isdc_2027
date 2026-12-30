@@ -32,3 +32,93 @@ User Actions Required:
    - Open Rpi_Activity_*_IST.html in any browser for an interactive searchable/filterable table view.
    - Open Rpi_Activity_*_IST.csv in Gnumeric, LibreOffice Calc, or Excel.
    - Parse Rpi_Activity_*_IST.jsonl programmatically with Python or jq.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:24:06+05:30
+
+User Actions Required:
+1. Deploy updated rpi_companion scripts to the Raspberry Pi 5 (or pull and restart isdc-companion.service).
+2. If using the Windows GCS, rebuild via gcs/Build_And_Run_GCS.bat so the updated CH5 CSV logging default is included, and configure your RC transmitter switch on CH5 (>1700 us to start CSV logging, <1625 us to stop).
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:33:35+05:30
+
+User Actions Required:
+No extra manual action beyond deploying the updated rpi_companion scripts (and rebuilding GCS on Windows if needed).
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:36:34+05:30
+
+User Actions Required:
+1. Ensure your Raspberry Pi 5 is powered on and reachable via Wi-Fi, hotspot, Ethernet, or USB-C OTG (10.55.0.1).
+2. Push the implemented code to the Raspberry Pi from the repository root:
+   bash tools/release/push_to_rpi.sh
+   (Or specify the IP explicitly if needed: bash tools/release/push_to_rpi.sh --host 10.64.150.97)
+3. Enter the Pi SSH password when prompted for scp and ssh. The script preserves evidence_out/ and .venv/, updates the files in ~/isdc_2027, and restarts isdc-companion.service (or runs setup_companion.sh on a fresh Pi).
+
+
+================================================================================
+Prompt Timestamp: 2026-12-29T20:42:31+05:30
+
+User Actions Required:
+Run either script from the repository root to push your local code directly to the RPi (no GitHub/internet access used):
+  bash tools/release/deploy_to_rpi.sh
+  (or bash tools/release/push_to_rpi.sh)
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T00:27:54+05:30
+
+User Actions Required:
+1. Build and run all C++ tests locally on Linux:
+   make test
+   (or cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j && ctest --test-dir build --output-on-failure)
+2. Push the new C++ companion codebase directly to your Raspberry Pi 5:
+   bash tools/release/push_to_rpi.sh
+   (On the first push to a Pi that previously ran Python, pass --setup so setup_companion.sh installs cmake/g++ and compiles isdc_companion cleanly: bash tools/release/push_to_rpi.sh --setup)
+3. Launch RPi 5 Desktop as usual:
+   bash tools/rpi_desktop/setup_rpi5_display.sh
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T01:24:02+05:30
+
+User Actions Required:
+1. Copy all RPi logs into ./rpi_logs/ (already ignored by Git):
+   - Linux: bash tools/release/pull_rpi_logs.sh
+   - Windows PowerShell: .\tools\release\Pull_RPi_Logs.ps1
+   (Optional: pass --host <IP> or --all / -All to include Photos and Videos.)
+2. Open any pulled ./rpi_logs/Logs/Rpi_Activity_*_IST.html file in your browser to inspect logs interactively.
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T01:53:48+05:30
+
+User Actions Required:
+1. Redeploy the updated C++ companion source and rebuild on the Raspberry Pi 5:
+   bash tools/release/push_to_rpi.sh
+   (or on Windows PowerShell: powershell -ExecutionPolicy Bypass -File tools\release\Deploy_To_RPi.ps1 -LocalSync)
+
+2. Verify Telemetry CSV generation and LoRa state logging on the drone/bench:
+   - Power on the Spotter ground ESP32 LoRa TX so the drone ESP32 RX switches from UNKNOWN to ARMED_OK.
+   - Ensure Pixhawk TELEM2 is connected to RPi UART (/dev/ttyAMA0 at 115200 baud with SERIAL2_PROTOCOL=2) and your RC transmitter is bound with CH5 switch toggled above 1700 us for at least 200 ms.
+   - Check live status or pull updated logs back to this machine:
+   bash tools/release/pull_rpi_logs.sh
+
+
+================================================================================
+Prompt Timestamp: 2026-12-30T02:19:33+05:30
+
+User Actions Required:
+1. Push and rebuild the updated C++ companion on the Raspberry Pi 5:
+   bash tools/release/push_to_rpi.sh
+
+2. Verify GPS lat/lon outdoors (or with >1 satellite 2D/3D lock):
+   - Power the drone outdoors with open sky view until GPS1 achieves fix_type >= 2, toggle RC CH5 > 1700 us, and pull logs to confirm Flight_Log_*.csv gps_lat/gps_lon and FC_GPS_FIX populate cleanly:
+   bash tools/release/pull_rpi_logs.sh
+
+3. (Optional) Remove leftover pre-C++ legacy scripts/logs on the RPi via SSH if desired (exact cleanup commands listed in the response):
+   ssh pi@<RPI_IP> 'rm -rf ~/isdc_2027/.venv ~/isdc_2027/ros2_ws ~/isdc_2027/tests ~/isdc_2027/rpi_companion/*.py ~/isdc_2027/*.py ~/isdc_2027/*/__pycache__ ~/isdc_2027/__pycache__ ~/isdc_2027/setup_companion.sh ~/isdc_2027/install_autostart.sh ~/isdc_2027/isdc_companion_entry.sh'

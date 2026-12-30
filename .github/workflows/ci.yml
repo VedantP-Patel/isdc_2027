@@ -7,8 +7,19 @@ on:
     branches: [main]
 
 jobs:
-  python-companion:
-    name: Python Companion & Exporter Unit Tests
+  cpp-companion-and-tools:
+    name: C++17 RPi Companion & Tools Build + CTest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure, Build & Test C++17 Targets
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j"$(nproc)"
+          ctest --test-dir build --output-on-failure
+
+  python-exporter:
+    name: GCS Exporter Unit Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,9 +27,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install Test Dependencies
-        run: python3 -m pip install pytest pyyaml pyserial numpy opencv-python-headless
-      - name: Run RPi Companion & Exporter Tests
-        run: python3 -m pytest tests/test_rpi_camera_backend.py gcs/exporter/test_exporter.py -v
+        run: python3 -m pip install pytest numpy opencv-python-headless
+      - name: Run Exporter Tests
+        run: python3 -m pytest gcs/exporter/test_exporter.py -v
 
   gcs-rust:
     name: Rust GCS Workspace Check & Tests
